@@ -1,0 +1,13 @@
+name: Canvepp Native
+id: app.canvepp.native
+version: 0.6.13
+url_schemes: [canvepp]
+icon:
+  png: assets/canvepp-icon.png
+apple:
+  info:
+    NSAppleEventsUsageDescription: Canvepp reads the active Adobe document when you request a PNG snapshot.
+build:
+  output: dist
+  targets: [macos_arm64, windows_x64]
+  installers: false

@@ -1,0 +1,50 @@
+--- a/internal/driver/services.go
++++ b/internal/driver/services.go
+@@ -178,6 +178,8 @@
+ 	WindowSetSkipTaskbar
+ 	// WindowFitSize sizes a panel's content to Frame's Width and Height, the size its content takes (core.PanelOptions.FitContent), keeping the edge it is placed by: one that shows stays beside the rectangle or under the tray icon it was placed at, else keeps its top edge. It changes neither whether it shows nor the focus.
+ 	WindowFitSize
++	// WindowRunNative runs a callback on the Windows window thread.
++	WindowRunNative
+ )
+ 
+ // SurfaceKind is what an opened surface shows in.
+@@ -281,6 +283,8 @@
+ 	PointerEvents WindowPointerEvents
+ 	// On is what WindowSetTransparent, WindowSetShadow and WindowSetSkipTaskbar set.
+ 	On bool
++	// Native is in-process only and never part of a serialized commit.
++	Native func(uintptr) `json:"-"`
+ }
+ 
+ // WindowControls is how a hidden title bar shows the system's window
+--- a/core/window.go
++++ b/core/window.go
+@@ -255,6 +255,14 @@
+ 	t.changed = true
+ }
+ 
++// WithNative schedules fn on this window's platform thread on Windows.
++// It runs after earlier pending window operations and receives the HWND.
++func (w *Window) WithNative(fn func(uintptr)) {
++	if w != nil && !w.closed && fn != nil {
++		w.command(WindowCommand{Action: driver.WindowRunNative, Native: fn})
++	}
++}
++
+ // Show shows the window: a window without taking the focus from another app; a panel where ShowAt or MoveTo last placed it, else at its platform's default spot, taking the keyboard, without activating the app where the platform can, unless PanelOptions.NoActivate keeps it from the keyboard.
+ func (w *Window) Show() {
+ 	if w == nil || w.closed {
+--- a/internal/platform/windows/chrome.go
++++ b/internal/platform/windows/chrome.go
+@@ -260,6 +260,10 @@
+ // windowCommand carries out an ItemWindow.
+ func (w *window) windowCommand(c *driver.WindowCommand) {
+ 	switch c.Action {
++	case driver.WindowRunNative:
++		if c.Native != nil && !w.destroying {
++			c.Native(w.hwnd)
++		}
+ 	case driver.WindowDestroy:
+ 		w.destroying = true
+ 		w.visible = false

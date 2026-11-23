@@ -1,0 +1,5 @@
+build/
+.mygo/
+canvepp
+*.test
+dist/
