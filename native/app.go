@@ -249,6 +249,7 @@ type desktop struct {
 	undoDeleteRevision int
 	previewOpen        bool
 	previewAsset       Asset
+	scrollPans         bool
 	previewView        Viewport
 	previewDrag        Point
 	previewPanning     bool
@@ -281,6 +282,7 @@ func newDesktop(s *Store) (*desktop, error) {
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='appearance'").Scan(&a.appearance)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='frosted_appearance'").Scan(&a.frosted)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='parallel_generation'").Scan(&a.parallelGeneration)
+	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='trackpad_pans'").Scan(&a.scrollPans)
 	if a.appearance != "light" && a.appearance != "dark" {
 		a.appearance = ""
 	}

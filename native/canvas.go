@@ -408,6 +408,11 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		e.ZoomAt(p, float64(ev.Scale))
 		return true
 	case ui.InputScroll:
+		if a.scrollPans && ev.Precise && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 {
+			e.View.X -= float64(ev.DX)
+			e.View.Y -= float64(ev.DY)
+			return true
+		}
 		notches := canvasWheelNotches(float64(ev.DY), ev.Precise)
 		e.ZoomAt(p, math.Pow(1.06, -max(-4, min(4, notches))))
 		return true

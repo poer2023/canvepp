@@ -86,6 +86,17 @@ func (a *desktop) generalSettings(c *ui.Context) {
 			}
 		})
 	})
+	if runtime.GOOS != "windows" {
+		settingsGroup(c, "触控板", func() {
+			settingsRow(c, "双指滚动", "layers", func() {
+				enabled := a.scrollPans
+				sw := flatSwitch(c, &enabled, "双指滚动平移画布")
+				if registerHint(c, sw, "开启后双指滚动平移，捏合缩放；关闭则滚动缩放", false, true).Changed() {
+					a.setScrollPans(enabled)
+				}
+			})
+		})
+	}
 	settingsGroup(c, "账户与助手", func() {
 		a.accountSettings(c)
 		settingsRow(c, "助手输入条", "chat", func() {
@@ -493,6 +504,16 @@ func (a *desktop) setAppearance(mode string) {
 	if a.assistant != nil && a.assistant.win != nil {
 		a.assistant.win.Invalidate()
 	}
+}
+
+func (a *desktop) setScrollPans(enabled bool) {
+	if a.store != nil {
+		if _, err := a.store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('trackpad_pans',?)", enabled); err != nil {
+			a.message(err.Error())
+			return
+		}
+	}
+	a.scrollPans = enabled
 }
 
 func (a *desktop) setFrosted(enabled bool) {
