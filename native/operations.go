@@ -191,6 +191,10 @@ func runOperation(r NativeRun) *Operation {
 		r.UpdatedAt = timestamp()
 	}
 	// One durable receipt per run status, including recovery after a UI restart.
-	o := Operation{ID: "run/" + r.ID + "/" + r.Status, ProjectID: r.ProjectID, Action: "generation", Text: text, Detail: r.Error, Nodes: []string{r.NodeID}, At: r.UpdatedAt, UpdatedAt: r.UpdatedAt}
+	detail := r.Error
+	if r.Diagnostics != "" {
+		detail = strings.TrimSpace(detail + "\n" + r.Diagnostics)
+	}
+	o := Operation{ID: "run/" + r.ID + "/" + r.Status, ProjectID: r.ProjectID, Action: "generation", Text: text, Detail: detail, Nodes: []string{r.NodeID}, At: r.UpdatedAt, UpdatedAt: r.UpdatedAt}
 	return &o
 }

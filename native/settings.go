@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -244,6 +245,12 @@ func (a *desktop) dataSettings(c *ui.Context) {
 	settingsGroup(c, "应用", func() {
 		settingsRow(c, "版本", "canvas", func() {
 			ui.Text(c, "Canvepp "+appVersion).FontSize(12).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+		})
+		settingsRow(c, "日志", "file", func() {
+			button := settingsButton(c, "显示日志文件", func() {
+				nsdesk.Shell.ShowItemInFolder(filepath.Join(a.store.Dir, "logs", "canvepp.log"))
+			})
+			registerHint(c, button, "应用与生成进程的本机日志，仅保存在本机", false, true)
 		})
 	})
 }

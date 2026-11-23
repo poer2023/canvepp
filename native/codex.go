@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,6 +36,9 @@ type Codex struct {
 	done          chan struct{}
 	once          sync.Once
 	writeMu       sync.Mutex
+	stderr        *tailBuffer
+	closing       atomic.Bool
+	errTail       string
 }
 
 func codexPath() string {
@@ -77,13 +81,21 @@ func startCodex(ctx context.Context) (*Codex, error) {
 	if err != nil {
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
+	stderr := &tailBuffer{}
+	cmd.Stderr = io.MultiWriter(stderr, appLogWriter())
 	if err = cmd.Start(); err != nil {
 		return nil, fmt.Errorf("未找到 Codex 运行时：%w", err)
 	}
-	c := &Codex{cmd: cmd, in: in, pending: map[int]chan rpcResult{}, done: make(chan struct{}), notifications: make(chan rpcNotification, 256)}
+	c := &Codex{cmd: cmd, in: in, pending: map[int]chan rpcResult{}, done: make(chan struct{}), notifications: make(chan rpcNotification, 256), stderr: stderr}
 	go c.read(out)
-	go func() { _ = cmd.Wait(); c.finish() }()
+	go func() {
+		_ = cmd.Wait()
+		// A process nobody closed gets its stderr tail into the run's record.
+		if !c.closing.Load() {
+			c.errTail = stderr.lastLines(6, 600)
+		}
+		c.finish()
+	}()
 	if err = c.Call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "canvepp-native", "title": "Canvepp Native", "version": appVersion}, "capabilities": map[string]any{}}, nil); err != nil {
 		c.Close()
 		return nil, err
@@ -95,7 +107,12 @@ func startCodex(ctx context.Context) (*Codex, error) {
 	return c, nil
 }
 func (c *Codex) finish() { c.once.Do(func() { close(c.done) }) }
-func (c *Codex) Close()  { _ = c.in.Close(); _ = c.cmd.Process.Kill(); c.finish() }
+func (c *Codex) Close() {
+	c.closing.Store(true)
+	_ = c.in.Close()
+	_ = c.cmd.Process.Kill()
+	c.finish()
+}
 func (c *Codex) write(v any) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
@@ -251,6 +268,7 @@ type NativeRun struct {
 	CreatedAt       string        `json:"createdAt"`
 	UpdatedAt       string        `json:"updatedAt"`
 	Cancelled       bool          `json:"cancelled"`
+	Diagnostics     string        `json:"diagnostics,omitempty"`
 }
 
 func (s *Store) SaveRun(r NativeRun) error {
@@ -366,6 +384,14 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 		return
 	}
 	defer c.Close()
+	rawUpdate := update
+	update = func(status, msg string, a *Asset) {
+		// Keep the toast short; the process tail lands on the operation record.
+		if c.errTail != "" && (status == "failed" || status == "unknown") && r.Diagnostics == "" {
+			r.Diagnostics = c.errTail
+		}
+		rawUpdate(status, msg, a)
+	}
 	if !recoverOnly {
 		model := (modelChoice{Model: r.Model, Effort: r.Effort}).withDefault(imageModelID)
 		r.Model, r.Effort = model.Model, model.Effort

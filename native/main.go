@@ -87,6 +87,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		installAppLog(store.Dir)
 		nsdesk.ApplicationScope().Cleanup(func() { _ = store.Close() })
 		if err := importInto(store, *legacy); err != nil {
 			log.Fatal(err)
