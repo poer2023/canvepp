@@ -800,6 +800,9 @@ func (a *desktop) previewModal(c *ui.Context) {
 	asset := a.previewAsset
 	close := func() {
 		a.previewOpen, a.previewPanning = false, false
+		if a.images != nil {
+			a.images.Release(asset)
+		}
 		if a.left == "画布" {
 			a.canvas.FocusAfterUpdate()
 		}

@@ -118,6 +118,16 @@ func (c *ImageCache) request(a Asset, size int, decoded image.Image) {
 	default:
 	}
 }
+// Release drops the full-resolution tier of an asset, e.g. when its preview
+// closes. Thumbnail tiers stay cached for the canvas.
+func (c *ImageCache) Release(a Asset) {
+	k := imageKey(a, 0)
+	if v := c.entries[k]; v != nil {
+		c.bytes -= v.Weight
+		delete(c.entries, k)
+	}
+}
+
 func (c *ImageCache) Get(a Asset, size int) *ui.Bitmap {
 	if v := c.entries[imageKey(a, size)]; v != nil {
 		c.tick++
