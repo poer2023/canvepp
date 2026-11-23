@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -19,7 +20,14 @@ const (
 
 func (a *desktop) canvasView(c *ui.Context) {
 	ui.Box(c.Key("canvas-stage")).Grow(1).FillHeight().MinWidth(160).Radius(canvasCorner).Clip().Background(c.Theme().Background).Children(func() {
-		box := ui.Box(c.Key("image-canvas")).Absolute().Fill().Radius(canvasCorner).Clip().Focusable().Bind(&a.canvas).Label("图片画布").HandleInput(a.canvasInput)
+		desc := ""
+		if a.editor != nil {
+			desc = fmt.Sprintf("%d 个节点", len(a.editor.Project.Graph.Nodes))
+			if n := len(a.editor.Selection); n > 0 {
+				desc += fmt.Sprintf("，已选中 %d 个；Tab 切换选中，方向键微调位置", n)
+			}
+		}
+		box := ui.Box(c.Key("image-canvas")).Absolute().Fill().Radius(canvasCorner).Clip().Focusable().Bind(&a.canvas).Label("图片画布").Description(desc).HandleInput(a.canvasInput)
 		r := box.Bounds()
 		a.canvasW, a.canvasH = float64(r.W), float64(r.H)
 		if r.W <= 0 || r.H <= 0 {
@@ -355,6 +363,34 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			e.Redo()
 			a.draftKey = ""
 			return true
+		}
+		if ev.Key == ui.KeyTab {
+			a.tabSelection(e, ev.Mods&ui.Shift != 0)
+			return true
+		}
+		if ev.Mods&(ui.Cmd|ui.Ctrl) == 0 {
+			step := 1.0
+			if ev.Mods&ui.Shift != 0 {
+				step = 10
+			}
+			var dx, dy float64
+			switch ev.Key {
+			case ui.KeyLeft:
+				dx = -step
+			case ui.KeyRight:
+				dx = step
+			case ui.KeyUp:
+				dy = -step
+			case ui.KeyDown:
+				dy = step
+			}
+			if dx != 0 || dy != 0 {
+				e.BeginDrag()
+				e.MoveDrag(dx, dy)
+				e.EndDrag()
+				a.changed(e)
+				return true
+			}
 		}
 		if ev.Key == ui.KeyBackspace || ev.Key == ui.KeyDelete {
 			if len(e.Selection) > 0 {
@@ -907,6 +943,37 @@ func (a *desktop) previewModal(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// tabSelection moves keyboard selection through the nodes in paint order.
+func (a *desktop) tabSelection(e *Editor, backward bool) {
+	nodes := e.Project.Graph.Nodes
+	if len(nodes) == 0 {
+		return
+	}
+	index := -1
+	for i := len(nodes) - 1; i >= 0; i-- {
+		if e.Selection[nodes[i].ID] {
+			index = i
+			break
+		}
+	}
+	if !backward && index == -1 {
+		index = len(nodes) - 1
+	}
+	clear(e.Selection)
+	if len(e.Selection) == 0 {
+		a.draftKey = ""
+	}
+	var next int
+	if backward {
+		next = (index - 1 + len(nodes)) % len(nodes)
+	} else {
+		next = (index + 1) % len(nodes)
+	}
+	e.Selection[nodes[next].ID] = true
+	a.draftKey = ""
+	a.focusNodeID = nodes[next].ID
 }
 
 // previewPosition locates the previewed asset inside the current picture list.
