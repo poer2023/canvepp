@@ -133,18 +133,26 @@ func TestTrashToastCannotUndoAnotherEditOrCanvas(t *testing.T) {
 	original := a.editor
 	original.Selection["0"] = true
 	a.moveSelectionToTrash()
-	if !a.canUndoDelete() {
+	undoIndex := func() int {
+		for i, n := range a.notices {
+			if noticeCanUndo(n, a.editor) {
+				return i
+			}
+		}
+		return -1
+	}
+	if undoIndex() < 0 {
 		t.Fatal("missing undo after delete")
 	}
 	a.editor = fixture()
-	a.undoDelete()
+	a.undoNotice(undoIndex())
 	if original.Node("0") != nil {
 		t.Fatal("undid a different canvas")
 	}
 	a.editor = original
 	original.Undo()
 	original.Redo()
-	a.undoDelete()
+	a.undoNotice(undoIndex())
 	if original.Node("0") != nil {
 		t.Fatal("stale toast undid a later command")
 	}

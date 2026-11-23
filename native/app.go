@@ -219,8 +219,7 @@ type desktop struct {
 	purgeKey           string
 	purgeAnchorDrawn   bool
 	status             string
-	notice             string
-	noticeUntil        time.Time
+	notices            []noticeItem
 	prompt             string
 	draftKey           string
 	draftSelectedCount int
@@ -245,8 +244,7 @@ type desktop struct {
 	fitNext            bool
 	focusNodeID        string
 	locatedTrashKey    string
-	undoDeleteEditor   *Editor
-	undoDeleteRevision int
+
 	previewOpen        bool
 	previewAsset       Asset
 	scrollPans         bool
@@ -455,10 +453,34 @@ func (a *desktop) changed(e *Editor) {
 		a.saves.Put(e)
 	}
 }
-func (a *desktop) message(s string) {
-	a.undoDeleteEditor = nil
-	a.notice = s
-	a.noticeUntil = time.Now().Add(7 * time.Second)
+type noticeUndo struct {
+	editor   *Editor
+	revision int
+}
+type noticeItem struct {
+	text  string
+	until time.Time
+	count int
+	undo  *noticeUndo
+}
+
+func (a *desktop) message(s string) { a.pushNotice(s, nil) }
+
+// pushNotice stacks transient messages, merging repeats and keeping at most
+// three; an undo affordance stays attached to its own entry.
+func (a *desktop) pushNotice(s string, undo *noticeUndo) {
+	now := time.Now()
+	for i := range a.notices {
+		if a.notices[i].text == s && a.notices[i].undo == nil && undo == nil {
+			a.notices[i].count++
+			a.notices[i].until = now.Add(7 * time.Second)
+			return
+		}
+	}
+	a.notices = append(a.notices, noticeItem{text: s, until: now.Add(7 * time.Second), count: 1, undo: undo})
+	if len(a.notices) > 3 {
+		a.notices = a.notices[len(a.notices)-3:]
+	}
 }
 
 func (a *desktop) moveSelectionToTrash() {
@@ -478,20 +500,22 @@ func (a *desktop) moveSelectionToTrash() {
 	}
 	e.Delete()
 	a.draftKey, a.hover = "", ""
-	a.message("已将 " + nodeQuantity(len(nodes), textCount) + "移入回收站")
-	a.undoDeleteEditor, a.undoDeleteRevision = e, e.Project.Revision
+	a.pushNotice("已将 "+nodeQuantity(len(nodes), textCount)+"移入回收站", &noticeUndo{e, e.Project.Revision})
 }
 
-func (a *desktop) canUndoDelete() bool {
-	e := a.undoDeleteEditor
-	return e != nil && e == a.editor && e.Project.Revision == a.undoDeleteRevision && len(e.undo) > 0 && time.Now().Before(a.noticeUntil)
+func noticeCanUndo(n noticeItem, current *Editor) bool {
+	u := n.undo
+	return u != nil && u.editor == current && u.editor.Project.Revision == u.revision && len(u.editor.undo) > 0
 }
-func (a *desktop) undoDelete() {
-	if a.canUndoDelete() {
-		a.editor.Undo()
-		a.draftKey = ""
-		a.message("已恢复选中内容")
+
+func (a *desktop) undoNotice(i int) {
+	if i < 0 || i >= len(a.notices) || !noticeCanUndo(a.notices[i], a.editor) {
+		return
 	}
+	a.editor.Undo()
+	a.draftKey = ""
+	a.notices = append(a.notices[:i], a.notices[i+1:]...)
+	a.message("已恢复选中内容")
 }
 func (a *desktop) createCanvas() {
 	a.commitCanvasText()
@@ -954,15 +978,39 @@ func (a *desktop) view(c *ui.Context) {
 			})
 		})
 	})
-	if a.notice != "" && time.Now().Before(a.noticeUntil) {
-		notice := ui.Row(c.Key("notice")).Absolute().Bottom(48).Left(80).MaxWidth(620).Padding(8, 14).Gap(12).AlignItems(ui.Center).Radius(12).Background(t.Inverse)
-		paneMotion(c, notice, 0, 6).Children(func() {
-			ui.Text(c, a.notice).TextColor(t.InverseText).MaxLines(3)
-			if a.canUndoDelete() {
-				iconButton(c, "undo", "撤销移入回收站", a.undoDelete).Background(t.Inverse).TextColor(t.InverseText)
+	{
+		now := time.Now()
+		live := a.notices[:0]
+		var next time.Duration
+		for _, n := range a.notices {
+			if now.Before(n.until) {
+				live = append(live, n)
+				if next == 0 || n.until.Sub(now) < next {
+					next = n.until.Sub(now)
+				}
 			}
-		})
-		c.After(time.Until(a.noticeUntil))
+		}
+		a.notices = live
+		if len(live) > 0 {
+			stack := ui.Column(c.Key("notices")).Absolute().Bottom(48).Left(80).MaxWidth(620).Gap(6)
+			stack.Children(func() {
+				for i, n := range live {
+					i, n := i, n
+					notice := ui.Row(c.Key(fmt.Sprintf("notice-%d", i))).Padding(8, 14).Gap(12).AlignItems(ui.Center).Radius(12).Background(t.Inverse)
+					paneMotion(c, notice, 0, 6).Children(func() {
+						text := n.text
+						if n.count > 1 {
+							text = fmt.Sprintf("%s ×%d", text, n.count)
+						}
+						ui.Text(c, text).TextColor(t.InverseText).MaxLines(3)
+						if noticeCanUndo(n, a.editor) {
+							iconButton(c, "undo", "撤销移入回收站", func() { a.undoNotice(i) }).Background(t.Inverse).TextColor(t.InverseText)
+						}
+					})
+				}
+			})
+			c.After(next)
+		}
 	}
 	if !a.purgeAnchorDrawn {
 		a.purgeOpen = false

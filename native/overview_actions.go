@@ -86,8 +86,7 @@ func (a *desktop) archiveOverviewPicture(item libraryEntry) {
 		if replacement == "" {
 			e.deleteNodes([]Node{*placement})
 			a.draftKey, a.hover = "", ""
-			a.message("已将图片移入回收站")
-			a.undoDeleteEditor, a.undoDeleteRevision = e, e.Project.Revision
+			a.pushNotice("已将图片移入回收站", &noticeUndo{e, e.Project.Revision})
 			return
 		}
 		placement.Asset = replacement
