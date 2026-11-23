@@ -31,7 +31,7 @@ func NewBitmap(img image.Image) *Bitmap {
 	b := img.Bounds()
 	// Keep the buffer when it is already a tightly packed RGBA at origin;
 	// decoded images frequently qualify and skipping the copy saves megabytes.
-	if rgba, ok := img.(*image.RGBA); ok && b.Min == image.Point{} && rgba.Stride == 4*b.Dx() {
+	if rgba, ok := img.(*image.RGBA); ok && b.Min == (image.Point{}) && rgba.Stride == 4*b.Dx() {
 		return &Bitmap{pixels: rgba}
 	}
 	pixels := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
