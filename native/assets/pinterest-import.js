@@ -21,7 +21,7 @@
     event.dataTransfer.effectAllowed = 'copy';
   }, true);
   // The official Google button lives inside a cross-origin iframe. In the
-  // embedded library, offer the collection connection action in the same form slot.
+  // embedded library, open the Pinterest sign-in page in the system browser.
   // The host handles this fixed destination on a real click or keyboard press.
   const installGoogleLink = () => {
     document.querySelectorAll('div[data-test-id="google-connect-button"]').forEach(container => {
@@ -32,7 +32,7 @@
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.textContent = document.documentElement.lang.toLowerCase().startsWith('zh')
-        ? '用 Google 连接收藏' : 'Connect with Google';
+        ? '在浏览器中用 Google 登录' : 'Continue with Google in browser';
       container.appendChild(link);
     });
   };

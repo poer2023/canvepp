@@ -13,15 +13,6 @@ import (
 	ui "canvepp/native/internal/nsview"
 )
 
-type pinterestLoginRequest uint8
-
-const (
-	noPinterestLogin     pinterestLoginRequest = iota
-	pinterestLoginPrompt                       // Navigation without a user gesture.
-	pinterestLoginToolbar
-	pinterestGoogleClick
-)
-
 type pinterestState struct {
 	vault                                *pinterestVault
 	client                               *pinterestClient
@@ -31,8 +22,6 @@ type pinterestState struct {
 	auth                                 *pinterestAuthorization
 	authCancel                           context.CancelFunc
 	authEpoch                            uint64
-	pendingLogin                         pinterestLoginRequest
-	connectAfterConfig                   bool
 	boards                               []pinterestBoard
 	boardBookmark                        string
 	boardsLoading                        bool
@@ -108,57 +97,9 @@ func (a *desktop) initPinterest() {
 					a.loadPinterestBoards(false)
 				}
 			}
-			if request := p.pendingLogin; request != noPinterestLogin {
-				p.pendingLogin = noPinterestLogin
-				a.requestPinterestLogin(request)
-			}
 			a.invalidateMaterials()
 		})
 	}()
-}
-
-// A website login and the optional boards API have different sessions.
-// Only a configured API client can return from a desktop browser into boards.
-func (a *desktop) requestPinterestLogin(request pinterestLoginRequest) {
-	m := a.materials
-	if m == nil || a.dock.active != dockPinterest || m.showNativePins || a.closing || !a.dockVisible() {
-		return
-	}
-	a.initPinterest()
-	p := m.pin
-	if !p.ready {
-		// A background redirect must not overwrite a pending user click.
-		p.pendingLogin = max(p.pendingLogin, request)
-		return
-	}
-	if request == pinterestGoogleClick && a.win != nil && pinterestBrowserAvailable() {
-		a.setPinterestView(false)
-		a.initPinterestWeb()
-		a.openWorkspace("画布")
-		a.openDock(dockPinterest)
-		a.invalidateMaterials()
-		return
-	}
-	if !p.connected && p.config.validate() != nil {
-		if request != pinterestGoogleClick {
-			a.pinterestSiteLogin()
-			return
-		}
-		a.returnToPinterestCollections()
-		a.openPinterestConfig()
-		p.connectAfterConfig = true
-		a.invalidateMaterials()
-		return
-	}
-	if p.connected {
-		a.returnToPinterestCollections()
-	} else {
-		a.setPinterestView(true)
-		if request != pinterestLoginPrompt && p.client != nil {
-			a.connectPinterest()
-		}
-	}
-	a.invalidateMaterials()
 }
 
 func (a *desktop) returnToPinterestCollections() {
@@ -167,7 +108,6 @@ func (a *desktop) returnToPinterestCollections() {
 }
 func (a *desktop) openPinterestConfig() {
 	p := a.materials.pin
-	p.connectAfterConfig = false
 	p.draft = p.config
 	p.draft.ClientSecret = ""
 	if p.draft.RedirectURI == "" {
@@ -228,10 +168,6 @@ func (a *desktop) savePinterestConfig() {
 			p.pictures = nil
 			p.thumbs = map[string]*ui.Bitmap{}
 			p.status = "连接设置已保存"
-			if p.connectAfterConfig {
-				p.connectAfterConfig = false
-				a.connectPinterest()
-			}
 			a.invalidateMaterials()
 		})
 	}()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +50,32 @@ func TestPinterestLoginHandoffTargets(t *testing.T) {
 		if got := pinterestLoginNavigation(tc.page, tc.target, tc.popup); got != tc.login {
 			t.Errorf("handoff %s: got %t", tc.target, got)
 		}
+	}
+}
+
+func TestPinterestBrowserImageDrop(t *testing.T) {
+	const page = "https://www.pinterest.com/pin/123/"
+	const image = "https://i.pinimg.com/1200x/b.jpg"
+	header := "Version:0.9\r\nStartHTML:0000000100\r\nSourceURL:" + page + "\r\n"
+	markup := `<img alt="茶杯" src="https://i.pinimg.com/236x/b.jpg" srcset="https://i.pinimg.com/236x/b.jpg 236w, https://i.pinimg.com/1200x/b.jpg 1200w, https://elsewhere.test/b.jpg 1600w"><img src="https://i.pinimg.com/unrelated.jpg">`
+	drop := browserPin(map[string]string{"text/html": header + markup})
+	if drop != (webPin{Image: image, Pin: page, Name: "茶杯"}) {
+		t.Fatalf("missing source or full-size image: %+v", drop)
+	}
+	drop = browserPin(map[string]string{"text/html": header + `<a href="/pin/456/">` + markup + `</a>`})
+	if drop.Pin != "https://www.pinterest.com/pin/456/" {
+		t.Fatalf("dragged card should take precedence over the source page: %+v", drop)
+	}
+	drop = browserPin(map[string]string{"text/plain": "https://example.test/image.png"})
+	if drop != (webPin{}) {
+		t.Fatalf("unsupported link accepted: %+v", drop)
+	}
+}
+
+func TestPinterestImageMetadataInBody(t *testing.T) {
+	const image = "https://i.pinimg.com/1200x/b.jpg"
+	source := `<html><head><meta property="og:image" content="https://example.test/other.jpg"></head><body><meta content="` + image + `" property="og:image"></body></html>`
+	if got := pinPageImage(strings.NewReader(source)); got != image {
+		t.Fatalf("missing Pinterest image metadata after the head: %q", got)
 	}
 }

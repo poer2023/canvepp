@@ -12,6 +12,7 @@ import (
 	"time"
 	"unsafe"
 
+	"canvepp/native/internal/nsdesk"
 	ui "canvepp/native/internal/nsview"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -70,6 +71,7 @@ var (
 
 type pinterestBrowser struct {
 	webScroll
+	window             *nsdesk.Window
 	scrollWake         chan struct{}
 	mailbox            *scrollMailbox
 	invalidate         func()
@@ -90,7 +92,7 @@ type pinterestBrowser struct {
 }
 
 func (a *desktop) newPinterestBrowser(login bool) *pinterestBrowser {
-	b := &pinterestBrowser{fromSaved: !login, invalidate: a.win.Invalidate, parent: a.win.NativeHandle(), message: "正在打开 Pinterest…"}
+	b := &pinterestBrowser{window: a.win, fromSaved: !login, invalidate: a.win.Invalidate, message: "正在打开 Pinterest…"}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	b.cancel = cancel
 	go func() {
@@ -118,28 +120,17 @@ func (a *desktop) newPinterestBrowser(login bool) *pinterestBrowser {
 				result := make(chan error, 1)
 				a.publish(func() {
 					if b.closed || a.closing || ctx.Err() != nil {
+						pinPostMessage.Call(h, 0x10, 0, 0)
 						result <- context.Canceled
 						return
 					}
-					if err := b.mount(h); err != nil {
-						pinPostMessage.Call(h, 0x10, 0, 0)
-						result <- err
-						return
-					}
-					b.message = ""
-					if a.wantsPinterestBrowser() {
-						b.place(b.bounds, b.deviceScale)
-					} else {
-						b.hide()
-					}
-					a.win.Invalidate()
-					b.watchPage(a, login)
-					result <- nil
+					b.mount(a, ctx, h, login, result)
 				})
 				select {
 				case err := <-result:
 					return err
 				case <-ctx.Done():
+					pinPostMessage.Call(h, 0x10, 0, 0)
 					return ctx.Err()
 				}
 			}
@@ -192,20 +183,56 @@ func (b *pinterestBrowser) owns() bool {
 		return false
 	}
 	owner, _, _ := pinGetProperty.Call(b.hwnd, uintptr(unsafe.Pointer(pinOwnerProperty)))
-	return owner == b.parent
+	host, _, _ := pinGetParent.Call(b.hwnd)
+	return owner == b.parent && host == b.host
 }
 
-// The browser lives inside a clipping child HWND of the actual canvas. Windows
-// moves and clips both descendants together, including on maximize and DPI changes.
-func (b *pinterestBrowser) mount(h uintptr) error {
-	ownDPI, _, _ := pinDpiContext.Call(b.parent)
+func (b *pinterestBrowser) mount(a *desktop, ctx context.Context, h uintptr, login bool, result chan<- error) {
+	// The clip HWND needs the platform message loop. The NSGo engine thread
+	// draws the view but cannot own an HWND that Chrome sends messages to.
+	b.window.WithNative(func(parent uintptr) {
+		if err := ctx.Err(); err != nil {
+			pinPostMessage.Call(h, 0x10, 0, 0)
+			result <- err
+			return
+		}
+		host, _, err := pinCreate.Call(0, uintptr(unsafe.Pointer(pinStatic)), 0, 0x40000000|0x02000000|0x04000000,
+			0, 0, 1, 1, parent, 0, 0, 0)
+		if host == 0 {
+			pinPostMessage.Call(h, 0x10, 0, 0)
+			result <- err
+			return
+		}
+		go func() {
+			// Reparenting can ask the foreign window to process messages.
+			// Let both the engine and the platform thread keep running.
+			err := attachPinterestWindow(parent, host, h)
+			a.publish(func() {
+				if err != nil || b.closed || a.closing || ctx.Err() != nil {
+					b.release(host, h)
+					if err == nil {
+						err = context.Canceled
+					}
+					result <- err
+					return
+				}
+				b.parent, b.host, b.hwnd = parent, host, h
+				b.message = ""
+				if a.wantsPinterestBrowser() {
+					b.place(b.bounds, b.deviceScale)
+				}
+				b.watchPage(a, login)
+				result <- nil
+			})
+		}()
+	})
+}
+
+func attachPinterestWindow(parent, host, h uintptr) error {
+	ownDPI, _, _ := pinDpiContext.Call(parent)
 	browserDPI, _, _ := pinDpiContext.Call(h)
 	if same, _, _ := pinDpiEqual.Call(ownDPI, browserDPI); same == 0 {
 		return errors.New("incompatible browser DPI context")
-	}
-	host, _, err := pinCreate.Call(0, uintptr(unsafe.Pointer(pinStatic)), 0, 0x40000000|0x02000000|0x04000000, 0, 0, 1, 1, b.parent, 0, 0, 0)
-	if host == 0 {
-		return err
 	}
 	style, _, _ := pinGetLong.Call(h, ^uintptr(15))
 	// WS_CHILD, with caption, resize frame, popup and taskbar buttons removed.
@@ -216,18 +243,13 @@ func (b *pinterestBrowser) mount(h uintptr) error {
 	noBorder := uint32(0xfffffffe) // DWMWA_COLOR_NONE, Windows 11
 	pinDwmAttribute.Call(h, 34, uintptr(unsafe.Pointer(&noBorder)), 4)
 	pinSetParent.Call(h, host)
-	parent, _, _ := pinGetParent.Call(h)
-	if parent != host {
-		pinDestroy.Call(host)
+	if attached, _, _ := pinGetParent.Call(h); attached != host {
 		return errors.New("browser could not be mounted")
 	}
-	ok, _, _ := pinSetProperty.Call(h, uintptr(unsafe.Pointer(pinOwnerProperty)), b.parent)
+	ok, _, _ := pinSetProperty.Call(h, uintptr(unsafe.Pointer(pinOwnerProperty)), parent)
 	if ok == 0 {
-		pinDestroy.Call(host)
 		return errors.New("window ownership unavailable")
 	}
-	b.host, b.hwnd = host, h
-	pinSetPosition.Call(h, 0, 0, 0, 1, 1, 0x20|0x10|0x40)
 	return nil
 }
 
@@ -247,13 +269,15 @@ func (b *pinterestBrowser) place(r ui.Rect, deviceScale float32) {
 	}
 	b.checkOwnerAt = now.Add(500 * time.Millisecond)
 	if !b.owns() {
-		b.hwnd = 0
+		b.release(b.host, 0)
+		b.host, b.hwnd, b.visible = 0, 0, false
 		b.message = "Pinterest 网页已关闭"
 		b.invalidate()
 		return
 	}
 	if !b.visible || b.last != next {
-		pinSetPosition.Call(b.host, 0, uintptr(next[0]), uintptr(next[1]), uintptr(next[2]), uintptr(next[3]), 0x0010|0x0040)
+		const async = 0x4000
+		pinSetPosition.Call(b.host, 0, uintptr(next[0]), uintptr(next[1]), uintptr(next[2]), uintptr(next[3]), 0x14|0x40|async)
 		t := b.trim
 		// Chrome's accessibility bounds can include the last physical pixel
 		// of its app frame. The clip host exposes only the web viewport.
@@ -272,7 +296,7 @@ func (b *pinterestBrowser) place(r ui.Rect, deviceScale float32) {
 		if !b.visible {
 			b.scrollCommand("show")
 		}
-		pinSetPosition.Call(b.hwnd, 0, uintptr(-t[0]), uintptr(-t[1]), uintptr(next[2]+t[0]+t[2]), uintptr(next[3]+t[1]+t[3]), 0x14|0x40|0x4000)
+		pinSetPosition.Call(b.hwnd, 0, uintptr(-t[0]), uintptr(-t[1]), uintptr(next[2]+t[0]+t[2]), uintptr(next[3]+t[1]+t[3]), 0x14|0x40|async)
 		b.visible = true
 		b.last = next
 	}
@@ -285,6 +309,25 @@ func (b *pinterestBrowser) hide() {
 	}
 	b.visible = false
 }
+
+func (b *pinterestBrowser) release(host, h uintptr) {
+	if host == 0 {
+		return
+	}
+	pinShowWindow.Call(host, 0)
+	window := b.window
+	go func() {
+		if h != 0 {
+			pinShowWindow.Call(h, 0)
+			if parent, _, _ := pinGetParent.Call(h); parent == host {
+				pinSetParent.Call(h, 0)
+			}
+			pinPostMessage.Call(h, 0x10, 0, 0)
+		}
+		window.Update(func() { window.WithNative(func(uintptr) { pinDestroy.Call(host) }) })
+	}()
+}
+
 func (b *pinterestBrowser) close() {
 	b.closed = true
 	if b.cancel != nil {
@@ -296,14 +339,11 @@ func (b *pinterestBrowser) close() {
 	if b.stopWatch != nil {
 		b.stopWatch()
 	}
-	if b.owns() {
-		pinShowWindow.Call(b.hwnd, 0)
-		pinSetParent.Call(b.hwnd, 0)
-		pinPostMessage.Call(b.hwnd, 0x10, 0, 0)
+	h := b.hwnd
+	if !b.owns() {
+		h = 0
 	}
-	if b.host != 0 {
-		pinDestroy.Call(b.host)
-	}
+	b.release(b.host, h)
 	b.hwnd, b.host = 0, 0
 }
 func (b *pinterestBrowser) command(n int) {

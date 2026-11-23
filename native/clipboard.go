@@ -87,6 +87,10 @@ func (a *desktop) paste() {
 		if raw, found := strings.CutPrefix(text, cardPrefix); found && a.pasteCards([]byte(raw)) {
 			return
 		}
+		if text = strings.TrimSpace(text); len(text) <= 8192 && (validPinPage(text) || pinImageURL(text)) {
+			a.importBrowserPin(target, a.center(), browserPin(map[string]string{"text/plain": text}))
+			return
+		}
 		nsdesk.Clipboard.ReadFiles(func(paths []string) {
 			if !valid() {
 				return

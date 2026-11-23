@@ -4,16 +4,16 @@ import (
 	_ "embed"
 	"fmt"
 	"net/url"
-
-	"github.com/nsgo-dev/nsgo/core"
 	"strings"
 
 	"canvepp/native/internal/nsdesk"
 	ui "canvepp/native/internal/nsview"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 const pinterestHome = "https://www.pinterest.com/"
 const pinterestLoginURL = pinterestHome + "login/"
+const pinterestSavedLoginURL = pinterestLoginURL + "?next=%2Fme%2Fpins%2F"
 
 //go:embed assets/pinterest-import.js
 var pinterestImportTemplate string
@@ -110,11 +110,21 @@ func pinterestLoginNavigation(current, target string, popup bool) bool {
 }
 
 func (a *desktop) handlePinterestGoogleNavigation(userInitiated bool) {
-	request := pinterestLoginPrompt
-	if userInitiated {
-		request = pinterestGoogleClick
+	if !userInitiated {
+		return
 	}
-	a.publish(func() { a.requestPinterestLogin(request) })
+	a.publish(func() {
+		m := a.materials
+		if !a.closing && a.dockVisible() && a.dock.active == dockPinterest && m != nil && !m.showNativePins {
+			a.openPinterestInBrowser(pinterestSavedLoginURL)
+		}
+	})
+}
+
+func (a *desktop) openPinterestInBrowser(raw string) {
+	if err := nsdesk.Shell.OpenExternal(raw); err != nil {
+		a.message("Pinterest 网页未能打开")
+	}
 }
 
 func (a *desktop) pinterestSiteLogin() {
@@ -122,14 +132,12 @@ func (a *desktop) pinterestSiteLogin() {
 	a.initPinterestWeb()
 	if pinterestEmbeddedAvailable() {
 		b := a.materials.web
-		b.nextURL = pinterestLoginURL
-		b.native.Command("load", pinterestLoginURL)
+		b.nextURL = pinterestSavedLoginURL
+		b.native.Command("load", b.nextURL)
 		a.invalidateMaterials()
 		return
 	}
-	if err := nsdesk.Shell.OpenExternal(pinterestLoginURL); err != nil {
-		a.message("Pinterest 登录页未能打开")
-	}
+	a.openPinterestInBrowser(pinterestSavedLoginURL)
 }
 
 func onPinterestLoginPage(raw string) bool {
@@ -158,9 +166,7 @@ func (a *desktop) pinterestWebView(c *ui.Context) {
 	ui.Column(c).Grow(1).FillWidth().Center().Gap(10).Children(func() {
 		ui.Text(c, "Pinterest")
 		ui.Button(c, "在浏览器中打开").OnClick(func() {
-			if err := nsdesk.Shell.OpenExternal(pinterestHome); err != nil {
-				a.message("Pinterest 网页未能打开")
-			}
+			a.openPinterestInBrowser(pinterestSavedLoginURL)
 		})
 	})
 }
@@ -173,16 +179,20 @@ func (a *desktop) embeddedPinterest(c *ui.Context) {
 		disable(iconButton(c, "forward", "Pinterest 前进", func() { b.native.Command("forward", nil) }), !b.forward)
 		iconButton(c, "refresh", "刷新 Pinterest 网页", func() { b.native.Command("reload", nil) })
 		ui.Spacer(c)
+		disable(iconButton(c, "login", "Pinterest 网页登录", a.pinterestSiteLogin, "在素材栏使用 Pinterest 邮箱或二维码登录"),
+			onPinterestLoginPage(b.currentURL))
 		disable(iconButton(c, "plus", "导入当前 Pin 图片", func() {
 			b.pending, b.at = a.editor, a.center()
 			b.native.Command("read-pin", nil)
 		}), !validPinPage(b.currentURL) || b.pending != nil || a.editor == nil)
 		iconButton(c, "external", "在本机浏览器打开 Pinterest", func() {
 			raw := pinterestHome
-			if pinterestURL(b.currentURL) {
+			if onPinterestLoginPage(b.currentURL) {
+				raw = pinterestSavedLoginURL
+			} else if pinterestURL(b.currentURL) {
 				raw = b.currentURL
 			}
-			_ = nsdesk.Shell.OpenExternal(raw)
+			a.openPinterestInBrowser(raw)
 		})
 	})
 	if b.loadError != "" {

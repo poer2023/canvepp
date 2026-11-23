@@ -34,7 +34,7 @@ func openPinterestLanding(ctx context.Context, login bool, launch func(string) e
 	served := make(chan struct{}, 1)
 	next := pinterestSavedPage
 	if login {
-		next = pinterestLoginURL + "?next=%2Fme%2Fpins%2F"
+		next = pinterestSavedLoginURL
 	}
 	server := &http.Server{ReadHeaderTimeout: 3 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -105,9 +105,11 @@ func (a *desktop) pinterestBrowserContent(c *ui.Context) {
 				open(false)
 			}
 		})
+		iconButton(c, "login", "Pinterest 登录或打开收藏", func() { b.openIfNeeded(a, true, open) })
 	})
 	ui.Row(c.Key("pinterest-viewport")).Grow(1).FillWidth().Children(func() {
-		ui.Box(c.Key("pinterest-browser-slot")).Label("Pinterest 网页内容").Grow(1).MinWidth(0).FillHeight().Center().Draw(func(p *ui.Painter, r ui.Rect) { b.place(r, p.Scale()) }).Children(func() {
+		slot := ui.Box(c.Key("pinterest-browser-slot")).Label("Pinterest 网页内容").Grow(1).MinWidth(0).FillHeight().Center()
+		slot.Draw(func(p *ui.Painter, _ ui.Rect) { b.place(slot.Bounds(), p.Scale()) }).Children(func() {
 			if b.message != "" {
 				ui.Column(c).Center().Gap(6).Children(func() {
 					ui.Text(c, b.message).FontSize(12).TextColor(c.Theme().TextMuted)

@@ -227,9 +227,6 @@ func (a *desktop) pinterestConfigView(c *ui.Context) {
 	})
 	thinScroll(ui.Scroll(c), nil).Grow(1).Padding(8, 28, 24, 28).Children(func() {
 		ui.Column(c).MaxWidth(560).FillWidth().Gap(16).Children(func() {
-			if p.connectAfterConfig {
-				ui.Text(c, "连接 Google 登录的收藏需要先配置 Canvepp 的 Pinterest 应用。").FontSize(12).TextColor(c.Theme().TextMuted)
-			}
 			ui.Column(c).FillWidth().Gap(5).Children(func() {
 				ui.Text(c, "App ID").FontSize(12).TextColor(c.Theme().TextMuted)
 				editHint(c, ui.TextInput(c, &p.draft.ClientID).Label("Pinterest App ID"), "Pinterest 应用 ID").FillWidth().Height(38)
