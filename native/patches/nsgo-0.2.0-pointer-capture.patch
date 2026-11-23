@@ -1,0 +1,47 @@
+--- a/internal/platform/macos/macos.go
++++ b/internal/platform/macos/macos.go
+@@ -2567,7 +2567,10 @@
+ 	if !pressed {
+ 		return // a pan took the press
+ 	}
+-	v.pressed(driver.EventPressUp)
++	// Keep the press modifiers and count while reporting where it ended.
++	up := v.pointer(driver.EventPressUp, event)
++	up.Modifiers, up.Count = v.pressAt.Modifiers, v.pressAt.Count
++	v.report(up)
+ 	if pressed && !v.longFired.Load() && v.within(p, b) {
+ 		e := v.pressAt
+ 		e.Kind, e.Index = driver.EventPress, v.indexAt(p)
+@@ -2948,7 +2951,7 @@
+ 		}
+ 		p := v.windowPoint(loc)
+ 		b := objc.Send[apple.CGRect](v.native, selBounds)
+-		if p.X < 0 || p.Y < 0 || p.X >= b.Size.Width || p.Y >= b.Size.Height {
++		if !v.pressing.Load() && (p.X < 0 || p.Y < 0 || p.X >= b.Size.Width || p.Y >= b.Size.Height) {
+ 			continue
+ 		}
+ 		depth := 0
+--- a/internal/platform/windows/windows.go
++++ b/internal/platform/windows/windows.go
+@@ -2085,6 +2085,11 @@
+ func (w *window) reportMouseMove() {
+ 	root := w.view(w.root)
+ 	under, _ := viewsAt(root, w.pointer, func(v *view) bool { return v.events.Has(driver.EventMouseMove) }, nil)
++	// An in-progress view drag still follows the pointer outside its own bounds.
++	if p := w.pressing; w.held&mkLButton != 0 && p != nil && !p.v.deleted &&
++		p.v.events.Has(driver.EventMouseMove) && !slices.Contains(under, p.v) {
++		under = append(under, p.v)
++	}
+ 	if len(under) == 0 {
+ 		return
+ 	}
+@@ -2436,6 +2441,9 @@
+ 			w.redrawAll()
+ 			return 0
+ 		}
++		if p := w.pressing; p != nil {
++			p.at = at
++		}
+ 		long := w.pressUp()
+ 		if !w.panUp(at) && !long {
+ 			w.press(at)

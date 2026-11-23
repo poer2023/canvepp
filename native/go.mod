@@ -6,6 +6,7 @@ require (
 	github.com/ebitengine/purego v0.11.3
 	github.com/go-richdoc/richdoc v0.4.0
 	github.com/go-rtf/rtf v0.4.0
+	github.com/go-text/typesetting v0.3.5
 	github.com/klippa-app/go-pdfium v1.21.5
 	github.com/mozillazg/go-pinyin v0.21.0
 	github.com/nsgo-dev/nsgo v0.2.0
