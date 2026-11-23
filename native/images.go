@@ -14,7 +14,9 @@ import (
 	"golang.org/x/image/draw"
 )
 
-const imageCacheBudget = 64 << 20
+// Decoded RGBA weight, not file size. Raised once for larger libraries; the
+// tier downgrade path keeps the visible set inside this budget anyway.
+const imageCacheBudget = 96 << 20
 
 // Discrete thumbnail sizes keep cache keys stable; each asset writes at most
 // one file per tier under thumbnails/.
