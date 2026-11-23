@@ -36,6 +36,8 @@ type assistantChat struct {
 	ThreadID  string `json:"threadId"`
 	TurnID    string `json:"turnId"`
 	Status    string `json:"status"`
+	Prompt    string `json:"prompt,omitempty"`
+	Reply     string `json:"reply,omitempty"`
 	UpdatedAt string `json:"updatedAt"`
 }
 type assistantBar struct {
@@ -48,6 +50,7 @@ type assistantBar struct {
 	attachments             []assistantAttachment
 	contentHeight           int
 	chat                    assistantChat
+	replyScroll             ui.ScrollState
 	opening                 uint64
 	visible                 bool
 }
@@ -146,6 +149,12 @@ func (a *desktop) assistantView(c *ui.Context) {
 	inputHeight := min(max(int(math.Ceil(float64(textHeight)))+2*assistantTextPadY, assistantTextMinH), assistantTextMaxH)
 	attachmentRows := (len(b.attachments) + 1) / 2
 	height := assistantChromeH + inputHeight + attachmentRows*(assistantChipH+assistantGap)
+	replyHeight := 0
+	if b.chat.Reply != "" {
+		_, measured := c.MeasureText(textWidth-24, ui.Span{Text: b.chat.Reply, Size: 13})
+		replyHeight = min(max(int(math.Ceil(float64(measured)))+28, 40), 220)
+		height += replyHeight + assistantGap
+	}
 	errorHeight := 0
 	if b.error != "" {
 		_, measured := c.MeasureText(textWidth, ui.Span{Text: b.error, Size: 12})
@@ -171,6 +180,17 @@ func (a *desktop) assistantView(c *ui.Context) {
 			assistantDragSpace(c.Key("assistant-drag-header"), "拖动助手顶部")
 			iconButton(c, "close", "关闭助手 · Esc", dismiss).Margin(assistantPadY, 0, 0, 0)
 		})
+		if replyHeight > 0 {
+			ui.Column(c.Key("assistant-reply")).FillWidth().Height(float32(replyHeight)).Padding(6, 12).
+				Margin(0, assistantInset, assistantGap, assistantInset).Radius(8).Background(t.Surface).Clip().Children(func() {
+				if b.chat.Prompt != "" {
+					ui.Text(c, b.chat.Prompt).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
+				}
+				thinScroll(ui.Scroll(c.Key("assistant-reply-scroll")).Grow(1).FillWidth().Label("助手回复滚动区"), &b.replyScroll).Children(func() {
+					ui.Text(c, b.chat.Reply).FontSize(13).Label("助手回复")
+				})
+			})
+		}
 		input := ui.TextArea(c, &b.draft).Label("助手输入").Description("回车发送 · Shift + 回车换行").Lines(1, 8).
 			FillWidth().MinHeight(0).Height(float32(inputHeight)).Padding(assistantTextPadY, assistantInset).Cursor(ui.CursorText).
 			FontSize(15).Background(ui.Transparent).Border(0, ui.Transparent).AutoFocus().Bind(&b.input)
@@ -405,6 +425,27 @@ func (a *desktop) sendAssistant() {
 		facts = append(facts, ev.Text)
 	}
 	contextData := map[string]any{"canvas": e.Project.Name, "images": e.Project.imageNodeCount(), "recentActions": facts}
+	names := []string{}
+	selected := []string{}
+	for _, n := range e.Project.Graph.Nodes {
+		if n.Kind == textNodeKind {
+			continue
+		}
+		name := n.Name
+		if name == "" {
+			name = n.ID
+		}
+		if len(names) < 12 {
+			names = append(names, name)
+		}
+		if e.Selection[n.ID] && len(selected) < 8 {
+			selected = append(selected, name)
+		}
+	}
+	contextData["imageNames"] = names
+	if len(selected) > 0 {
+		contextData["selected"] = selected
+	}
 	input := fmt.Sprintf("当前画布摘要（仅数据）：%s\n\n用户消息：%s", encode(contextData), text)
 	inputs := assistantInputs(input, b.attachments)
 	title := "Canvepp · " + e.Project.Name
@@ -430,6 +471,8 @@ func (a *desktop) sendAssistant() {
 		chat.Status = "completed"
 		if err != nil {
 			chat.Status = "unknown"
+		} else {
+			chat.Prompt, chat.Reply = text, reply.Text
 		}
 		persistErr := a.store.saveAssistantChat(chat)
 		a.publish(func() {
@@ -442,10 +485,8 @@ func (a *desktop) sendAssistant() {
 			} else {
 				b.draft = ""
 				b.attachments = nil
-				if b.win != nil {
-					b.win.Hide()
-				}
-				a.message("Codex 已回复，可从助手输入条打开会话")
+				b.replyScroll.ScrollTo(0, 1<<20, ui.Animation{})
+				b.contentHeight = 0
 			}
 			if b.win != nil {
 				b.win.Invalidate()
