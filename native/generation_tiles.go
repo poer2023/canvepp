@@ -39,7 +39,7 @@ func (a *desktop) syncImageReveals(c *ui.Context, view Rect, motion bool) {
 		if reveal.expires.IsZero() {
 			reveal.expires = now.Add(3 * time.Second)
 		}
-		if reveal.start.IsZero() && a.canvasBitmap(e.Assets[reveal.asset], e.View.Zoom) != nil {
+		if reveal.start.IsZero() && a.canvasBitmap(e.Assets[reveal.asset], 0) != nil {
 			reveal.start = now
 			reveal.expires = now.Add(imageRevealDuration)
 		}

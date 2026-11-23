@@ -40,17 +40,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 		a.focusCanvasNode()
 		view := Rect{-e.View.X / e.View.Zoom, -e.View.Y / e.View.Zoom, a.canvasW / e.View.Zoom, a.canvasH / e.View.Zoom}
 		if a.images != nil && !a.panelDragging {
-			for _, n := range e.Project.Graph.Nodes {
-				if view.Intersects(nodeRect(n, e.Assets)) {
-					if asset, ok := e.Assets[n.Asset]; ok {
-						size := 512
-						if e.View.Zoom > 2 {
-							size = 1024
-						}
-						a.images.Request(asset, size)
-					}
-				}
-			}
+			a.requestCanvasThumbs(c, e, view)
 		}
 		a.canvasMaterialDrop(c, box, e)
 		if files := box.DroppedFiles(); len(files) > 0 {
@@ -612,7 +602,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			if n.Kind == textNodeKind {
 				a.paintCanvasText(p, n, rect, z)
 			} else if hasAsset {
-				bitmap := a.canvasBitmap(asset, e.View.Zoom)
+				bitmap := a.canvasBitmap(asset, thumbnailTier(float32(max(q.W, q.H)*e.View.Zoom), p.Scale(), asset))
 				var checkSize float32
 				if n.Adobe == nil && (e.Selection[n.ID] || a.hover == n.ID) {
 					checkSize = 12 * z
@@ -674,16 +664,82 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 	})
 }
 
-func (a *desktop) canvasBitmap(asset Asset, zoom float64) *ui.Bitmap {
+// thumbRequest holds one visible image's desired cache tier.
+type thumbRequest struct {
+	asset Asset
+	tier  int
+}
+
+// downgradeTiers lowers the whole set one step at a time until its estimated
+// weight fits the budget share, so a large visible set stops thrashing the
+// cache instead of evicting its neighbours.
+func downgradeTiers(requests []thumbRequest, budget int64) {
+	total := int64(0)
+	for _, r := range requests {
+		total += thumbnailBytes(r.asset, r.tier)
+	}
+	for total > budget*4/5 {
+		downgraded := false
+		total = 0
+		for i, r := range requests {
+			if lower := lowerTier(r.tier); lower != r.tier {
+				requests[i].tier = lower
+				downgraded = true
+			}
+			total += thumbnailBytes(r.asset, requests[i].tier)
+		}
+		if !downgraded {
+			return
+		}
+	}
+}
+
+// requestCanvasThumbs picks a shared tier for the visible set, then requests
+// each card at it.
+func (a *desktop) requestCanvasThumbs(c *ui.Context, e *Editor, view Rect) {
+	ratio := c.PixelRatio()
+	var requests []thumbRequest
+	for _, n := range e.Project.Graph.Nodes {
+		q := nodeRect(n, e.Assets)
+		if !view.Intersects(q) {
+			continue
+		}
+		asset, ok := e.Assets[n.Asset]
+		if !ok {
+			continue
+		}
+		requests = append(requests, thumbRequest{asset, thumbnailTier(float32(max(q.W, q.H)*e.View.Zoom), ratio, asset)})
+	}
+	downgradeTiers(requests, a.images.budget)
+	for _, r := range requests {
+		a.images.Request(r.asset, r.tier)
+	}
+}
+
+// canvasBitmap draws the best cached tier: the requested one first, then a
+// larger tier, then a smaller one, so cards never go blank between tiers.
+func (a *desktop) canvasBitmap(asset Asset, tier int) *ui.Bitmap {
 	if a.images == nil {
 		return nil
 	}
-	if zoom > 2 {
-		if b := a.images.Get(asset, 1024); b != nil {
-			return b
+	if b := a.images.Get(asset, tier); b != nil {
+		return b
+	}
+	for _, t := range thumbnailTiers {
+		if t > tier {
+			if b := a.images.Get(asset, t); b != nil {
+				return b
+			}
 		}
 	}
-	return a.images.Get(asset, 512)
+	for i := len(thumbnailTiers) - 1; i >= 0; i-- {
+		if thumbnailTiers[i] < tier {
+			if b := a.images.Get(asset, thumbnailTiers[i]); b != nil {
+				return b
+			}
+		}
+	}
+	return nil
 }
 
 func drawCanvasPhoto(p *ui.Painter, _ ui.Rect, photo ui.Rect, radius float32, bitmap *ui.Bitmap, checkSize float32) {
@@ -805,11 +861,8 @@ func (a *desktop) previewModal(c *ui.Context) {
 			p.Clip(r, 0, func() {
 				if a.images != nil {
 					b := a.images.Get(asset, 0)
-					if b == nil {
-						b = a.images.Get(asset, 1024)
-					}
-					if b == nil {
-						b = a.images.Get(asset, 512)
+					for i := len(thumbnailTiers) - 1; b == nil && i >= 0; i-- {
+						b = a.images.Get(asset, thumbnailTiers[i])
 					}
 					if b != nil {
 						v := a.previewView

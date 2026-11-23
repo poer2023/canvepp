@@ -241,6 +241,7 @@ type desktop struct {
 	selectionRect      *Rect
 	addSelection       bool
 	canvasW, canvasH   float64
+	pixelRatio         float32
 	fitNext            bool
 	focusNodeID        string
 	locatedTrashKey    string
@@ -878,6 +879,10 @@ func (a *desktop) recoverRun(r NativeRun) {
 
 func (a *desktop) view(c *ui.Context) {
 	defer beginHints(c)()
+	a.pixelRatio = c.PixelRatio()
+	if a.images != nil {
+		a.images.BeginFrame()
+	}
 	if m := a.materials; m != nil && m.web != nil && m.web.browser != nil && !a.wantsPinterestBrowser() {
 		m.web.browser.hide()
 	}

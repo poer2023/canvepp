@@ -182,10 +182,8 @@ func (a *desktop) importMaterialInto(e *Editor, at Point, source, key, name, sou
 				a.message(m.status)
 			} else {
 				if a.images != nil && a.editor == e {
-					size := 512
-					if e.View.Zoom > 2 {
-						size = 1024
-					}
+					rect := nodeRect(n, map[string]Asset{asset.ID: asset})
+					size := thumbnailTier(float32(max(rect.W, rect.H)*e.View.Zoom), a.pixelRatio, asset)
 					a.images.request(asset, size, decoded)
 				}
 				n.Name, n.Asset = asset.Name, asset.ID

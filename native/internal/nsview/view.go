@@ -199,6 +199,7 @@ func (c *Context) Size() (float32, float32) {
 	size := c.surface.scope.Env().Window()
 	return float32(size.Width), float32(size.Height)
 }
+func (c *Context) PixelRatio() float32 { return c.surface.scope.Env().PixelRatio() }
 
 type TitleBarInsets struct{ Height, Left, Right float32 }
 

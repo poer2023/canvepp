@@ -368,10 +368,7 @@ func (a *desktop) overviewThumbnail(box ui.Element, asset Asset, windowHeight fl
 		if a.images == nil || r.Y+r.H < workspaceHeaderHeight || r.Y > windowHeight {
 			return
 		}
-		size := 512
-		if max(fit.W, fit.H) > 500 {
-			size = 1024
-		}
+		size := thumbnailTier(max(fit.W, fit.H), p.Scale(), asset)
 		a.images.Request(asset, size)
 		if b := a.images.Get(asset, size); b != nil {
 			if smallGalleryPicture(&asset) {
