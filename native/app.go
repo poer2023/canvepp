@@ -250,6 +250,8 @@ type desktop struct {
 	previewOpen        bool
 	previewAsset       Asset
 	scrollPans         bool
+	openedAt           time.Time
+	firstPaint         time.Time
 	previewView        Viewport
 	previewDrag        Point
 	previewPanning     bool
@@ -269,7 +271,7 @@ type desktop struct {
 }
 
 func newDesktop(s *Store) (*desktop, error) {
-	a := &desktop{store: s, editors: map[string]*Editor{}, running: map[string]bool{}, left: "画布", status: "已保存", width: 1024, height: 1024, count: 1, frameTimes: make([]int64, 2048)}
+	a := &desktop{store: s, editors: map[string]*Editor{}, running: map[string]bool{}, left: "画布", status: "已保存", width: 1024, height: 1024, count: 1, frameTimes: make([]int64, 2048), openedAt: time.Now()}
 	if err := a.funding.load(s); err != nil {
 		return nil, err
 	}

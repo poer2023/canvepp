@@ -539,6 +539,9 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 		a.frameTimes[a.frameHead%len(a.frameTimes)] = time.Since(start).Nanoseconds()
 		a.frameHead++
 		a.paintCount++
+		if a.firstPaint.IsZero() {
+			a.firstPaint = time.Now()
+		}
 	}()
 	if a.editor == nil {
 		return
@@ -957,7 +960,7 @@ func (a *desktop) performanceReceipt() map[string]any {
 	if len(times) > 0 {
 		p95 = float64(times[int(float64(len(times)-1)*.95)]) / 1e6
 	}
-	return map[string]any{"paintSamples": len(times), "paintCPU_p95_ms": p95, "nativePaintCount": a.paintCount, "metric": "CPU command construction only; not end-to-end GPU FPS", "cacheBytes": func() int64 {
+	return map[string]any{"paintSamples": len(times), "paintCPU_p95_ms": p95, "startupToFirstPaint_ms": a.firstPaint.Sub(a.openedAt).Milliseconds(), "nativePaintCount": a.paintCount, "metric": "CPU command construction only; not end-to-end GPU FPS", "cacheBytes": func() int64 {
 		if a.images == nil {
 			return 0
 		}
