@@ -39,7 +39,7 @@ type Codex struct {
 	writeMu       sync.Mutex
 	stderr        *tailBuffer
 	closing       atomic.Bool
-	errTail       string
+	errTail       atomic.Pointer[string]
 }
 
 func codexPath() string {
@@ -92,8 +92,8 @@ func startCodex(ctx context.Context) (*Codex, error) {
 	go func() {
 		_ = cmd.Wait()
 		// A process nobody closed gets its stderr tail into the run's record.
-		if !c.closing.Load() {
-			c.errTail = stderr.lastLines(6, 600)
+		if tail := stderr.lastLines(6, 600); tail != "" && !c.closing.Load() {
+			c.errTail.Store(&tail)
 		}
 		c.finish()
 	}()
@@ -390,8 +390,8 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 	rawUpdate := update
 	update = func(status, msg string, a *Asset) {
 		// Keep the toast short; the process tail lands on the operation record.
-		if c.errTail != "" && (status == "failed" || status == "unknown") && r.Diagnostics == "" {
-			r.Diagnostics = c.errTail
+		if tail := c.errTail.Load(); tail != nil && (status == "failed" || status == "unknown") && r.Diagnostics == "" {
+			r.Diagnostics = *tail
 		}
 		rawUpdate(status, msg, a)
 	}
