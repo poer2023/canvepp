@@ -117,6 +117,8 @@ type generationRequest struct {
 	Count         int      // 1–4
 	References    []string // node IDs of existing images, at most 8
 	Slots         []string // empty node IDs that receive the results
+	Batch         string   // 委托批次标识，桌面界面请求留空
+	Origin        string   // 来源标记，如 mobile、delegate
 }
 
 func (a *desktop) prepareCanvasGeneration() []NativeRun {
@@ -236,7 +238,7 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 		model = modelChoice{Model: apiImageModel}
 	}
 	for i := range count {
-		r := NativeRun{Funding: a.funding.Image, Model: model.Model, Effort: model.Effort, ID: uuid(), GenerationGroup: groupID, ProjectID: e.Project.ID, NodeID: ids[i%len(ids)], Prompt: prompt, Params: params, Sources: sources, Status: "queued", CreatedAt: timestamp()}
+		r := NativeRun{Funding: a.funding.Image, Model: model.Model, Effort: model.Effort, ID: uuid(), GenerationGroup: groupID, ProjectID: e.Project.ID, NodeID: ids[i%len(ids)], Prompt: prompt, Params: params, Sources: sources, Status: "queued", CreatedAt: timestamp(), Batch: req.Batch, Origin: req.Origin}
 		runs = append(runs, r)
 		a.runs = append([]NativeRun{r}, a.runs...)
 		a.running[r.ID] = true

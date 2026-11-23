@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,6 +270,8 @@ type NativeRun struct {
 	UpdatedAt       string        `json:"updatedAt"`
 	Cancelled       bool          `json:"cancelled"`
 	Diagnostics     string        `json:"diagnostics,omitempty"`
+	Batch           string        `json:"batch,omitempty"`
+	Origin          string        `json:"origin,omitempty"`
 }
 
 func (s *Store) SaveRun(r NativeRun) error {
@@ -393,8 +396,15 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 		rawUpdate(status, msg, a)
 	}
 	if !recoverOnly {
+		marks := map[string]time.Duration{"start": 0}
+		clock := time.Now()
+		mark := func(stage string) { marks[stage] = time.Since(clock) }
+		defer func() {
+			log.Printf("生成耗时 run=%s 进程=%dms 准备=%dms 提交=%dms 等待=%dms", r.ID, marks["codex"].Milliseconds(), marks["ready"].Milliseconds()-marks["codex"].Milliseconds(), marks["submitted"].Milliseconds()-marks["ready"].Milliseconds(), time.Since(clock).Milliseconds()-marks["submitted"].Milliseconds())
+		}()
 		model := (modelChoice{Model: r.Model, Effort: r.Effort}).withDefault(imageModelID)
 		r.Model, r.Effort = model.Model, model.Effort
+		mark("codex")
 		if _, err = c.Account(ctx); err != nil {
 			update("failed", err.Error(), nil)
 			return
@@ -452,6 +462,7 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 			update("cancelled", "", nil)
 			return
 		}
+		mark("ready")
 		r.Status = "submitted"
 		if err = s.SaveRun(r); err != nil {
 			r.Status, r.Error = "failed", err.Error()
@@ -467,6 +478,7 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 			return
 		}
 		r.TurnID = started.Turn.ID
+		mark("submitted")
 		update("running", "", nil)
 		waitTemporaryImage(ctx, c, s, &r, update)
 		return

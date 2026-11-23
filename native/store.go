@@ -153,24 +153,38 @@ func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation)
 			return errors.New("较新的画布内容已保存，拒绝覆盖")
 		}
 	}
-	for _, n := range p.Graph.Nodes {
-		var count int
-		if err = tx.QueryRow("SELECT COUNT(*) FROM purged_nodes WHERE id=?", n.ID).Scan(&count); err != nil {
+	var purgedSet map[string]bool
+	{
+		// One scan instead of a per-node probe; purged sets stay small.
+		purgedSet = map[string]bool{}
+		rows, qerr := tx.Query("SELECT id FROM purged_nodes")
+		if qerr != nil {
+			return qerr
+		}
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			purgedSet[id] = true
+		}
+		if err = rows.Err(); err != nil {
+			rows.Close()
 			return err
 		}
-		if count > 0 {
-			return errors.New("永久删除的图片不能恢复")
+		rows.Close()
+		for _, n := range p.Graph.Nodes {
+			if purgedSet[n.ID] {
+				return errors.New("永久删除的图片不能恢复")
+			}
 		}
 	}
 	if _, err = tx.Exec("INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", p.ID, string(encode(p))); err != nil {
 		return err
 	}
 	for _, t := range trash {
-		var purged int
-		if err = tx.QueryRow("SELECT COUNT(*) FROM purged_nodes WHERE id=?", t.Node.ID).Scan(&purged); err != nil {
-			return err
-		}
-		if purged > 0 {
+		if purgedSet[t.Node.ID] {
 			continue
 		}
 		if _, err = tx.Exec("INSERT INTO canvas_trash VALUES(?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET body=excluded.body", t.ID, p.ID, t.Node.ID, string(encode(t))); err != nil {

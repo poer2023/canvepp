@@ -810,6 +810,8 @@ func (a *desktop) runGeneration(runs []NativeRun) {
 			a.failQueuedGeneration(runs, "未能保存生成任务："+err.Error(), true)
 			return
 		}
+		awake := preventSleep()
+		defer awake()
 		dispatchGenerationBatch(runs, parallel, slots, func(r NativeRun) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			defer cancel()
@@ -876,6 +878,8 @@ func (a *desktop) recoverRun(r NativeRun) {
 		a.generationNotices.start([]NativeRun{r})
 	}
 	go func() {
+		awake := preventSleep()
+		defer awake()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
 		executeNative(ctx, a.store, r, true, a.receiveRun)
