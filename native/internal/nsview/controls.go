@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,16 +58,12 @@ func Checkbox(c *Context, value *bool, text string) Element {
 	})
 	return e
 }
-func RadioBase[T comparable](c *Context, group *T, value T) Element {
-	e := ButtonBase(c).Role(core.RoleRadio)
-	if next, ok := e.state.pending.(T); ok {
-		*group = next
-	}
-	return e.Selected(*group == value).OnClick(func() {
-		e.state.pending, e.state.changed = value, true
-	})
+func RadioBase(c *Context, selected bool) Element {
+	return ButtonBase(c).Role(core.RoleRadio).Selected(selected)
 }
-func Divider(c *Context) Element { return Box(c).Height(1).FillWidth().Background(c.Theme().Border) }
+func Divider(c *Context) Element {
+	return Box(c).Height(1).AlignSelf(Stretch).Shrink(0).Background(c.Theme().Border)
+}
 func TextInput(c *Context, binding *string) Element {
 	e := makeElement(c, kindInput).FontSize(c.Theme().FontSize)
 	e.input = binding
@@ -123,8 +120,70 @@ func (e Element) OnShortcut(mods Modifiers, key Key, fn func()) Element {
 func (e Element) Shortcut(mods Modifiers, key Key) bool {
 	return e.Focused() && e.context.Shortcut(mods, key)
 }
-func (e Element) Drag(value any) Element           { e.drag = value; return e }
-func (e Element) FocusGroup(_ Orientation) Element { return e.Focusable() }
+func (e Element) Drag(value any) Element { e.drag = value; return e }
+func (e Element) FocusGroup(orientation Orientation) Element {
+	e.horizontalFocus = orientation == Horizontal
+	return e
+}
+
+func (e Element) radioGroup() Element {
+	if e.role == core.RoleRadio && e.parent != nil && e.parent.horizontalFocus {
+		return e.parent
+	}
+	return nil
+}
+
+func radioOptions(group Element) []Element {
+	var options []Element
+	for _, child := range group.children {
+		if child.role == core.RoleRadio && child.onClick != nil && child.focus && !child.disabled && !child.hidden {
+			options = append(options, child)
+		}
+	}
+	return options
+}
+
+func (e Element) acceptsFocus() bool {
+	if group := e.radioGroup(); group != nil {
+		options := radioOptions(group)
+		for _, option := range options {
+			if option.selected {
+				return option == e
+			}
+		}
+		return len(options) > 0 && options[0] == e
+	}
+	return e.focus
+}
+
+func (s *Surface) moveRadioFocus(e Element, key Key, mods Modifiers) bool {
+	group := e.radioGroup()
+	if group == nil || mods != 0 {
+		return false
+	}
+	options := radioOptions(group)
+	i := slices.Index(options, e)
+	if i < 0 {
+		return false
+	}
+	switch key {
+	case KeyLeft:
+		i = (i + len(options) - 1) % len(options)
+	case KeyRight:
+		i = (i + 1) % len(options)
+	case KeyHome:
+		i = 0
+	case KeyEnd:
+		i = len(options) - 1
+	default:
+		return false
+	}
+	option := options[i]
+	option.onClick()
+	s.Invalidate()
+	s.scope.AfterFunc(time.Millisecond, option.state.ref.Focus)
+	return true
+}
 
 type Key string
 
@@ -222,6 +281,7 @@ type InputEvent struct {
 	Text              string
 	Caret             int
 	X, Y              float32
+	PageX, PageY      float32 // Pointer location in the containing surface.
 	Button, Clicks    int
 	DX, DY            float32
 	Precise, Momentum bool
@@ -257,8 +317,11 @@ func (s *Surface) keys(get func() Element, event core.KeyEvent) bool {
 		}
 		return true
 	}
+	if s.moveRadioFocus(get(), key, mods) {
+		return true
+	}
 	name := shortcutName(mods, key)
-	if _, ok := s.shortcuts[name]; ok {
+	if _, ok := s.shortcuts[name]; ok && name != "escape" {
 		s.shortcut(name)
 		return true
 	}
@@ -327,8 +390,29 @@ func (s *Surface) panDrag(get func() Element, event core.PanEvent) {
 	s.Invalidate()
 }
 
-func mouseEvent(kind InputKind, at core.Point, mods core.Modifiers, button, clicks int) InputEvent {
-	return InputEvent{Kind: kind, X: float32(at.X), Y: float32(at.Y), Mods: modifiers(mods), Button: button, Clicks: clicks}
+func mouseEvent(kind InputKind, at, page core.Point, mods core.Modifiers, button, clicks int) InputEvent {
+	return InputEvent{
+		Kind: kind, X: float32(at.X), Y: float32(at.Y), PageX: float32(page.X), PageY: float32(page.Y),
+		Mods: modifiers(mods), Button: button, Clicks: clicks,
+	}
+}
+
+// Observe the native hint events so pointer focus and keyboard focus can
+// share the same control without opening the same tooltip.
+type keyboardFocusHint struct {
+	surface *Surface
+	state   *frameState
+}
+
+func (keyboardFocusHint) Render(*core.Scope) core.Node { return nil }
+
+func (h keyboardFocusHint) Hint(*core.Scope, *core.Ref) (core.Node, func(core.HintChange)) {
+	return nil, func(change core.HintChange) {
+		if change == core.HintFocus || change == core.HintBlur {
+			h.state.keyboardFocused = change == core.HintFocus
+			h.surface.Invalidate()
+		}
+	}
 }
 
 func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core.Bounds), children []core.Node) core.Node {
@@ -342,23 +426,27 @@ func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core
 		AccessibilityLevel:           func() int { return get().level },
 		Disabled:                     func() bool { return get().disabled }, Selected: func() bool { return get().selected },
 		Expanded: func() bool { return get().expanded }, Selectable: first.selectable,
-		Focusable: func() bool { return get().focus }, OnKeyDown: func(ev core.KeyEvent) bool { return s.keys(get, ev) },
+		Focusable: func() bool { return get().acceptsFocus() }, OnKeyDown: func(ev core.KeyEvent) bool { return s.keys(get, ev) },
+		NoFocus: first.parent != nil && first.parent.kind == kindDialog,
 		OnFocus: func() { state.focused = true; s.Invalidate() },
-		OnBlur:  func() { state.focused = false; state.pressed = false; s.Invalidate() },
+		OnBlur: func() {
+			state.focused, state.keyboardFocused, state.pressed = false, false, false
+			s.Invalidate()
+		},
 	}
-	if first.noInput {
-		view.PointerEvents = core.PointerEventsNone
+	if first.focus {
+		view.Tooltip = keyboardFocusHint{s, state}
 	}
-	if first.passInput {
-		view.PointerEvents = core.PointerEventsBoxNone
-	}
+	view.PointerEvents = first.pointerEvents()
 	if first.dragWindow {
 		view.Desktop.WindowDrag = core.WindowDragOn
 	}
 	if first.toggle != nil {
 		view.Checked = func() bool { return *get().toggle }
+	} else if first.role == core.RoleRadio {
+		view.Checked = func() bool { return get().selected }
 	}
-	if first.onClick != nil || first.toggle != nil || first.menu != nil || first.handleInput != nil || first.drag != nil {
+	if first.onClick != nil || first.toggle != nil || first.menu != nil {
 		view.OnPress = func(ev core.PressEvent) {
 			current := get()
 			switch {
@@ -372,21 +460,26 @@ func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core
 				}
 			case current.onClick != nil && s.dragData == nil:
 				current.onClick()
+				if current.radioGroup() != nil {
+					s.scope.AfterFunc(time.Millisecond, ref.Focus)
+				}
 			}
 			s.Invalidate()
 		}
+	}
+	if view.OnPress != nil || first.handleInput != nil || first.drag != nil {
 		view.OnPressDown = func(ev core.PressEvent) {
 			state.pressed = true
 			state.press = ev.PagePosition
-			if get().focus {
+			if get().acceptsFocus() {
 				ref.Focus()
 			}
-			s.event(get, mouseEvent(InputPointerDown, ev.Position, ev.Modifiers, 0, ev.Clicks))
+			s.event(get, mouseEvent(InputPointerDown, ev.Position, ev.PagePosition, ev.Modifiers, 0, ev.Clicks))
 			s.Invalidate()
 		}
 		view.OnPressUp = func(ev core.PressEvent) {
 			state.pressed = false
-			s.event(get, mouseEvent(InputPointerUp, ev.Position, ev.Modifiers, 0, ev.Clicks))
+			s.event(get, mouseEvent(InputPointerUp, ev.Position, ev.PagePosition, ev.Modifiers, 0, ev.Clicks))
 			s.Invalidate()
 		}
 	}
@@ -407,26 +500,38 @@ func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core
 				button = 2
 				if !state.middleDown {
 					state.middleDown = true
-					s.event(get, mouseEvent(InputPointerDown, ev.Position, ev.Modifiers, button, 1))
+					s.event(get, mouseEvent(InputPointerDown, ev.Position, ev.PagePosition, ev.Modifiers, button, 1))
 					s.watchMiddle(get)
 				}
 			}
-			s.event(get, mouseEvent(InputPointerMove, ev.Position, ev.Modifiers, button, 0))
+			s.event(get, mouseEvent(InputPointerMove, ev.Position, ev.PagePosition, ev.Modifiers, button, 0))
 		}
 		view.OnWheel = func(ev core.WheelEvent) {
-			in := mouseEvent(InputScroll, ev.Position, ev.Modifiers, 0, 0)
-			in.DX, in.DY, in.Precise = float32(ev.Delta.X), float32(ev.Delta.Y), ev.Touchpad
+			in := mouseEvent(InputScroll, ev.Position, core.Point{}, ev.Modifiers, 0, 0)
+			// OnWheel gives content motion; InputScroll gives viewport offset motion.
+			in.DX, in.DY, in.Precise = -float32(ev.Delta.X), -float32(ev.Delta.Y), ev.Touchpad
 			s.event(get, in)
 		}
 		view.OnPinch = func(ev core.GestureEvent) {
-			in := mouseEvent(InputZoom, ev.Position, core.Modifiers{}, 0, 0)
-			in.Scale = ev.Value
-			s.event(get, in)
+			previous := state.pinchScale
+			if ev.Phase == core.GestureBegan || previous <= 0 {
+				previous = 1
+			}
+			state.pinchScale = ev.Value
+			if ev.Phase == core.GestureEnded || ev.Phase == core.GestureCancelled {
+				state.pinchScale = 0
+			}
+			if ev.Phase != core.GestureCancelled && ev.Value > 0 && ev.Value != previous {
+				in := mouseEvent(InputZoom, ev.Position, core.Point{}, core.Modifiers{}, 0, 0)
+				in.Scale = ev.Value / previous
+				s.event(get, in)
+			}
 		}
 	}
 	if first.contextMenu != nil {
 		view.OnContextMenu = func(ev core.ContextMenuEvent) {
 			if build := get().contextMenu; build != nil {
+				s.event(get, mouseEvent(InputPointerDown, ev.Position, ev.PagePosition, ev.Modifiers, 1, 1))
 				s.popup(build, ev.PagePosition)
 			}
 		}
@@ -488,7 +593,13 @@ func (s *Surface) nativeInput(get func() Element, layout func(core.Bounds)) core
 		AccessibilityDescriptionFunc: func() string { return get().description },
 		Invalid:                      func() bool { return get().invalid != "" },
 		PlaceholderFunc:              func() string { return get().placeholder },
-		StyleFunc:                    func() core.Style { return get().nativeStyle() }, Value: func() string { return *get().input },
+		StyleFunc: func() core.Style {
+			current := get()
+			style := current.nativeStyle()
+			style.PlaceholderColor = current.context.Theme().TextMuted.native()
+			return style
+		},
+		Value:     func() string { return *get().input },
 		Multiline: first.multiline, Masked: first.masked, Disabled: func() bool { return get().disabled },
 		OnChange: func(value string) {
 			current := get()

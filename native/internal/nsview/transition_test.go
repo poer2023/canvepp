@@ -57,6 +57,10 @@ func TestPaneExitLeavesLayoutAndFocusImmediately(t *testing.T) {
 				out.style.Opacity.Value() >= 1 || out.style.Opacity.Value() <= 0 || out.style.Transform.TranslateX >= 0 {
 				t.Fatal("pane did not slide and fade as an inert layer")
 			}
+			if out.nativeStyle().Opacity != out.style.Opacity ||
+				out.children[0].nativeStyle().Opacity != out.children[0].style.Opacity {
+				t.Fatal("disabling input dimmed the exiting pane before the fade finished")
+			}
 			alpha := out.style.Opacity.Value()
 			change(true)
 			if restored := leaving(); restored == nil || restored.leaving ||

@@ -69,13 +69,15 @@ func NewWindow(opts WindowOptions) *Window {
 	content := func(scope *core.Scope) core.Node {
 		w.scope = scope
 		if opts.TitleBarStyle == TitleBarHidden || opts.Frameless {
-			desktop.SetTitleBar(scope, desktop.TitleBarHidden, 42)
+			desktop.SetTitleBar(scope, desktop.TitleBarHidden, 32)
 		}
 		if opts.AlwaysOnTop {
 			desktop.SetWindowLevel(scope, desktop.WindowLevelFloating)
 		}
 		if opts.HideWindowButtons || opts.Frameless {
 			desktop.SetWindowControls(scope, desktop.WindowControls{Hidden: true})
+		} else if runtime.GOOS == "darwin" && opts.TitleBarStyle == TitleBarHidden {
+			desktop.SetWindowControls(scope, desktop.WindowControls{TrafficLights: core.Point{X: 9}})
 		}
 		if opts.AutoHideMenuBar {
 			desktop.SetMenuBar(scope, desktop.MenuBarAutoHide)

@@ -122,12 +122,24 @@ func (e Element) MinHeight(h float32) Element       { e.style.MinHeight = pt(h);
 func (e Element) FillWidth() Element                { e.style.Width = core.Pct(100); return e }
 func (e Element) FillHeight() Element               { e.style.Height = core.Pct(100); return e }
 func (e Element) Fill() Element                     { return e.FillWidth().FillHeight() }
-func (e Element) Grow(f float32) Element            { e.style.FlexGrow = f; return e }
-func (e Element) Shrink(f float32) Element          { e.style.FlexShrink = f; return e }
-func (e Element) Basis(w float32) Element           { e.style.FlexBasis = pt(w); return e }
-func (e Element) Row() Element                      { e.style.Direction = core.Row; return e }
-func (e Element) Column() Element                   { e.style.Direction = core.Column; return e }
-func (e Element) Wrap() Element                     { e.style.Wrap = core.Wrap; return e }
+func (e Element) Grow(f float32) Element {
+	e.style.FlexGrow = f
+	if e.style.FlexBasis == (core.Length{}) {
+		e.style.FlexBasis = core.Pct(0)
+	}
+	return e
+}
+func (e Element) Shrink(f float32) Element { e.style.FlexShrink = f; return e }
+func (e Element) Basis(w float32) Element  { e.style.FlexBasis = pt(w); return e }
+func (e Element) Row() Element {
+	e.style.Direction = core.Row
+	if e.style.AlignItems == 0 {
+		e.style.AlignItems = core.AlignCenter
+	}
+	return e
+}
+func (e Element) Column() Element { e.style.Direction = core.Column; return e }
+func (e Element) Wrap() Element   { e.style.Wrap = core.Wrap; return e }
 func (e Element) Reverse() Element {
 	if e.style.Direction == core.Row {
 		e.style.Direction = core.RowReverse

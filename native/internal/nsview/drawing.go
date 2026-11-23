@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-text/typesetting/segmenter"
 	"github.com/nsgo-dev/nsgo/core"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
@@ -98,36 +99,98 @@ type Span struct {
 	Weight int
 }
 type TextLayout struct {
-	text string
-	font Font
-	wrap float32
+	lines   []string
+	font    core.Font
+	advance float32
+	width   float32
+}
+
+var hardLineBreaks = strings.NewReplacer(
+	"\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n",
+)
+
+func (f Font) native() core.Font {
+	return core.Font{Family: f.Family, Size: core.Points(f.Size), Weight: core.FontWeight(f.Weight)}
 }
 
 func ShapeText(text string, font Font, wrap float32) *TextLayout {
-	return &TextLayout{text, font, wrap}
+	var drawing core.Drawing
+	return shapeText(text, font, wrap, drawing.TextMetrics)
 }
+
+func (c *Context) ShapeText(text string, font Font, wrap float32) *TextLayout {
+	return shapeText(text, font, wrap, c.surface.scope.MeasureText)
+}
+
+func (p *Painter) ShapeText(text string, font Font, wrap float32) *TextLayout {
+	return shapeText(text, font, wrap, p.drawing.TextMetrics)
+}
+
 func (l *TextLayout) Size() (float32, float32) {
-	lines := strings.Split(l.text, "\n")
-	var width float32
-	var count int
-	for _, line := range lines {
-		w := float32(0)
-		for _, r := range line {
-			if r >= 0x2e80 {
-				w += l.font.Size
-			} else {
-				w += l.font.Size * .56
+	return l.width, float32(len(l.lines)) * l.advance
+}
+
+func shapeText(text string, font Font, wrap float32, measure func(string, core.Font) core.TextMetrics) *TextLayout {
+	layout := &TextLayout{font: font.native(), advance: font.Size * font.LineHeight}
+	if layout.advance <= 0 {
+		layout.advance = measure("", layout.font).LineHeight
+	}
+	measureWidth := func(s string) float32 { return measure(s, layout.font).Width }
+	var seg segmenter.Segmenter
+	for _, line := range strings.Split(hardLineBreaks.Replace(text), "\n") {
+		width := measureWidth(line)
+		if wrap <= 0 || width <= wrap || seg.InitWithString(line) != nil {
+			layout.addLine(line, width)
+			continue
+		}
+		layout.wrapLine(line, wrap, &seg, measureWidth)
+	}
+	return layout
+}
+
+func (l *TextLayout) addLine(line string, width float32) {
+	l.lines = append(l.lines, line)
+	l.width = max(l.width, width)
+}
+
+func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmenter, width func(string) float32) {
+	type boundary struct {
+		offset int
+		legal  bool
+	}
+	breaks := []boundary{{}}
+	words, clusters := seg.LineIterator(), seg.GraphemeIterator()
+	legal := 0
+	for clusters.Next() {
+		g := clusters.Grapheme()
+		end := g.OffsetInBytes + g.LengthInBytes
+		for legal < end && words.Next() {
+			part := words.Line()
+			legal = part.OffsetInBytes + part.LengthInBytes
+		}
+		breaks = append(breaks, boundary{end, end == legal})
+	}
+	for start, last := 0, len(breaks)-1; start < last; {
+		fit, word := start, start
+		offset := breaks[start].offset
+		for end := start + 1; end <= last; end++ {
+			if width(line[offset:breaks[end].offset]) > wrap && fit > start {
+				break
+			}
+			fit = end
+			if breaks[end].legal {
+				word = end
 			}
 		}
-		if l.wrap > 0 && w > l.wrap {
-			count += int(w/l.wrap) + 1
-			w = l.wrap
-		} else {
-			count++
+		// Use the last Unicode line break that fits, or a whole grapheme
+		// when an individual word is wider than the available space.
+		if fit < last && word > start {
+			fit = word
 		}
-		width = max(width, w)
+		part := line[offset:breaks[fit].offset]
+		l.addLine(part, width(part))
+		start = fit
 	}
-	return width, float32(count) * l.font.Size * 1.25
 }
 func RegisterFont(data []byte, family string) error {
 	registeredFonts = append(registeredFonts, localFont{data, family})
@@ -195,14 +258,17 @@ func (p *Painter) Clip(r Rect, radius float32, f func()) {
 	f()
 }
 func (p *Painter) Text(x, y float32, text string, size float32, color Color) {
-	p.TextLayout(ShapeText(text, Font{Size: size, Family: p.context.theme.Font}, 0), x, y, color)
+	p.TextLayout(&TextLayout{
+		lines:   strings.Split(hardLineBreaks.Replace(text), "\n"),
+		font:    Font{Size: size, Family: p.context.theme.Font}.native(),
+		advance: size * 1.25,
+	}, x, y, color)
 }
 func (p *Painter) TextLayout(layout *TextLayout, x, y float32, color Color) {
-	font := core.Font{Family: layout.font.Family, Size: core.Points(layout.font.Size), Weight: core.FontWeight(layout.font.Weight)}
 	d := p.drawing.SetTextBaseline(core.BaselineTop).SetFillColor(color.native())
-	for _, line := range strings.Split(layout.text, "\n") {
-		d.FillText(line, x, y, font)
-		y += layout.font.Size * 1.25
+	for _, line := range layout.lines {
+		d.FillText(line, x, y, layout.font)
+		y += layout.advance
 	}
 }
 func (p *Painter) Icon(svg *SVG, r Rect, c Color) {

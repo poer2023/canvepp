@@ -6,6 +6,7 @@ package nsview
 import (
 	"fmt"
 	"reflect"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -17,6 +18,8 @@ type View func(*Context)
 type frameState struct {
 	press                 core.Point
 	spaceDown, middleDown bool
+	pinchScale            float32
+	keyboardFocused       bool
 	fileDrag              bool
 	deferred              bool
 	id                    uint64
@@ -99,7 +102,7 @@ func (s *Surface) build() Element {
 	if s.scope.Dark() {
 		theme = DarkTheme()
 	}
-	c := &Context{surface: s, theme: theme, now: s.scope.Now(), parent: new(Element)}
+	c := &Context{surface: s, theme: theme, now: s.scope.Now(), parent: new(Element), deferred: new(bool)}
 	s.shortcuts = make(map[string]func())
 	root := makeElement(c, kindView)
 	c.root, *c.parent, s.root = root, root, root
@@ -128,7 +131,10 @@ func (s *Surface) build() Element {
 }
 
 func (s *Surface) Node() core.Node {
-	s.scope.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, func() { s.shortcut("escape") })
+	s.scope.OnBackPress(func() bool {
+		s.shortcut("escape")
+		return true
+	})
 	for _, key := range []string{"mod+,", "mod+shift+space"} {
 		s.scope.OnKey(key, func() { s.shortcut(key) })
 	}
@@ -168,7 +174,7 @@ type Context struct {
 	theme    *Theme
 	now      time.Time
 	key      any
-	deferred bool
+	deferred *bool
 }
 
 func (c *Context) Key(key any) *Context {
@@ -180,6 +186,15 @@ func (c *Context) Key(key any) *Context {
 func (c *Context) Root() Element     { return c.root }
 func (c *Context) Theme() *Theme     { return c.theme }
 func (c *Context) SetTheme(t *Theme) { *c.theme = *t }
+func (c *Context) InListRow() bool   { return *c.deferred }
+
+func (c *Context) InvalidateAfterLayout(needed func() bool) {
+	c.surface.scope.Post(func() {
+		if needed() {
+			c.surface.Invalidate()
+		}
+	})
+}
 func (c *Context) Size() (float32, float32) {
 	size := c.surface.scope.Env().Window()
 	return float32(size.Width), float32(size.Height)
@@ -189,7 +204,12 @@ type TitleBarInsets struct{ Height, Left, Right float32 }
 
 func (c *Context) TitleBar() TitleBarInsets {
 	bar := c.surface.scope.Env().TitleBar()
-	return TitleBarInsets{float32(bar.Top), float32(bar.Left), float32(bar.Right)}
+	left := float32(bar.Left)
+	if runtime.GOOS == "darwin" {
+		// The SDK reserves eight extra points after the traffic lights.
+		left = max(0, left-8)
+	}
+	return TitleBarInsets{float32(bar.Top), left, float32(bar.Right)}
 }
 
 func (c *Context) Vibrancy() bool {
@@ -212,6 +232,10 @@ func (c *Context) After(delay time.Duration) {
 func (c *Context) AnimationFrame() { c.After(time.Second / 60) }
 
 func (c *Context) MeasureText(w float32, spans ...Span) (float32, float32) {
+	if len(spans) == 1 && w > 0 {
+		span := spans[0]
+		return c.ShapeText(span.Text, Font{Size: span.Size, Weight: span.Weight, Family: c.theme.Font}, w).Size()
+	}
 	var x, height float32
 	for _, span := range spans {
 		metrics := c.surface.scope.MeasureText(span.Text, core.Font{Size: core.Points(span.Size), Family: c.theme.Font, Weight: core.FontWeight(span.Weight)})
@@ -247,6 +271,7 @@ const (
 	kindScroll  nodeKind = "scroll"
 	kindList    nodeKind = "list"
 	kindOverlay nodeKind = "overlay"
+	kindDialog  nodeKind = "dialog"
 	kindNative  nodeKind = "native"
 )
 
@@ -258,6 +283,7 @@ type element struct {
 	kind                                                               nodeKind
 	path                                                               string
 	state                                                              *frameState
+	parent                                                             Element
 	style                                                              core.Style
 	transition                                                         *ElementTransition
 	children                                                           []Element
@@ -265,6 +291,7 @@ type element struct {
 	role                                                               Role
 	level                                                              int
 	focus, autofocus, disabled, hidden, dragWindow, noInput, passInput bool
+	horizontalFocus, highlighted                                       bool
 	leaving                                                            bool
 	selected, expanded, masked, multiline, selectable                  bool
 	input                                                              *string
@@ -286,7 +313,7 @@ type element struct {
 	scrollbar                                                          *scrollbarLook
 	anchor                                                             Element
 	anchorSide                                                         Anchor
-	endAlign                                                           bool
+	anchorAlign                                                        core.Align
 	dismiss                                                            func()
 	menu                                                               func(*Menu)
 	contextMenu                                                        func(*Menu)
@@ -295,9 +322,10 @@ type element struct {
 }
 
 func makeElement(c *Context, kind nodeKind) Element {
-	e := &element{context: c, kind: kind}
+	e := &element{context: c, kind: kind, style: core.Style{FlexShrink: 1}}
 	identity := c.key
 	if parent := *c.parent; parent != nil {
+		e.parent = parent
 		if identity == nil {
 			identity = len(parent.children)
 		}
@@ -321,7 +349,7 @@ func (e Element) Key(key any) Element {
 	e.state = s.states[e.path]
 	if e.state == nil {
 		s.nextID++
-		e.state = &frameState{id: s.nextID, deferred: e.context.deferred}
+		e.state = &frameState{id: s.nextID, deferred: e.context.InListRow()}
 		s.states[e.path] = e.state
 	}
 	e.state.seen = s.frame
@@ -368,6 +396,19 @@ func (h *Handle) Focus() {
 	}
 }
 
+// FocusAfterUpdate waits for the current change in the view tree, such
+// as dismissal of a modal, before requesting focus.
+func (h *Handle) FocusAfterUpdate() {
+	if h.element == nil {
+		h.focus = true
+		return
+	}
+	scope := h.element.context.surface.scope
+	scope.Post(func() {
+		scope.AfterFunc(time.Millisecond, h.Focus)
+	})
+}
+
 func (h Handle) Bounds(*Context) Rect {
 	if h.element == nil {
 		return Rect{}
@@ -410,6 +451,13 @@ func (e Element) ID() uint64 {
 	return e.state.id
 }
 func (e Element) Valid() bool { return e != nil }
+func (e Element) Mounted() bool {
+	if e == nil {
+		return false
+	}
+	_, mounted := e.state.ref.Bounds()
+	return mounted
+}
 func (e Element) LocalToWindow(x, y float32) (float32, float32) {
 	r := e.Bounds()
 	return r.X + x, r.Y + y
@@ -417,11 +465,11 @@ func (e Element) LocalToWindow(x, y float32) (float32, float32) {
 func (e Element) Hovered() bool      { return e.state.hovered }
 func (e Element) Pressed() bool      { return e.state.pressed }
 func (e Element) Focused() bool      { return e.state.focused }
-func (e Element) FocusVisible() bool { return e.Focused() }
+func (e Element) FocusVisible() bool { return e.Focused() && e.state.keyboardFocused }
 func (e Element) FocusWithin() bool {
 	return e.state.ref.HoldsFocus()
 }
-func (e Element) Highlighted() bool { return e.Hovered() || e.Focused() }
+func (e Element) Highlighted() bool { return e.highlighted || e.Hovered() || e.FocusVisible() }
 func (e Element) PointerPosition() (float32, float32, bool) {
 	return e.state.pointer.X, e.state.pointer.Y, e.Hovered()
 }
@@ -465,7 +513,10 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 		node.OnLayout = layout
 		return node
 	case kindText:
-		return core.Text{Ref: ref, StyleFunc: style, ContentFunc: func() string { return get().text }, LabelFunc: label, OnLayout: layout, Selectable: nativeSelectable(first.selectable)}
+		return core.Text{
+			Ref: ref, StyleFunc: style, ContentFunc: func() string { return get().text }, LabelFunc: label,
+			Role: first.role, PointerEvents: first.pointerEvents(), OnLayout: layout, Selectable: nativeSelectable(first.selectable),
+		}
 	case kindInput:
 		return s.nativeInput(get, layout)
 	case kindImage:
@@ -482,6 +533,14 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 		return s.nativeList(get, layout)
 	case kindOverlay:
 		return s.overlay(get, layout, children)
+	case kindDialog:
+		return core.Modal{
+			StyleFunc: style, Children: children, Label: first.label,
+			OnRequestClose: func(string) {
+				get().dismiss()
+				s.Invalidate()
+			},
+		}
 	}
 	paint := func(over bool) core.Node {
 		return core.Show{When: func() bool {
@@ -504,7 +563,25 @@ func (e Element) nativeStyle() core.Style {
 	if e.hidden {
 		style.Display = core.DisplayNone
 	}
+	if e.disabled && !e.leaving {
+		style.Opacity = core.Alpha(style.Opacity.Value() * .5)
+	}
+	if e.parent != nil && e.parent.kind == kindScroll {
+		// Lay out vertical scroll content at its own height. Shrinking it to
+		// the viewport clips form controls instead of giving them scroll room.
+		style.FlexShrink = 0
+	}
 	return style
+}
+
+func (e Element) pointerEvents() core.PointerEvents {
+	if e.noInput {
+		return core.PointerEventsNone
+	}
+	if e.passInput {
+		return core.PointerEventsBoxNone
+	}
+	return e.style.PointerEvents
 }
 
 // Set the name at declaration time so custom numeric, console, and other keys
