@@ -58,6 +58,37 @@ func (a *desktop) creationParameters(c *ui.Context) {
 				}
 			})
 		})
+		if a.funding.Image == apiFunding {
+			ui.Row(c.Key("generation-quality")).FillWidth().Height(creationParameterHeight).AlignItems(ui.Center).
+				BorderWidth(1, 0, 0, 0).BorderColor(rule).Children(func() {
+				ui.Text(c, "质量").FontSize(12).TextColor(t.TextMuted)
+				ui.Spacer(c)
+				segments := ui.Row(c.Key("generation-quality-options")).Width(141).Height(29).MinWidth(0).Padding(2).Gap(2).Radius(7).Background(creationFieldColor(t))
+				qualities := []struct{ id, label string }{{"low", "低"}, {"medium", "中"}, {"high", "高"}}
+				index := 2
+				for i, q := range qualities {
+					if a.quality == q.id {
+						index = i
+					}
+				}
+				thumb := segments.AnimateWith("selected-quality", float32(index), selectionDuration, ui.EaseOut)
+				segments.Draw(func(p *ui.Painter, r ui.Rect) {
+					w := (r.W - 10) / 3
+					p.Fill(ui.Rect{X: r.X + 2 + thumb*(w+2), Y: r.Y + 2, W: w, H: r.H - 4}, t.SurfacePressed, 5)
+				}).Children(func() {
+					for _, q := range qualities {
+						b := ui.Button(c.Key(q.id), q.label).Label("生成质量 "+q.label).Selected(a.quality == q.id).Grow(1).Shrink(1).MinWidth(0).
+							FillHeight().Padding(0).FontSize(12).Radius(5).Border(0, ui.Transparent)
+						fg := t.TextMuted
+						if a.quality == q.id {
+							fg = t.Text
+							b.FontWeight(600)
+						}
+						feedback(c, commandHint(c, b, "生成质量 "+q.label), ui.Transparent, fg).OnClick(func() { a.quality = q.id; a.updateDraft() })
+					}
+				})
+			})
+		}
 		if a.count > 1 {
 			ui.Row(c.Key("parallel-generation")).FillWidth().Height(creationParameterHeight).AlignItems(ui.Center).
 				BorderWidth(1, 0, 0, 0).BorderColor(rule).Children(func() {

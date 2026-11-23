@@ -227,6 +227,7 @@ type desktop struct {
 	draftSelection     []string
 	width, height      float64
 	count              int
+	quality            string
 	ratio              int
 	ratioMenuOpen      bool
 	canvas             ui.Handle
@@ -269,7 +270,7 @@ type desktop struct {
 }
 
 func newDesktop(s *Store) (*desktop, error) {
-	a := &desktop{store: s, editors: map[string]*Editor{}, running: map[string]bool{}, left: "画布", status: "已保存", width: 1024, height: 1024, count: 1, frameTimes: make([]int64, 2048), openedAt: time.Now()}
+	a := &desktop{store: s, editors: map[string]*Editor{}, running: map[string]bool{}, left: "画布", status: "已保存", width: 1024, height: 1024, count: 1, quality: "high", frameTimes: make([]int64, 2048), openedAt: time.Now()}
 	if err := a.funding.load(s); err != nil {
 		return nil, err
 	}
@@ -588,6 +589,7 @@ func (a *desktop) syncDraft() {
 	a.prompt = ""
 	a.width, a.height = 1024, 1024
 	a.count = 1
+	a.quality = "high"
 	a.ratio = 0
 	if len(a.draftSelection) == 1 {
 		n := a.editor.Node(a.draftSelection[0])
@@ -595,6 +597,9 @@ func (a *desktop) syncDraft() {
 		fmt.Sscanf(n.Config.Params.Size, "%fx%f", &a.width, &a.height)
 		a.count = max(1, min(4, n.Config.Params.N))
 		a.ratio = ratioFor(a.width, a.height)
+		if n.Config.Params.Quality == "low" || n.Config.Params.Quality == "medium" {
+			a.quality = n.Config.Params.Quality
+		}
 	}
 }
 func (a *desktop) updateDraft() {
@@ -607,7 +612,7 @@ func (a *desktop) updateDraft() {
 	}
 	n := nodes[0]
 	n.Config.Text = a.prompt
-	n.Config.Params = Params{fmt.Sprintf("%.0fx%.0f", a.width, a.height), "high", a.count}
+	n.Config.Params = Params{fmt.Sprintf("%.0fx%.0f", a.width, a.height), a.quality, a.count}
 	n.Config.CreationStarted = true
 	a.editor.Edit(n)
 }

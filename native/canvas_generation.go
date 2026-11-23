@@ -119,6 +119,7 @@ type generationRequest struct {
 	Slots         []string // empty node IDs that receive the results
 	Batch         string   // 委托批次标识，桌面界面请求留空
 	Origin        string   // 来源标记，如 mobile、delegate
+	Quality       string   // 生成质量，留空默认 high
 }
 
 func (a *desktop) prepareCanvasGeneration() []NativeRun {
@@ -126,7 +127,7 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 		return nil
 	}
 	e := a.editor
-	req := generationRequest{ProjectID: e.Project.ID, Prompt: a.prompt, Width: int(a.width), Height: int(a.height), Count: a.count}
+	req := generationRequest{ProjectID: e.Project.ID, Prompt: a.prompt, Width: int(a.width), Height: int(a.height), Count: a.count, Quality: a.quality}
 	for _, n := range e.selectedImages() {
 		if n.Asset == "" {
 			req.Slots = append(req.Slots, n.ID)
@@ -197,7 +198,11 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 		return nil, nil
 	}
 
-	params := Params{fmt.Sprintf("%dx%d", req.Width, req.Height), "high", 1}
+	quality := req.Quality
+	if quality != "low" && quality != "medium" {
+		quality = "high"
+	}
+	params := Params{fmt.Sprintf("%dx%d", req.Width, req.Height), quality, 1}
 	ids := make([]string, 0, count)
 	if len(references) == 0 {
 		c := command{Label: "生成", GenerationCount: count}
