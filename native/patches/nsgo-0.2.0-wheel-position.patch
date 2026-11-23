@@ -1,0 +1,18 @@
+--- a/internal/platform/macos/wheel.go
++++ b/internal/platform/macos/wheel.go
+@@ -333,6 +333,15 @@
+ 		return false
+ 	}
+ 	ev := v.pointer(driver.EventWheel, event)
++	// Windowless events carry a screen location. Use the same conversion
++	// as viewsAt so the input is anchored at the point that was hit.
++	if event.Send(selWindow) == 0 {
++		loc := objc.Send[apple.CGPoint](event, selLocationInWindow)
++		loc = objc.Send[apple.CGPoint](s.window, sel("convertPointFromScreen:"), loc)
++		point := v.windowPoint(loc)
++		ev.Point = driver.Point{X: driver.Points(point.X), Y: driver.Points(point.Y)}
++		ev.Page = v.page(loc)
++	}
+ 	// AppKit's deltas move the content, as the event's do. Only touch
+ 	// surfaces report phases; a wheel's lines count 40 points, as in
+ 	// browsers.
