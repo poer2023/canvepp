@@ -136,16 +136,15 @@ func (a *desktop) generalSettings(c *ui.Context) {
 
 func (a *desktop) themeChoices(c *ui.Context) {
 	t := c.Theme()
-	mode := a.appearance
 	day, night := workspaceTheme(c, "light"), workspaceTheme(c, "dark")
 	ui.Row(c.Key("theme-choices")).Gap(6).AlignItems(ui.Center).
 		Role(ui.RoleRadioGroup).Label("选择主题").FocusGroup(ui.Horizontal).Children(func() {
 		for _, option := range []struct{ mode, label string }{
 			{"", "跟随系统"}, {"light", "浅色模式"}, {"dark", "深色模式"},
 		} {
-			selected := mode == option.mode
-			tile := ui.RadioBase(c.Key("theme-"+option.mode), &mode, option.mode).
-				Label(option.label).Size(100, 73).Radius(7).Center()
+			selected := a.appearance == option.mode
+			tile := ui.RadioBase(c.Key("theme-"+option.mode), selected).
+				Label(option.label).Size(100, 73).Radius(7).Center().OnClick(func() { a.setAppearance(option.mode) })
 			bg, edge := ui.Transparent, ui.Transparent
 			if selected {
 				bg, edge = t.Surface, t.TextMuted
@@ -178,9 +177,6 @@ func (a *desktop) themeChoices(c *ui.Context) {
 					})
 				})
 			})
-			if tile.Changed() {
-				a.setAppearance(mode)
-			}
 		}
 	})
 }

@@ -9,6 +9,8 @@ import (
 	ui "canvepp/native/internal/nsview"
 )
 
+const operationRowHeight = 48
+
 func logTime(raw string) string {
 	t, err := time.Parse(time.RFC3339Nano, raw)
 	if err != nil {
@@ -102,9 +104,13 @@ func (a *desktop) operationHistoryView(c *ui.Context) {
 	}
 	e := a.editor
 	panel := ui.Column(c.Key("operations-"+e.Project.ID)).Label("操作记录列表").Grow(1).MinHeight(0).FillWidth().Clip().Padding(7, 13, 8, 13).Gap(6)
-	list := ui.Local(panel, "records", func() ui.ListState {
+	list := *ui.Local(panel, "records", func() *ui.ListState {
 		a.loadOperations(e)
-		return ui.ListState{}
+		if a.dock.operationProject != e.Project.ID || a.dock.operationList == nil {
+			a.dock.operationProject = e.Project.ID
+			a.dock.operationList = &ui.ListState{KeepOffset: true, EstimatedRowHeight: operationRowHeight}
+		}
+		return a.dock.operationList
 	})
 	panel.Children(func() {
 		ui.Row(c).FillWidth().Height(43).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -157,7 +163,7 @@ func (a *desktop) operationHistoryView(c *ui.Context) {
 			} else {
 				timelineHeading(c, row.day)
 			}
-		}), nil).FillWidth().Grow(1).MinHeight(0)
+		}).Label("操作历史滚动区"), nil).FillWidth().Grow(1).MinHeight(0)
 		if a.store != nil && !a.logExhausted[e.Project.ID] {
 			iconButton(c, "chevron-down", "加载更早操作", a.olderOperations)
 		}
@@ -298,10 +304,10 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 		}
 	}
 	if len(targets) == 0 {
-		ui.Row(c.Key(o.ID)).FillWidth().Height(48).Padding(0, 7).Gap(8).AlignItems(ui.Center).Children(body)
+		ui.Row(c.Key(o.ID)).FillWidth().Height(operationRowHeight).Padding(0, 7).Gap(8).AlignItems(ui.Center).Children(body)
 		return
 	}
-	row := ui.ButtonBase(c.Key(o.ID)).Label("定位："+o.Text).FillWidth().Height(48).Padding(0, 7).Gap(8).AlignItems(ui.Center).Radius(7)
+	row := ui.ButtonBase(c.Key(o.ID)).Label("定位："+o.Text).FillWidth().Height(operationRowHeight).Padding(0, 7).Gap(8).AlignItems(ui.Center).Radius(7)
 	open := ui.Local(row, "targets", func() bool { return false })
 	commandHint(c, feedback(c, row, ui.Transparent, c.Theme().Text), tip).Children(body).OnClick(func() {
 		if len(targets) == 1 {

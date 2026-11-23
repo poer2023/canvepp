@@ -22,9 +22,12 @@ type hintTarget struct {
 // Keep timing and dismissal per window. Anchors only live for the current frame.
 type windowHints struct {
 	hover, focus                    hintTarget
+	rowHover, rowFocus              hintTarget
 	lastHover, lastFocus, dismissed uint64
+	lastRowHover, lastRowFocus      uint64
 	hoverAt, focusAt, leftAt        time.Time
 	visible, inIconRail             bool
+	rowQueued                       bool
 }
 
 func hints(c *ui.Context) *windowHints {
@@ -46,6 +49,10 @@ func registerHint(c *ui.Context, anchor ui.Element, text string, atPointer, inte
 	if hover || focus {
 		h := hints(c)
 		target := hintTarget{anchor: anchor, text: text, atPointer: atPointer, interactive: interactive, beside: h.inIconRail}
+		if c.InListRow() {
+			h.registerRow(c, target, hover, focus && !atPointer)
+			return anchor
+		}
 		if hover {
 			h.hover = target
 		}
@@ -54,6 +61,23 @@ func registerHint(c *ui.Context, anchor ui.Element, text string, atPointer, inte
 		}
 	}
 	return anchor
+}
+
+func (h *windowHints) registerRow(c *ui.Context, target hintTarget, hover, focus bool) {
+	if hover {
+		h.rowHover = target
+	}
+	if focus {
+		h.rowFocus = target
+	}
+	if h.rowQueued {
+		return
+	}
+	h.rowQueued = true
+	c.InvalidateAfterLayout(func() bool {
+		h.rowQueued = false
+		return h.lastRowHover != h.rowHover.anchor.ID() || h.lastRowFocus != h.rowFocus.anchor.ID()
+	})
 }
 
 func flatTip(c *ui.Context, anchor ui.Element, text string) ui.Element {
@@ -99,6 +123,21 @@ func hintAtPointer(c *ui.Context, anchor ui.Element, text string) {
 }
 
 func (h *windowHints) show(c *ui.Context) {
+	// Virtual rows are built after the workspace. Keep their last registered
+	// anchors while the same mounted control still owns hover or focus.
+	if !h.rowHover.anchor.Mounted() || !h.rowHover.anchor.Hovered() {
+		h.rowHover = hintTarget{}
+	}
+	if !h.rowFocus.anchor.Mounted() || !h.rowFocus.anchor.FocusVisible() {
+		h.rowFocus = hintTarget{}
+	}
+	h.lastRowHover, h.lastRowFocus = h.rowHover.anchor.ID(), h.rowFocus.anchor.ID()
+	if !h.hover.anchor.Valid() {
+		h.hover = h.rowHover
+	}
+	if !h.focus.anchor.Valid() {
+		h.focus = h.rowFocus
+	}
 	now := c.Now()
 	hover, focus := h.hover.anchor.ID(), h.focus.anchor.ID()
 	if h.lastHover != hover {

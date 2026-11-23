@@ -26,6 +26,7 @@ type canvasTextEdit struct {
 	wrap     float32
 	width    float32
 	height   float32
+	shape    func(string, ui.Font, float32) *ui.TextLayout
 }
 
 func (a *desktop) toggleCanvasTextTool() {
@@ -52,16 +53,36 @@ func (a *desktop) beginCanvasText(at Point, node *Node) {
 	a.hover, a.draftKey = "", ""
 }
 
-func (a *desktop) canvasTextLayout(value string) *ui.TextLayout {
+func (a *desktop) canvasTextLayout(value string, shape func(string, ui.Font, float32) *ui.TextLayout) *ui.TextLayout {
+	font := ui.Font{Size: canvasTextPt, LineHeight: canvasTextLeading}
+	if shape == nil {
+		return ui.ShapeText(value, font, canvasTextW)
+	}
 	if layout := a.textLayouts[value]; layout != nil {
 		return layout
 	}
 	if a.textLayouts == nil || len(a.textLayouts) >= 512 {
 		a.textLayouts = make(map[string]*ui.TextLayout)
 	}
-	layout := ui.ShapeText(value, ui.Font{Size: canvasTextPt, LineHeight: canvasTextLeading}, canvasTextW)
+	layout := shape(value, font, canvasTextW)
 	a.textLayouts[value] = layout
 	return layout
+}
+
+func canvasTextSize(layout *ui.TextLayout) Point {
+	w, h := layout.Size()
+	return Point{math.Ceil(float64(w)) + 2*canvasTextPad, math.Ceil(float64(h)) + 2*canvasTextPad}
+}
+
+func (a *desktop) syncCanvasTextBounds(c *ui.Context, e *Editor) {
+	// Saved canvases can contain dimensions measured by a previous renderer.
+	// Refresh the hit boxes without moving the nodes or adding edit history.
+	for i := range e.Project.Graph.Nodes {
+		n := &e.Project.Graph.Nodes[i]
+		if n.Kind == textNodeKind {
+			n.TextSize = canvasTextSize(a.canvasTextLayout(n.Config.Text, c.ShapeText))
+		}
+	}
 }
 
 func (a *desktop) commitCanvasText() {
@@ -93,8 +114,7 @@ func (a *desktop) commitCanvasText() {
 		name = append(name[:42], '…')
 	}
 	node.Name = string(name)
-	w, h := a.canvasTextLayout(edit.value).Size()
-	node.TextSize = Point{math.Ceil(float64(w)) + 2*canvasTextPad, math.Ceil(float64(h)) + 2*canvasTextPad}
+	node.TextSize = canvasTextSize(a.canvasTextLayout(edit.value, edit.shape))
 	if edit.id == "" {
 		e.Add([]Node{node}, nil)
 	} else {
@@ -108,17 +128,21 @@ func (a *desktop) canvasTextEditor(c *ui.Context) {
 	if edit == nil || edit.editor != a.editor {
 		return
 	}
+	if edit.shape == nil {
+		edit.shape = c.ShapeText
+	}
 	field := ui.TextArea(c.Key(edit), &edit.value)
 	view := &edit.editor.View
 	z := float32(view.Zoom)
 	pad := canvasTextPad * z
+	border := min(1, pad)
 	availableW := float32(a.canvasW)
 	availableH := float32(a.canvasH) - canvasToolsInset - 36
 	wrap := max(1, min(canvasTextW*z, availableW-2*pad))
 	changed := edit.width == 0 || edit.measured != edit.value
 	if changed || z != edit.zoom || wrap != edit.wrap {
 		size := canvasTextPt * z
-		layout := ui.ShapeText(edit.value, ui.Font{Size: size, LineHeight: canvasTextLeading}, wrap)
+		layout := c.ShapeText(edit.value, ui.Font{Size: size, LineHeight: canvasTextLeading}, wrap)
 		w, h := layout.Size()
 		edit.width = min(wrap, max(94*z, float32(math.Ceil(float64(w)))+6)) + 2*pad
 		edit.height = max(size*canvasTextLeading, float32(math.Ceil(float64(h)))) + 2*pad + 2
@@ -140,9 +164,9 @@ func (a *desktop) canvasTextEditor(c *ui.Context) {
 	t := c.Theme()
 	field.Label("编辑画布文字").
 		Description("点击画布其他位置或按 Command／Ctrl + Enter 保存，Esc 取消").
-		Absolute().Left(x).Top(y).Size(width, height).MinHeight(0).Padding(pad).
-		Font("").FontSize(canvasTextPt*z).LineHeight(canvasTextLeading).Placeholder("输入文字").
-		Background(ui.Transparent).TextColor(t.Text).Border(1, t.TextMuted).Radius(0).
+		Absolute().Left(x).Top(y).Size(width, height).MinHeight(0).Padding(pad-border).
+		Font("").FontSize(canvasTextPt*z).FixedLineHeight(canvasTextPt*z*canvasTextLeading).Placeholder("输入文字").
+		Background(ui.Transparent).TextColor(t.Text).Border(border, t.TextMuted).Radius(0).
 		FocusRing(false).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 		switch {
 		case k.Key == ui.KeyEscape:
@@ -167,7 +191,7 @@ func (a *desktop) paintCanvasText(p *ui.Painter, n Node, rect ui.Rect, zoom floa
 	if a.textEdit != nil && a.textEdit.id == n.ID && a.textEdit.editor == a.editor {
 		return
 	}
-	layout := a.canvasTextLayout(n.Config.Text)
+	layout := a.canvasTextLayout(n.Config.Text, p.ShapeText)
 	p.Transform(ui.Scaling(zoom, zoom), rect.X, rect.Y, func() {
 		p.TextLayout(layout, rect.X+canvasTextPad, rect.Y+canvasTextPad, p.Theme().Text)
 	})

@@ -148,6 +148,7 @@ func (p *filePDFPreview) close() {
 }
 
 func (p *filePDFPreview) view(c *ui.Context) {
+	p.list.EstimatedRowHeight = float32(max(1, p.height)) + filePreviewPadding
 	list := ui.List(c.Key("preview-pages"), &p.list, p.count, func(index int) {
 		bitmap, loaded := p.rendered[index]
 		if !loaded && !p.waiting[index] && p.requests != nil {

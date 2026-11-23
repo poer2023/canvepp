@@ -10,20 +10,16 @@ func TestPanelDragCoalescedNativeEventsDoNotOvershoot(t *testing.T) {
 	a.canvasW, a.canvasH = 1130, 888
 	a.panel = panelPlacement{X: 600, Y: 60, Open: true, Placed: true}
 	a.editor.Selection["0"] = true
-	// macOS may deliver multiple moves against the same rendered header.
-	header := ui.Rect{X: 915, Y: 67, W: 230, H: 44}
-	a.panelInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, X: 30, Y: 20}, header)
-	a.panelInput(ui.InputEvent{Kind: ui.InputPointerMove, X: 10, Y: 25}, header)
-	a.panelInput(ui.InputEvent{Kind: ui.InputPointerMove, X: -10, Y: 30}, header)
+	a.panelInput(ui.InputEvent{Kind: ui.InputPointerDown, PageX: 945, PageY: 87})
+	a.panelInput(ui.InputEvent{Kind: ui.InputPointerMove, PageX: 925, PageY: 92})
+	a.panelInput(ui.InputEvent{Kind: ui.InputPointerMove, PageX: 905, PageY: 97})
 	if a.panel.X != 560 || a.panel.Y != 70 {
 		t.Fatal("coalesced events accumulated stale deltas", a.panel)
 	}
-	// Once layout catches up, local coordinates change but the global point does not.
-	header.X -= 40
-	header.Y += 10
-	a.panelInput(ui.InputEvent{Kind: ui.InputPointerMove, X: 30, Y: 20}, header)
-	if a.panel.X != 560 || a.panel.Y != 70 {
-		t.Fatal("layout catch-up moved panel again", a.panel)
+	// A release may land past the last reported move.
+	a.panelInput(ui.InputEvent{Kind: ui.InputPointerUp, PageX: 895, PageY: 105})
+	if a.panel.X != 550 || a.panel.Y != 78 || a.panelDragging {
+		t.Fatal("release did not settle at the pointer position", a.panel)
 	}
 }
 

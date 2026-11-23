@@ -154,7 +154,12 @@ func (a *desktop) importMaterialInto(e *Editor, at Point, source, key, name, sou
 	}
 	m.importing[busyKey] = pendingMaterial{editor: e, at: at, source: source}
 	m.status = "正在导入…"
-	a.invalidateMaterials()
+	if !a.dockVisible() && a.win != nil {
+		a.message(m.status)
+		a.win.Invalidate()
+	} else {
+		a.invalidateMaterials()
+	}
 	n := newNode(e.Project.ID, at)
 	projectID := e.Project.ID
 	canvasName := e.Project.Name

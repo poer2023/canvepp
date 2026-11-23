@@ -33,19 +33,20 @@ func TestNSGoCanvasTextWritesInPlaceAndReloads(t *testing.T) {
 	e := a.editor
 	app := desktopFixture(t, a.view, 1440, 900, false)
 	canvas := app.Find(canvasSelector).Bounds()
+	at := core.Point{X: canvas.Size.Width/2 - 8, Y: canvas.Size.Height/2 - 8}
 	app.Press("label:文字工具")
 	if !a.textPlacing {
 		t.Fatal("text button did not arm the canvas")
 	}
-	app.PressAt(canvasSelector, core.Point{X: 110, Y: 114})
+	app.PressAt(canvasSelector, at)
 	app.Advance(20 * time.Millisecond)
 	if a.textEdit == nil {
 		t.Fatalf("canvas click did not start text edit: placing=%t at=%v", a.textPlacing, a.pointer)
 	}
 	field := app.Find(textSelector)
 	oneLine := field.Bounds()
-	if !field.Focused || math.Abs(float64(oneLine.Origin.X-canvas.Origin.X-110)) > 1 ||
-		math.Abs(float64(oneLine.Origin.Y-canvas.Origin.Y-114)) > 1 || oneLine.Size.Height >= 64 || oneLine.Size.Width >= 160 {
+	if !field.Focused || math.Abs(float64(oneLine.Origin.X-canvas.Origin.X-at.X)) > 1 ||
+		math.Abs(float64(oneLine.Origin.Y-canvas.Origin.Y-at.Y)) > 1 || oneLine.Size.Height >= 64 || oneLine.Size.Width >= 160 {
 		t.Fatal("new text editor did not focus in place", oneLine, field.Focused)
 	}
 	app.Type(textSelector, "初版说明")
@@ -204,6 +205,48 @@ func TestNSGoSettingsContentFitsAndScrolls(t *testing.T) {
 	app.Find("label:选择主题")
 }
 
+func TestNSGoWorkspacePickerSupportsKeyboard(t *testing.T) {
+	a := testDesktop()
+	app := desktopFixture(t, a.view, 1000, 680, false)
+	const sort = "label:画布排序"
+	app.Focus(sort)
+	app.Key("down")
+	app.Find("label:名称 A–Z")
+	app.Key("end")
+	app.Key("enter")
+	if a.canvasSort != 2 || !app.Find(sort).Focused || len(app.Query("label:名称 A–Z")) != 0 {
+		t.Fatal("keyboard selection did not apply and close the canvas sort popup", a.canvasSort)
+	}
+	app.Key("up")
+	app.Find("label:最近创建")
+	app.Key("home")
+	app.Key("escape")
+	if a.canvasSort != 2 || len(app.Query("label:最近创建")) != 0 {
+		t.Fatal("Escape changed the selected sort order", a.canvasSort)
+	}
+}
+
+func TestNSGoThemeGroupUsesArrowKeys(t *testing.T) {
+	a := testDesktop()
+	app := desktopFixture(t, a.settingsView, 850, 704, true)
+	app.Focus("label:跟随系统")
+	app.Key("right")
+	app.Advance(20 * time.Millisecond)
+	if a.appearance != "light" || !app.Find("label:浅色模式").Focused {
+		t.Fatal("Right did not move focus and select the next theme", a.appearance)
+	}
+	app.Key("end")
+	app.Advance(20 * time.Millisecond)
+	if a.appearance != "dark" || !app.Find("label:深色模式").Focused {
+		t.Fatal("End did not select the last theme", a.appearance)
+	}
+	app.Key("right")
+	app.Advance(20 * time.Millisecond)
+	if a.appearance != "" || !app.Find("label:跟随系统").Focused {
+		t.Fatal("Right did not wrap to the first theme", a.appearance)
+	}
+}
+
 func TestNSGoCanvasWheelDragAndUndo(t *testing.T) {
 	a := testDesktop()
 	e := a.editor
@@ -231,14 +274,18 @@ func TestNSGoCanvasWheelDragAndUndo(t *testing.T) {
 	}
 	pt := Point{float64(center.X), float64(center.Y)}
 	anchor := e.World(pt)
-	app.Wheel(canvasSelector, core.Point{Y: -120}, core.Modifiers{})
-	if e.View.Zoom <= 1 || math.Hypot(e.World(pt).X-anchor.X, e.World(pt).Y-anchor.Y) > .02 {
+	app.Wheel(canvasSelector, core.Point{Y: 120}, core.Modifiers{})
+	wantZoom := math.Pow(1.06, canvasWheelNotches(120, false))
+	if math.Abs(e.View.Zoom-wantZoom) > .001 || math.Hypot(e.World(pt).X-anchor.X, e.World(pt).Y-anchor.Y) > .02 {
 		t.Fatal("wheel zoom moved the canvas point under the pointer", e.View, pt, anchor)
 	}
-	oldZoom := e.View.Zoom
-	app.Pinch(canvasSelector, 1.18)
-	if e.View.Zoom <= oldZoom {
-		t.Fatal("pinch did not zoom")
+	app.Wheel(canvasSelector, core.Point{Y: -120}, core.Modifiers{})
+	if math.Abs(e.View.Zoom-1) > .001 {
+		t.Fatal("equal wheel travel did not return to the original zoom", e.View)
+	}
+	app.Pinch(canvasSelector, 1, 1.07, 1.18)
+	if math.Abs(e.View.Zoom-1.18) > .001 || math.Hypot(e.World(pt).X-anchor.X, e.World(pt).Y-anchor.Y) > .02 {
+		t.Fatal("pinch did not apply the cumulative scale around the pointer", e.View, pt, anchor)
 	}
 	app.Press("label:放大画布")
 	if a.gesture != "" || !e.Selection[oldNode.ID] {
@@ -252,6 +299,48 @@ func TestNSGoCanvasWheelDragAndUndo(t *testing.T) {
 	app.Press("label:解锁画布布局")
 	if e.Project.LayoutLocked {
 		t.Fatal("unlock action did not reach canvas state")
+	}
+}
+
+func TestNSGoPicturePanelHeaderAlignmentAndDrag(t *testing.T) {
+	a := testDesktop()
+	a.panel = panelPlacement{X: 72, Y: 80, Open: true, Placed: true}
+	app := desktopFixture(t, a.view, 1000, 680, false)
+	const handle = "label:拖动图片设置"
+	checkHeader := func(collapse string) {
+		t.Helper()
+		header := app.Find(handle).Bounds()
+		title := app.Find(`text:"图片"`).Bounds()
+		if title.Size.Height >= header.Size.Height {
+			t.Fatal("picture title stretched to the full drag area", title, header)
+		}
+		midY := header.Origin.Y + header.Size.Height/2
+		for _, bounds := range []core.Bounds{title, app.Find(collapse).Bounds(), app.Find("label:关闭图片设置").Bounds()} {
+			if math.Abs(float64(bounds.Origin.Y+bounds.Size.Height/2-midY)) > .5 {
+				t.Fatal("picture panel controls are off the header centerline", bounds, header)
+			}
+		}
+	}
+	checkHeader("label:收起图片设置")
+	app.Press("label:收起图片设置")
+	app.Advance(220 * time.Millisecond)
+	checkHeader("label:展开图片设置")
+	if !a.panel.Collapsed || app.Find("label:悬浮图片设置").Bounds().Size.Height != imagePanelHeaderHeight {
+		t.Fatal("collapsing did not leave just the header", a.panel)
+	}
+	app.PressDown(handle)
+	h := app.Find(handle).Bounds().Size
+	app.HoverAt(handle, core.Point{X: h.Width/2 - 64, Y: h.Height / 2})
+	app.PressUp(handle)
+	if a.panelDragging || a.panel.DockX != "left" || a.panel.X != 12 || a.panel.Y != 80 {
+		t.Fatal("dragging the collapsed header did not snap to the left edge", a.panel)
+	}
+	app.Press("label:展开图片设置")
+	app.Advance(220 * time.Millisecond)
+	checkHeader("label:收起图片设置")
+	app.Press("label:关闭图片设置")
+	if a.panel.Open || a.panelDragging {
+		t.Fatal("closing the panel left it open or dragging", a.panel)
 	}
 }
 

@@ -127,40 +127,38 @@ func (a *desktop) panelRect() ui.Rect {
 	a.panel.constrain(panelBounds(float32(a.canvasW), float32(a.canvasH), h))
 	return ui.Rect{X: a.panel.X, Y: a.panel.Y, W: min(panelWidth, max(1, float32(a.canvasW)-24)), H: h}
 }
-func (a *desktop) panelInput(ev ui.InputEvent, header ui.Rect) bool {
+func (a *desktop) panelInput(ev ui.InputEvent) bool {
 	if a.motionTrace != nil {
 		a.motionTrace.input(ev, "panel", "panel")
 	}
-	pointer := ui.Point{X: header.X + ev.X, Y: header.Y + ev.Y}
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button != 0 {
 			return false
 		}
 		a.panelDragging = true
+		a.ratioMenuOpen = false
 		a.hover = ""
-		a.panelGrab = pointer
+		a.panelGrab = ui.Point{X: ev.PageX, Y: ev.PageY}
 		a.panelDragStart = ui.Point{X: a.panel.X, Y: a.panel.Y}
 		a.panel.DockX, a.panel.DockY = "", ""
 		return true
-	case ui.InputPointerMove:
+	case ui.InputPointerMove, ui.InputPointerUp:
 		if !a.panelDragging {
 			return false
 		}
-		// Several native pointer events can arrive before layout catches up.
-		// Reconstruct absolute coordinates from the rendered header; never add
-		// an old local delta to an already updated model position.
-		a.panel.X = a.panelDragStart.X + pointer.X - a.panelGrab.X
-		a.panel.Y = a.panelDragStart.Y + pointer.Y - a.panelGrab.Y
-		a.panel.constrain(panelBounds(float32(a.canvasW), float32(a.canvasH), a.panelHeight()))
-		return true
-	case ui.InputPointerUp:
-		if !a.panelDragging {
-			return false
+		// The last move can be coalesced. Use the release position
+		// as well, before deciding which edges to snap to.
+		a.panel.X = a.panelDragStart.X + ev.PageX - a.panelGrab.X
+		a.panel.Y = a.panelDragStart.Y + ev.PageY - a.panelGrab.Y
+		bounds := panelBounds(float32(a.canvasW), float32(a.canvasH), a.panelHeight())
+		if ev.Kind == ui.InputPointerUp {
+			a.panelDragging = false
+			a.panel = a.panel.snapped(bounds)
+			a.saveLayout()
+		} else {
+			a.panel.constrain(bounds)
 		}
-		a.panelDragging = false
-		a.panel = a.panel.snapped(panelBounds(float32(a.canvasW), float32(a.canvasH), a.panelHeight()))
-		a.saveLayout()
 		return true
 	}
 	return false
@@ -197,18 +195,9 @@ func (a *desktop) floatingInspector(c *ui.Context) {
 		a.ratioMenuOpen = false
 	}
 	panel.Clip().Cache().Label("悬浮图片设置").Children(func() {
-		ui.Row(c).Height(imagePanelHeaderHeight).Padding(0, 7, 0, 10).Gap(2).AlignItems(ui.Center).Children(func() {
-			header := ui.Row(c.Key("panel-drag-handle")).Grow(1).FillHeight().Gap(7).Cursor(ui.CursorGrab).Label("拖动图片设置").Bind(&a.panelHandle)
-			var dx, dy float32
-			if a.panelDragging {
-				dx, dy = r.X-a.panelDragStart.X, r.Y-a.panelDragStart.Y
-			}
-			dragHint(c, header, a.panelDragging, "拖动图片面板，靠边吸附").HandleInput(func(ev ui.InputEvent) bool {
-				b := a.panelHandle.Bounds(c)
-				b.X += dx
-				b.Y += dy
-				return a.panelInput(ev, b)
-			}).Children(func() {
+		ui.Row(c).Height(imagePanelHeaderHeight).Shrink(0).Padding(0, 7, 0, 10).Gap(2).AlignItems(ui.Center).Children(func() {
+			header := ui.Row(c.Key("panel-drag-handle")).Grow(1).FillHeight().Gap(7).AlignItems(ui.Center).Cursor(ui.CursorGrab).Label("拖动图片设置").Bind(&a.panelHandle)
+			dragHint(c, header, a.panelDragging, "拖动图片面板，靠边吸附").HandleInput(a.panelInput).Children(func() {
 				uiIcon(c, "grip", 13).TextColor(c.Theme().TextMuted)
 				title := "图片"
 				if len(a.draftSelection) > 1 {

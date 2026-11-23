@@ -7,11 +7,12 @@ import (
 )
 
 const (
-	workspaceHeaderHeight         = 40
-	defaultSidebarWidth   float32 = 244
-	minSidebarWidth       float32 = 200
-	maxSidebarWidth       float32 = 384
-	collapsedSidebarWidth float32 = 52
+	workspaceHeaderHeight          = 40
+	defaultSidebarWidth    float32 = 244
+	minSidebarWidth        float32 = 200
+	maxSidebarWidth        float32 = 384
+	collapsedSidebarWidth  float32 = 52
+	sidebarCanvasRowHeight         = 30
 )
 
 type sidebarLayout struct {
@@ -170,9 +171,11 @@ func (a *desktop) canvasDirectory(c *ui.Context) {
 		}
 		a.libraryList.Key = func(i int) any { return ids[i] }
 		a.libraryList.Label = func(i int) string { return a.editors[ids[i]].Project.Name }
+		a.libraryList.KeepOffset = true
+		a.libraryList.EstimatedRowHeight = sidebarCanvasRowHeight
 		thinScroll(ui.List(c.Key("canvas-directory"), &a.libraryList, len(ids), func(i int) {
 			a.sessionRow(c, a.editors[ids[i]])
-		}), nil).Grow(1).Margin(0, 7, 0, 0).Padding(0, 2, 0, 9).Gap(1)
+		}).Label("画布目录滚动区"), nil).Grow(1).Margin(0, 7, 0, 0).Padding(0, 2, 0, 9).Gap(1)
 	})
 }
 
@@ -213,11 +216,12 @@ func (a *desktop) canvasSearchPopover(c *ui.Context) {
 					return
 				}
 				a.searchResults.Key = func(i int) any { return ids[i] }
+				a.searchResults.EstimatedRowHeight = sidebarCanvasRowHeight
 				thinScroll(ui.List(c.Key("rail-search-results"), &a.searchResults, len(ids), func(i int) {
 					e := a.editors[ids[i]]
-					b := ui.ButtonBase(c.Key(e.Project.ID)).Label("搜索结果："+e.Project.Name).Height(30).FillWidth().Justify(ui.Start).Padding(0, 8).Radius(5).Cursor(ui.CursorPointer)
+					b := ui.ButtonBase(c.Key(e.Project.ID)).Label("搜索结果："+e.Project.Name).Height(sidebarCanvasRowHeight).FillWidth().Justify(ui.Start).Padding(0, 8).Radius(5).Cursor(ui.CursorPointer)
 					feedback(c, b, ui.Transparent, menuText(c, false)).Children(func() { ui.Text(c, e.Project.Name).SingleLine().FontSize(12) }).OnClick(func() { openResult(e) })
-				}), nil).Height(float32(min(7, len(ids)) * 30)).FillWidth()
+				}), nil).Height(float32(min(7, len(ids)) * sidebarCanvasRowHeight)).FillWidth()
 			})
 		}
 
@@ -225,22 +229,21 @@ func (a *desktop) canvasSearchPopover(c *ui.Context) {
 }
 
 func (a *desktop) sidebarEdge(c *ui.Context) {
-	edge := ui.Box(c.Key("sidebar-edge")).Absolute().Top(workspaceHeaderHeight).Bottom(0).Right(0).Width(7).Focusable().Role(ui.RoleSplitter).Label("调整侧栏宽度").Bind(&a.railHandle)
+	edge := ui.Box(c.Key("sidebar-edge")).Absolute().Top(workspaceHeaderHeight).Bottom(0).Right(0).Width(7).Focusable().Role(ui.RoleSplitter).Label("调整侧栏宽度")
 	dragHint(c, edge, a.railDragging, "调整侧栏宽度").HandleInput(func(ev ui.InputEvent) bool {
-		x := a.railHandle.Bounds(c).X + ev.X
 		switch ev.Kind {
 		case ui.InputPointerDown:
 			if ev.Button != 0 {
 				return false
 			}
 			a.railDragging = true
-			a.railGrabOffset = x - a.sidebarWidth()
+			a.railGrabOffset = ev.PageX - a.sidebarWidth()
 			return true
 		case ui.InputPointerMove:
 			if !a.railDragging {
 				return false
 			}
-			width := x - a.railGrabOffset
+			width := ev.PageX - a.railGrabOffset
 			if a.rail.Collapsed {
 				if width < minSidebarWidth/2 {
 					return true

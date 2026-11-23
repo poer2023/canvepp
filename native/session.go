@@ -21,7 +21,7 @@ func (a *desktop) chooseSession(e *Editor) {
 func (a *desktop) sessionRow(c *ui.Context, e *Editor) {
 	name := e.Project.Name
 	selected := e == a.editor && a.left == "画布" && !a.settingsOpen
-	row := ui.Row(c.Key(e.Project.ID)).FillWidth().Height(30).Radius(5).AlignItems(ui.Center)
+	row := ui.Row(c.Key(e.Project.ID)).FillWidth().Height(sidebarCanvasRowHeight).Radius(5).AlignItems(ui.Center)
 	active := row.Hovered() || row.FocusWithin()
 	bg := ui.Transparent
 	if active {
@@ -136,9 +136,9 @@ func (a *desktop) deleteSessionDialog(c *ui.Context) {
 	if e == nil || !a.deleteSessionOpen {
 		return
 	}
-	ui.DialogBase(c, &a.deleteSessionOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c, &a.deleteSessionOpen, nil, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .30))
-		toolSurface(c, panel, 8).Width(320).Padding(16).Gap(12)
+		toolSurface(c, panel, 8).Width(320).Padding(16).Gap(12).Label("删除画布")
 		ui.Text(c, "删除画布「"+e.Project.Name+"」？").MaxLines(3).FontSize(16).FontWeight(500)
 		count := len(e.Project.Graph.Nodes)
 		ui.Text(c, "画布及其中的 "+nodeQuantity(count, count-e.Project.imageNodeCount())+"将移入回收站，可一起恢复。").FontSize(12).TextColor(c.Theme().TextMuted)

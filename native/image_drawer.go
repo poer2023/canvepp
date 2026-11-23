@@ -165,13 +165,13 @@ func (a *desktop) drawerHeading(c *ui.Context, id, title, subtitle string, asset
 	if a.imageDrawer == id {
 		fg = c.Theme().Text
 	}
-	ui.Row(c.Key("drawer-heading-"+id)).Height(imageDrawerHeadingHeight).Padding(2, 10).Gap(2).Children(func() {
+	ui.Row(c.Key("drawer-heading-"+id)).Height(imageDrawerHeadingHeight).Shrink(0).Padding(2, 10).Gap(2).Children(func() {
 		b := commandHint(c, ui.Button(c.Key("open-"+id), "").Label("展开"+title+"抽屉"), "展开"+title).Grow(1).FillHeight().Padding(4, 6).Gap(8).Radius(6).Border(0, ui.Transparent)
 		feedback(c, b, ui.Transparent, fg).Children(func() {
 			sectionTitle(c, title)
 			ui.Spacer(c)
 			if subtitle != "" {
-				ui.Text(c, subtitle).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine()
+				ui.Text(c, subtitle).MinWidth(0).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine()
 			}
 			if asset != nil {
 				a.drawerThumbnail(c, *asset, 24)
@@ -279,7 +279,7 @@ func (a *desktop) drawerThumbnail(c *ui.Context, asset Asset, size float32) {
 }
 
 func (a *desktop) imageThumbnail(c *ui.Context, asset Asset, size, top, bottom float32) {
-	ui.Box(c.Key("thumb-"+asset.ID)).Size(size, size).Draw(func(p *ui.Painter, r ui.Rect) {
+	ui.Box(c.Key("thumb-"+asset.ID)).Size(size, size).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 		fitted := r
 		if asset.Width > 0 && asset.Height > 0 {
 			scale := min(r.W/float32(asset.Width), r.H/float32(asset.Height))

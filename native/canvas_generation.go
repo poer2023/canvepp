@@ -224,7 +224,7 @@ func (a *desktop) canvasGenerationAccessibility(c *ui.Context) {
 
 func paintGenerationCaption(p *ui.Painter, rect ui.Rect, status string, bottom bool) {
 	t := p.Theme()
-	layout := ui.ShapeText(statusLabel(status), ui.Font{Size: 12, Weight: 500}, 0)
+	layout := p.ShapeText(statusLabel(status), ui.Font{Size: 12, Weight: 500}, 0)
 	textW, textH := layout.Size()
 	w, h := textW+20, textH+8
 	if rect.W < w+4 || rect.H < h+6 {
@@ -242,7 +242,7 @@ func paintCanvasGenerationTerminal(p *ui.Painter, state canvasGenerationState, r
 	t := p.Theme()
 	cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
 	label := statusLabel(state.status)
-	layout := ui.ShapeText(label, ui.Font{Size: 12}, 0)
+	layout := p.ShapeText(label, ui.Font{Size: 12}, 0)
 	tw, th := layout.Size()
 	showLabel := rect.W >= tw+12 && rect.H >= th+19
 	if showLabel {

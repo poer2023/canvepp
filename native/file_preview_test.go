@@ -98,3 +98,26 @@ func TestPDFPageMountsImageWhenRenderCompletes(t *testing.T) {
 	}
 	app.Find("label:PDF 第 1 页")
 }
+
+func TestPDFPreviewScrollsToTheNextFullPage(t *testing.T) {
+	bitmap := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 350, 495)))
+	pdf := filePDFPreview{
+		count: 3, width: 350, height: 495,
+		rendered: map[int]*ui.Bitmap{0: bitmap, 1: bitmap, 2: bitmap},
+	}
+	app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+		return ui.NewSurface(scope, func(c *ui.Context) {
+			filePreviewView(c, &filePreview{name: "文稿.pdf", pdf: &pdf}, "light", func() {})
+		}, nil).Node()
+	}, nsgotest.Size(400, 590))
+	const pages = "id:PDF 页面"
+	app.Find("label:PDF 第 1 页")
+	app.Scroll(pages, core.Points(pdf.height+filePreviewPadding))
+	view := app.Find(pages)
+	page := app.Find("label:PDF 第 2 页").Bounds()
+	scroll := view.Bounds()
+	if view.Offset.Y == 0 || page.Size.Height != core.Points(pdf.height) ||
+		page.Origin.Y < scroll.Origin.Y-1 || page.Origin.Y+page.Size.Height > scroll.Origin.Y+scroll.Size.Height+1 {
+		t.Fatal("scrolling did not bring the second page into the preview at its full height", view.Offset, page, scroll)
+	}
+}

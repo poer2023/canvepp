@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	canvasCorner      = 10
-	canvasInset       = 6
-	canvasToolsInset  = 14
-	windowFooterInset = canvasInset + canvasToolsInset
+	canvasCorner             = 10
+	canvasInset              = 6
+	canvasToolsInset         = 14
+	windowFooterInset        = canvasInset + canvasToolsInset
+	imageToolbarDismissDelay = 240 * time.Millisecond
 )
 
 func (a *desktop) canvasView(c *ui.Context) {
@@ -31,6 +32,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 			return
 		}
 		e := a.editor
+		a.syncCanvasTextBounds(c, e)
 		if a.fitNext && r.W > 0 {
 			e.Fit(float64(r.W), float64(r.H))
 			a.fitNext = false
@@ -50,9 +52,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 				}
 			}
 		}
-		if a.dockVisible() {
-			a.canvasMaterialDrop(c, box, e)
-		}
+		a.canvasMaterialDrop(c, box, e)
 		if files := box.DroppedFiles(); len(files) > 0 {
 			a.importFiles(files, e.World(a.pointer))
 		}
@@ -139,24 +139,12 @@ func (a *desktop) canvasView(c *ui.Context) {
 		if len(e.Project.Graph.Nodes) == 0 && !a.panel.Open && a.gesture == "" && !a.textPlacing && a.textEdit == nil {
 			a.emptyCanvasActions(c, box)
 		}
-		canvasHovered := box.Hovered()
-		if n := e.Node(a.hover); n != nil && n.Kind != textNodeKind && a.gesture == "" && !a.panelDragging && a.nodeToolbar(*n).W > 0 {
-			r := a.nodeToolbar(*n)
-			bar := a.chromeSurface(c, ui.Row(c.Key("hover-actions")), 8).Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Padding(5).Gap(4)
-			toolsHovered := bar.Hovered()
-			if !canvasHovered && !toolsHovered {
-				// A sibling inspector/sidebar receives the pointer, so the custom
-				// canvas no longer gets Move events. Clear its stale hover here.
-				a.hover = ""
-				bar.Hidden(true)
+		if n := e.Node(a.hover); n != nil && n.Kind != textNodeKind && a.gesture == "" && !a.panelDragging {
+			if r := a.nodeToolbar(*n); r.W > 0 {
+				a.imageHoverToolbar(c, box, n, r)
 			}
-			bar.Children(func() {
-				asset, ok := e.Assets[n.Asset]
-				disable(iconButton(c, "expand", "放大图片", func() { a.preview(asset) }), !ok)
-				disable(iconButton(c, "download", "下载图片", func() { a.exportImage(asset) }), !ok)
-				disable(layoutLockButton(c, e.positionLocked(n), a.nodeLockLabel(n), func() { e.toggleNodeLock(n.ID) }), e.Project.LayoutLocked)
-				iconButton(c, "trash", "删除图片", func() { clear(e.Selection); e.Selection[n.ID] = true; a.draftKey = ""; a.moveSelectionToTrash() })
-			})
+		} else {
+			a.hoverExitAt = time.Time{}
 		}
 		undoX, zoomRight := float32(14), float32(14)
 		if a.panel.Open {
@@ -242,10 +230,48 @@ func (a *desktop) nodeToolbar(n Node) ui.Rect {
 	return ui.Rect{X: max(8, min(float32(a.canvasW)-w-8, x)), Y: y, W: w, H: h}
 }
 
-func (a *desktop) inNodeToolbar(n Node, p Point) bool {
-	r := a.nodeToolbar(n)
-	// Bridge the gap so tools stay reachable without crossing a dead zone.
-	return r.W > 0 && p.X >= float64(r.X-4) && p.X <= float64(r.X+r.W+4) && p.Y >= float64(r.Y-11) && p.Y <= float64(r.Y+r.H+11)
+func (a *desktop) imageHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r ui.Rect) {
+	e := a.editor
+	bar := a.chromeSurface(c, ui.Row(c.Key("image-toolbar:"+n.ID)), 8).
+		Absolute().Left(r.X).Top(r.Y).Size(r.W, r.H).Padding(5).Gap(4).Label("图片工具栏")
+	overTools := bar.Hovered()
+	bar.Children(func() {
+		asset, ok := e.Assets[n.Asset]
+		buttons := [...]ui.Element{
+			disable(iconButton(c, "expand", "放大图片", func() { a.preview(asset) }), !ok),
+			disable(iconButton(c, "download", "下载图片", func() { a.exportImage(asset) }), !ok),
+			disable(layoutLockButton(c, e.positionLocked(n), a.nodeLockLabel(n), func() { e.toggleNodeLock(n.ID) }), e.Project.LayoutLocked),
+			iconButton(c, "trash", "删除图片", func() {
+				clear(e.Selection)
+				e.Selection[n.ID] = true
+				a.draftKey = ""
+				a.moveSelectionToTrash()
+			}),
+		}
+		for _, button := range buttons {
+			overTools = overTools || button.Hovered() || button.FocusVisible()
+		}
+	})
+	// The strip includes the gap between the image and its toolbar.
+	p := a.pointer
+	inStrip := p.X >= float64(r.X-4) && p.X <= float64(r.X+r.W+4) &&
+		p.Y >= float64(r.Y-11) && p.Y <= float64(r.Y+r.H+11)
+	overImage := canvas.Hovered() && (inStrip || nodeRect(*n, e.Assets).Contains(e.World(p)))
+	if overTools || overImage {
+		a.hoverExitAt = time.Time{}
+		return
+	}
+	// A leave and the next enter may reach the surface in different commits.
+	now := c.Now()
+	if a.hoverExitAt.IsZero() {
+		a.hoverExitAt = now.Add(imageToolbarDismissDelay)
+	}
+	if remaining := a.hoverExitAt.Sub(now); remaining > 0 {
+		c.After(remaining)
+	} else {
+		a.hover, a.hoverExitAt = "", time.Time{}
+		bar.Hidden(true)
+	}
 }
 
 // NSGo sends editing menu roles to the native text field first. The canvas
@@ -262,6 +288,9 @@ func (a *desktop) canvasMenuAction(command string) func() {
 }
 
 func (a *desktop) canvasInput(ev ui.InputEvent) bool {
+	if a.previewOpen {
+		return false
+	}
 	if a.hotkeyEnabled && a.hotkey == nil && a.hotkeyStatus != "全局监听已开启" {
 		kind := -1
 		switch ev.Kind {
@@ -394,31 +423,29 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		return true
 	case ui.InputPointerDown:
 		a.pointer = p
-		a.start = p
-		a.panStart = e.View
-		if a.space || ev.Button == 2 {
-			a.gesture = "pan"
-			return true
-		}
-		if ev.Button == 0 {
-			if a.textPlacing {
-				a.beginCanvasText(e.World(p), nil)
-				return true
-			}
-			a.commitCanvasText()
-		}
-		id := e.Hit(e.World(p))
 		if ev.Button == 1 {
-			if id != "" && !e.Selection[id] {
+			if id := e.Hit(e.World(p)); id != "" && !e.Selection[id] {
 				clear(e.Selection)
 				e.Selection[id] = true
 				a.draftKey = ""
 			}
 			return false
 		}
-		if ev.Button != 0 {
+		if ev.Button != 0 && ev.Button != 2 {
 			return false
 		}
+		a.start = p
+		a.panStart = e.View
+		if a.space || ev.Button == 2 {
+			a.gesture = "pan"
+			return true
+		}
+		if a.textPlacing {
+			a.beginCanvasText(e.World(p), nil)
+			return true
+		}
+		a.commitCanvasText()
+		id := e.Hit(e.World(p))
 		if ev.Clicks == 2 && id != "" {
 			if n := e.Node(id); n != nil {
 				if n.Kind == textNodeKind {
@@ -478,15 +505,16 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			a.selectionRect = &Rect{math.Min(s.X, t.X), math.Min(s.Y, t.Y), math.Abs(t.X - s.X), math.Abs(t.Y - s.Y)}
 		default:
 			hover := e.Hit(e.World(p))
+			if hover == a.hover {
+				return false
+			}
 			if hover == "" {
-				if n := e.Node(a.hover); n != nil && a.inNodeToolbar(*n, p) {
-					hover = a.hover
+				if n := e.Node(a.hover); n != nil && n.Kind != textNodeKind && a.nodeToolbar(*n).W > 0 {
+					// The toolbar owns dismissal while the pointer is between views.
+					return false
 				}
 			}
-			if hover == a.hover {
-				return false // Merely moving across the same surface needs no canvas frame.
-			}
-			a.hover = hover
+			a.hover, a.hoverExitAt = hover, time.Time{}
 		}
 		return true
 	case ui.InputPointerUp:
@@ -693,12 +721,28 @@ func drawCheckers(p *ui.Painter, r ui.Rect, step float32) {
 		}
 	}
 }
+func fitPreview(r ui.Rect, asset Asset) Viewport {
+	if r.W <= 0 || r.H <= 0 || asset.Width <= 0 || asset.Height <= 0 {
+		return Viewport{}
+	}
+	w, h := float64(r.W), float64(r.H)
+	x, y := float64(asset.Width), float64(asset.Height)
+	z := math.Min(w/x, h/y)
+	return Viewport{(w - x*z) / 2, (h - y*z) / 2, z}
+}
+
 func (a *desktop) previewModal(c *ui.Context) {
 	w, h := c.Size()
 	asset := a.previewAsset
-	ui.DialogBase(c, &a.previewOpen, func(backdrop, panel ui.Element) {
+	close := func() {
+		a.previewOpen, a.previewPanning = false, false
+		if a.left == "画布" {
+			a.canvas.FocusAfterUpdate()
+		}
+	}
+	ui.DialogBase(c, &a.previewOpen, close, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .6))
-		panel.Size(w-40, h-40).Padding(0).Radius(10).Clip().Background(c.Theme().Background).Gap(0)
+		panel.Size(w-40, h-40).Padding(0).Radius(10).Clip().Background(c.Theme().Background).Gap(0).Label("查看原图")
 		ui.Row(c).Height(44).Padding(0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := asset.Name
 			if name == "" {
@@ -707,13 +751,12 @@ func (a *desktop) previewModal(c *ui.Context) {
 			fittingLabel(c, name, 13, 500).Grow(1)
 			ui.Textf(c, "%d × %d · %s", asset.Width, asset.Height, imageByteSize(asset.Bytes)).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted)
 			iconButton(c, "download", "下载", func() { a.exportImage(asset) })
-			iconButton(c, "close", "关闭", func() { a.previewOpen = false })
+			iconButton(c, "close", "关闭", close)
 		})
 		box := ui.Box(c.Key("large-preview")).Grow(1).FillWidth().Clip().Background(c.Theme().Background).Focusable().Label("原图预览")
-		r := box.Bounds()
-		if a.previewView.Zoom == 0 && r.W > 0 {
-			z := math.Min(float64(r.W)/float64(asset.Width), float64(r.H)/float64(asset.Height))
-			a.previewView = Viewport{(float64(r.W) - float64(asset.Width)*z) / 2, (float64(r.H) - float64(asset.Height)*z) / 2, z}
+		fit := fitPreview(box.Bounds(), asset)
+		if a.previewView.Zoom <= 0 {
+			a.previewView = fit
 		}
 		dragHint(c, box, a.previewPanning, "拖动平移 · 滚动缩放").HandleInput(func(ev ui.InputEvent) bool {
 			v := &a.previewView
@@ -723,7 +766,11 @@ func (a *desktop) previewModal(c *ui.Context) {
 			zoom := func(f float64) {
 				x, y := float64(ev.X), float64(ev.Y)
 				wx, wy := (x-v.X)/v.Zoom, (y-v.Y)/v.Zoom
-				v.Zoom = math.Max(.02, math.Min(4, v.Zoom*f))
+				lo, hi := .02, 4.0
+				if fit.Zoom > 0 {
+					lo, hi = min(lo, fit.Zoom), max(hi, fit.Zoom)
+				}
+				v.Zoom = max(lo, min(hi, v.Zoom*f))
 				v.X = x - wx*v.Zoom
 				v.Y = y - wy*v.Zoom
 			}
@@ -752,9 +799,8 @@ func (a *desktop) previewModal(c *ui.Context) {
 			}
 			return true
 		}).Draw(func(p *ui.Painter, r ui.Rect) {
-			if a.previewView.Zoom <= 0 && r.W > 0 && r.H > 0 {
-				z := math.Min(float64(r.W)/float64(asset.Width), float64(r.H)/float64(asset.Height))
-				a.previewView = Viewport{(float64(r.W) - float64(asset.Width)*z) / 2, (float64(r.H) - float64(asset.Height)*z) / 2, z}
+			if a.previewView.Zoom <= 0 {
+				a.previewView = fitPreview(r, asset)
 			}
 			p.Clip(r, 0, func() {
 				if a.images != nil {

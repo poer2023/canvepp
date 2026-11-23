@@ -11,6 +11,7 @@ import (
 const (
 	creationParameterHeight    = 37
 	creationStackedPixelHeight = 57
+	creationRatioColumns       = 4
 )
 
 func (a *desktop) creationPixelsStacked() bool {
@@ -46,7 +47,7 @@ func (a *desktop) creationParameters(c *ui.Context) {
 			}).Children(func() {
 				for i := 1; i <= 4; i++ {
 					count, label := strconv.Itoa(i), "生成 "+strconv.Itoa(i)+" 张"
-					b := ui.Button(c.Key(i), count).Label(label).Selected(a.count == i).FontFeatures("tnum").Grow(1).MinWidth(0).
+					b := ui.Button(c.Key(i), count).Label(label).Selected(a.count == i).FontFeatures("tnum").Grow(1).Shrink(1).MinWidth(0).
 						FillHeight().Padding(0).FontSize(12).Radius(5).Border(0, ui.Transparent)
 					fg := t.TextMuted
 					if a.count == i {
@@ -89,8 +90,24 @@ func (a *desktop) creationRatioPicker(c *ui.Context) {
 		chevron = "chevron-up"
 	}
 	anchor := ui.ButtonBase(c.Key("creation-ratio")).Label("选择比例 · "+value).Expanded(a.ratioMenuOpen).
-		Height(30).Padding(0, 7).Gap(5).AlignItems(ui.Center).Radius(6)
-	feedback(c, commandHint(c, anchor, "选择比例，实际像素以生成结果为准"), ui.Transparent, t.TextMuted).Children(func() {
+		Height(30).Padding(0, 7).Gap(5).AlignItems(ui.Center).Radius(6).Border(0, ui.Transparent)
+	const help = "选择比例，实际像素以生成结果为准"
+	anchor.Description(help)
+	if !a.ratioMenuOpen {
+		commandHint(c, anchor, help)
+	}
+	closePicker := func() {
+		a.ratioMenuOpen = false
+		anchor.Focus()
+	}
+	anchor.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown && ev.Mods == 0 && (ev.Key == ui.KeyDown || ev.Key == ui.KeyUp) {
+			a.ratioMenuOpen = true
+			return true
+		}
+		return false
+	})
+	feedback(c, anchor, ui.Transparent, t.TextMuted).Children(func() {
 		ui.Text(c, value).FontFeatures("tnum").FontSize(12)
 		uiIcon(c, chevron, 13)
 	}).OnClick(func() { a.ratioMenuOpen = !a.ratioMenuOpen })
@@ -102,37 +119,73 @@ func (a *desktop) creationRatioPicker(c *ui.Context) {
 		panel.Label("画幅比例").AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0).
 			Width(272).Padding(8).Radius(9).Background(background).Border(1, t.Border).TextColor(t.Text)
 		paneMotion(c, panel, 0, 5)
+		choices := make([]ui.Handle, len(ratios)+1)
 		ui.Column(c).FillWidth().Gap(5).Children(func() {
 			ui.Row(c).FillWidth().Height(25).AlignItems(ui.Center).Children(func() {
 				sectionTitle(c, "画幅")
 				ui.Spacer(c)
-				iconButton(c, "close", "关闭比例选择", func() { a.ratioMenuOpen = false }).Size(25, 25).Padding(4)
+				iconButton(c, "close", "关闭比例选择", closePicker).Size(25, 25).Padding(4)
 			})
-			ui.Grid(c.Key("creation-ratio-options")).FillWidth().Columns(4).Gap(4).Children(func() {
+			ui.Grid(c.Key("creation-ratio-options")).FillWidth().Columns(creationRatioColumns).Gap(4).Children(func() {
 				for i := range ratios {
-					a.creationRatioChoice(c, i)
+					a.creationRatioChoice(c, i, choices, closePicker)
 				}
 			})
-			a.creationRatioChoice(c, -1).FillWidth()
+			a.creationRatioChoice(c, -1, choices, closePicker).FillWidth()
 		})
 	})
 }
 
-func (a *desktop) creationRatioChoice(c *ui.Context, index int) ui.Element {
+func (a *desktop) creationRatioChoice(c *ui.Context, index int, choices []ui.Handle, closePicker func()) ui.Element {
 	t := c.Theme()
 	label := "自由像素"
+	position := len(ratios)
 	if index >= 0 {
 		label = ratios[index].label
+		position = index
 	}
 	selected := a.ratio == index
 	b := ui.ButtonBase(c.Key(index)).Label(label).Selected(selected).Height(29).Padding(0, 3).
-		Gap(4).AlignItems(ui.Center).Justify(ui.Center).Radius(5)
+		Gap(4).AlignItems(ui.Center).Justify(ui.Center).Radius(5).Border(0, ui.Transparent).
+		Bind(&choices[position]).HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputKeyDown || ev.Mods != 0 {
+			return false
+		}
+		next := position
+		switch ev.Key {
+		case ui.KeyLeft:
+			if position%creationRatioColumns > 0 {
+				next--
+			}
+		case ui.KeyRight:
+			if position < len(ratios) && position%creationRatioColumns < creationRatioColumns-1 {
+				next++
+			}
+		case ui.KeyUp:
+			if position >= creationRatioColumns {
+				next -= creationRatioColumns
+			}
+		case ui.KeyDown:
+			next = min(position+creationRatioColumns, len(ratios))
+		case ui.KeyHome:
+			next = 0
+		case ui.KeyEnd:
+			next = len(ratios)
+		case ui.KeyEscape:
+			closePicker()
+			return true
+		default:
+			return false
+		}
+		choices[next].Focus()
+		return true
+	})
 	bg, fg := creationFieldColor(t), t.TextMuted
 	if selected {
 		bg, fg = t.SurfacePressed, t.Text
 		b.AutoFocus()
 	}
-	return feedback(c, commandHint(c, b, label), bg, fg).Children(func() {
+	return feedback(c, b, bg, fg).Children(func() {
 		if index < 0 {
 			uiIcon(c, "expand", 12)
 		} else {
@@ -146,7 +199,8 @@ func (a *desktop) creationRatioChoice(c *ui.Context, index int) ui.Element {
 		}
 		ui.Text(c, label).FontFeatures("tnum").FontSize(11)
 	}).OnClick(func() {
-		a.ratio, a.ratioMenuOpen = index, false
+		a.ratio = index
+		closePicker()
 		if index >= 0 {
 			a.setPixelDimension(true, a.width)
 		}

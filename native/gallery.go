@@ -1,15 +1,17 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	ui "canvepp/native/internal/nsview"
 )
 
 type galleryViewport struct {
-	grid       ui.GridState
-	scroll     ui.ScrollState
-	locateItem int // one-based pending item; wait for grid columns to be laid out
+	grid         ui.GridState
+	scroll       ui.ScrollState
+	locateItem   int // one-based pending item; wait for grid columns to be laid out
+	purgeScrollY float32
 }
 
 func (a *desktop) galleryName() string {
@@ -121,9 +123,15 @@ func pickerMenu(c *ui.Context, label, icon, kind string, order *int, options []s
 
 func (a *desktop) galleryView(c *ui.Context) {
 	items := a.visibleLibraryItems()
+	v := a.galleryViewport()
 	title := "全部图片"
 	if a.left == "回收站" {
 		title = "回收站"
+		// NSGo builds the grid rows after the workspace frame. Keep the
+		// confirmation while its entry still owns the current viewport.
+		if a.purgeOpen && v.scroll.Y == v.purgeScrollY {
+			a.purgeAnchorDrawn = slices.ContainsFunc(items, func(item libraryEntry) bool { return item.key == a.purgeKey })
+		}
 	}
 	for _, g := range a.libraryGroups {
 		if g.key == a.selectedLibraryGroup() {
@@ -162,10 +170,9 @@ func (a *desktop) galleryView(c *ui.Context) {
 				})
 				return
 			}
-			v := a.galleryViewport()
 			v.grid.Key = func(i int) any { return items[i].key }
 			v.grid.Label = func(i int) string { return items[i].name }
-			grid := thinScroll(ui.GridView(c.Key("image-grid"), &v.grid, len(items), 240, 276, func(i int) { a.galleryCard(c, items[i]) }), &v.scroll).Grow(1).Padding(8, pageInset, 24, pageInset).Gap(16)
+			grid := thinScroll(ui.GridView(c.Key("image-grid"), &v.grid, len(items), 240, 276, func(i int) { a.galleryCard(c, items[i]) }).Label("画廊滚动区"), &v.scroll).Grow(1).Padding(8, pageInset, 24, pageInset).Gap(16)
 			if v.locateItem > 0 && grid.Bounds().W > 0 {
 				v.grid.ScrollTo(v.locateItem-1, ui.Center)
 				v.locateItem = 0
@@ -239,9 +246,11 @@ func (a *desktop) galleryCard(c *ui.Context, item libraryEntry) {
 			flatTip(c, ui.Text(c, item.name).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(c.Theme().TextMuted), details)
 			if item.trash != nil {
 				iconButton(c, "undo", "恢复"+kind+"："+item.name, func() { a.restoreGalleryItem(item) }, "恢复到原画布").Size(28, 28)
-				anchor := iconButton(c, "trash", "永久删除"+kind+"："+item.name, func() { a.purgeKey = item.key; a.purgeOpen = true }, "永久删除").Size(28, 28)
+				anchor := iconButton(c, "trash", "永久删除"+kind+"："+item.name, func() {
+					a.trashView.purgeScrollY = a.trashView.scroll.Y
+					a.purgeKey, a.purgeOpen = item.key, true
+				}, "永久删除").Size(28, 28)
 				if a.purgeOpen && a.purgeKey == item.key {
-					a.purgeAnchorDrawn = true
 					a.confirmPurge(c, anchor, item)
 				}
 			} else {
@@ -289,9 +298,9 @@ func (a *desktop) galleryRunCard(c *ui.Context, item libraryEntry) {
 }
 
 func (a *desktop) renameDialog(c *ui.Context) {
-	ui.DialogBase(c, &a.renameOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c, &a.renameOpen, nil, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .3))
-		toolSurface(c, panel, 8).Width(320).Padding(16).Gap(12)
+		toolSurface(c, panel, 8).Width(320).Padding(16).Gap(12).Label("重命名画布")
 		ui.Text(c, "重命名画布").FontSize(16).FontWeight(500)
 		confirm := func() {
 			if name := strings.TrimSpace(a.renameDraft); name != "" {

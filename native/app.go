@@ -139,7 +139,6 @@ type desktop struct {
 	frosted                bool
 	rail                   sidebarLayout
 	railVisualWidth        float32
-	railHandle             ui.Handle
 	railDragging           bool
 	railGrabOffset         float32
 	canvasSort             int
@@ -233,6 +232,7 @@ type desktop struct {
 	ratioMenuOpen      bool
 	canvas             ui.Handle
 	hover              string
+	hoverExitAt        time.Time
 	pointer            Point
 	start              Point
 	panStart           Viewport

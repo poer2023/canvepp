@@ -38,6 +38,13 @@ func TestNSGoWorkspaceCreatesPlaceholder(t *testing.T) {
 		height.Origin.X+height.Size.Width > 1150 {
 		t.Fatalf("pixel fields overflow the creation panel: %v %v", width, height)
 	}
+	app.Press("label:选择比例 · 1:1")
+	app.Find("label:画幅比例")
+	app.Press("label:4:3")
+	app.Find("label:选择比例 · 4:3")
+	if a.ratioMenuOpen || a.height != 768 {
+		t.Fatal("ratio selection did not resize the draft and close the popup", a.width, a.height)
+	}
 	if err := a.saves.Flush(); err != nil {
 		t.Fatal(err)
 	}

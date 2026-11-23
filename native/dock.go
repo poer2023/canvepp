@@ -13,13 +13,16 @@ const dockOperations = "操作历史"
 const splitGrip float32 = 8
 
 type dockLayout struct {
-	divider  ui.Handle
-	pages    []string
-	active   string
-	fraction float32
-	width    float32
-	dragging bool
-	grab     float32
+	pages     []string
+	active    string
+	fraction  float32
+	width     float32
+	dragging  bool
+	grabX     float32
+	grabWidth float32
+
+	operationProject string
+	operationList    *ui.ListState
 }
 
 func (a *desktop) dockMenu(m *ui.Menu) {
@@ -120,14 +123,14 @@ func (a *desktop) rightDock(c *ui.Context) {
 	reveal := host.AnimateWith("width", target, foldDuration, ui.EaseOut)
 	host.Width((width + splitGrip) * reveal).Children(func() {
 		if open {
-			a.dockContent(c, w, space, width, clamp)
+			a.dockContent(c, space, width, clamp)
 		}
 	})
 }
 
-func (a *desktop) dockContent(c *ui.Context, w, space, width float32, clamp func(float32) float32) {
+func (a *desktop) dockContent(c *ui.Context, space, width float32, clamp func(float32) float32) {
 	d := &a.dock
-	grip := ui.Box(c.Key("dock-divider")).Width(splitGrip).FillHeight().Shrink(0).Focusable().Role(ui.RoleSplitter).Bind(&d.divider).Label("调整右侧栏宽度")
+	grip := ui.Box(c.Key("dock-divider")).Width(splitGrip).FillHeight().Shrink(0).Focusable().Role(ui.RoleSplitter).Label("调整右侧栏宽度")
 	save := func() {
 		if a.store != nil {
 			if _, err := a.store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('dock_fraction',?)", d.fraction); err != nil {
@@ -142,14 +145,13 @@ func (a *desktop) dockContent(c *ui.Context, w, space, width float32, clamp func
 				return false
 			}
 			d.dragging = true
-			d.grab = ev.X
+			d.grabX, d.grabWidth = ev.PageX, width
 			return true
 		case ui.InputPointerMove:
 			if !d.dragging {
 				return false
 			}
-			x := d.divider.Bounds(c).X + ev.X - d.grab
-			d.fraction = clamp(w-canvasInset-splitGrip-x) / space
+			d.fraction = clamp(d.grabWidth+d.grabX-ev.PageX) / space
 			return true
 		case ui.InputPointerUp:
 			if !d.dragging {
