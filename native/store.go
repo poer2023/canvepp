@@ -110,6 +110,24 @@ func (s *Store) Assets(project string) ([]Asset, error) {
 	}
 	return out, rows.Err()
 }
+// SetAssetFavorite updates only the favorite flag inside the stored body so
+// callers keep the immutable asset identity and file mapping untouched.
+func (s *Store) SetAssetFavorite(a Asset, favorite bool) error {
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	flag := "false"
+	if favorite {
+		flag = "true"
+	}
+	res, err := s.DB.Exec("UPDATE assets SET body=json_set(body,'$.favorite',json(?)) WHERE id=? AND project_id=?", flag, a.ID, a.ProjectID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return errors.New("找不到图片记录")
+	}
+	return nil
+}
 func (s *Store) Trashed(project string) ([]Trash, error) {
 	rows, err := s.DB.Query("SELECT body FROM canvas_trash WHERE project_id=? ORDER BY rowid", project)
 	if err != nil {

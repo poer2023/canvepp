@@ -86,7 +86,11 @@ func (a *desktop) layoutOverview(width float32) {
 				continue
 			}
 			name := imageTitle(img)
-			if len(filter) != 0 && !filter.matches(fmt.Sprintf("%s %s %s %s %d × %d", name, img.Name, e.Project.Name, a.assetPrompt(img), img.Width, img.Height)) {
+			tags := ""
+			if img.Favorite {
+				tags = " 收藏"
+			}
+			if len(filter) != 0 && !filter.matches(fmt.Sprintf("%s %s %s %s %d × %d%s", name, img.Name, e.Project.Name, a.assetPrompt(img), img.Width, img.Height, tags)) {
 				continue
 			}
 			date, _ := galleryDate(img.CreatedAt)

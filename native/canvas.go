@@ -805,7 +805,18 @@ func (a *desktop) previewModal(c *ui.Context) {
 				name = imageTitle(asset)
 			}
 			fittingLabel(c, name, 13, 500).Grow(1)
+			if i, n := a.previewPosition(); n > 1 {
+				ui.Textf(c, "%d / %d", i+1, n).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted)
+			}
 			ui.Textf(c, "%d × %d · %s", asset.Width, asset.Height, imageByteSize(asset.Bytes)).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted)
+			star := "star"
+			starTip := "收藏图片（F）"
+			if asset.Favorite {
+				star, starTip = "star-fill", "取消收藏（F）"
+			}
+			iconButton(c, "prev", "上一张（←）", func() { a.previewStep(-1) })
+			iconButton(c, "next", "下一张（→）", func() { a.previewStep(1) })
+			iconButton(c, star, starTip, a.togglePreviewFavorite)
 			iconButton(c, "download", "下载", func() { a.exportImage(asset) })
 			iconButton(c, "close", "关闭", close)
 		})
@@ -816,6 +827,19 @@ func (a *desktop) previewModal(c *ui.Context) {
 		}
 		dragHint(c, box, a.previewPanning, "拖动平移 · 滚动缩放").HandleInput(func(ev ui.InputEvent) bool {
 			v := &a.previewView
+			if ev.Kind == ui.InputKeyDown && ev.Mods == 0 && !ev.Repeat {
+				switch ev.Key {
+				case ui.Key("f"):
+					a.togglePreviewFavorite()
+					return true
+				case ui.KeyLeft:
+					a.previewStep(-1)
+					return true
+				case ui.KeyRight:
+					a.previewStep(1)
+					return true
+				}
+			}
 			if v.Zoom <= 0 {
 				return false
 			}
@@ -872,6 +896,48 @@ func (a *desktop) previewModal(c *ui.Context) {
 			})
 		})
 	})
+}
+
+// previewPosition locates the previewed asset inside the current picture list.
+func (a *desktop) previewPosition() (int, int) {
+	o := a.pictureOverview()
+	for i, e := range o.entries {
+		if e.asset != nil && e.asset.ID == a.previewAsset.ID && e.asset.ProjectID == a.previewAsset.ProjectID {
+			return i, len(o.entries)
+		}
+	}
+	return -1, len(o.entries)
+}
+
+// previewStep moves the preview to the previous or next picture in the list.
+func (a *desktop) previewStep(dir int) {
+	i, n := a.previewPosition()
+	if i < 0 || n == 0 {
+		return
+	}
+	j := (i + dir + n) % n
+	entry := a.pictureOverview().entries[j]
+	if entry.asset == nil {
+		return
+	}
+	a.previewAsset = *entry.asset
+	a.previewView = Viewport{Zoom: 0}
+	a.previewPanning = false
+	if a.images != nil {
+		a.images.Request(a.previewAsset, 0)
+	}
+}
+
+func (a *desktop) togglePreviewFavorite() {
+	asset := a.previewAsset
+	if asset.ID == "" {
+		return
+	}
+	if err := a.store.SetAssetFavorite(asset, !asset.Favorite); err != nil {
+		a.message("收藏状态保存失败：" + err.Error())
+		return
+	}
+	a.previewAsset.Favorite = !asset.Favorite
 }
 
 func (a *desktop) performanceReceipt() map[string]any {
