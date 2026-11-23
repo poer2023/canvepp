@@ -431,12 +431,23 @@ func (e *Editor) apply(c command, forward bool) {
 }
 func (e *Editor) Add(nodes []Node, edges []Edge) { e.AddNamed(nodes, edges, "新建") }
 func (e *Editor) AddNamed(nodes []Node, edges []Edge, label string) {
+	e.addNamed(nodes, edges, label, true)
+}
+
+// addNamed inserts nodes and edges; selectNew controls whether the new nodes
+// replace the selection, so off-screen callers can leave the user's selection
+// alone.
+func (e *Editor) addNamed(nodes []Node, edges []Edge, label string, selectNew bool) {
 	c := command{Label: label, AddedEdges: edges}
-	clear(e.Selection)
+	if selectNew {
+		clear(e.Selection)
+	}
 	for _, n := range nodes {
 		n := n
 		c.Nodes = append(c.Nodes, nodeDelta{After: &n})
-		e.Selection[n.ID] = true
+		if selectNew {
+			e.Selection[n.ID] = true
+		}
 	}
 	e.Do(c)
 }

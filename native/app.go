@@ -786,7 +786,12 @@ func (a *desktop) checkAccount(login bool) {
 	}()
 }
 func (a *desktop) generate() {
-	runs := a.prepareCanvasGeneration()
+	a.runGeneration(a.prepareCanvasGeneration())
+}
+
+// runGeneration saves, queues, and dispatches a prepared task set. Callers
+// that build tasks without the panel hand them in directly.
+func (a *desktop) runGeneration(runs []NativeRun) {
 	if len(runs) == 0 {
 		return
 	}

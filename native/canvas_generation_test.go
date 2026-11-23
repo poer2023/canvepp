@@ -74,6 +74,52 @@ func TestPlaceholderGenerationKeepsNodeAndVersions(t *testing.T) {
 	}
 }
 
+func TestGenerationRequestTargetsOtherCanvasWithoutTouchingUI(t *testing.T) {
+	a := testDesktop()
+	e2 := fixture()
+	e2.Project.ID = "other"
+	for i := range e2.Project.Graph.Nodes {
+		e2.Project.Graph.Nodes[i].ProjectID = "other"
+	}
+	e2.Assets["reference"] = Asset{ID: "reference", ProjectID: "other", NodeID: "1", Width: 100, Height: 100}
+	e2.Node("1").Asset = "reference"
+	a.editors["other"] = e2
+	a.prompt = "面板里的提示词"
+	a.draftKey = "draft"
+	a.draftSelection = []string{"0"}
+	a.editor.Selection["0"] = true
+	runs, err := a.prepareGeneration(generationRequest{ProjectID: "other", Prompt: "远程发起", Width: 800, Height: 600, Count: 2, References: []string{"1"}, Slots: []string{"0"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 2 || len(e2.Project.Graph.Nodes) != 5 || len(e2.Project.Graph.Edges) != 4 {
+		t.Fatal("the request did not build result nodes and links on the target canvas", runs)
+	}
+	for _, r := range runs {
+		if r.ProjectID != "other" || e2.Node(r.NodeID) == nil || !a.running[r.ID] {
+			t.Fatal("run not queued for the target canvas", r)
+		}
+	}
+	if len(e2.Selection) != 0 {
+		t.Fatal("the target canvas selection was changed")
+	}
+	if !a.editor.Selection["0"] || a.prompt != "面板里的提示词" || a.draftKey != "draft" {
+		t.Fatal("the current canvas UI state changed", a.editor.Selection, a.prompt)
+	}
+	if _, err := a.prepareGeneration(generationRequest{ProjectID: "missing", Prompt: "x"}); err == nil {
+		t.Fatal("unknown canvas must fail")
+	}
+	if runs, err := a.prepareGeneration(generationRequest{ProjectID: "other", Prompt: " ", Slots: []string{"0"}}); err == nil || runs != nil {
+		t.Fatal("empty prompt must fail")
+	}
+	// The empty slot on the other canvas fills in place.
+	e2.Node("0").Config = Config{}
+	runs, err = a.prepareGeneration(generationRequest{ProjectID: "other", Prompt: "占位补图", Width: 512, Height: 512, Count: 1, Slots: []string{"0"}})
+	if err != nil || len(runs) != 1 || runs[0].NodeID != "0" || len(e2.Project.Graph.Nodes) != 5 {
+		t.Fatal("slot fill on another canvas failed", runs, err)
+	}
+}
+
 func TestGenerationWithMixedSelectionLinksOnlyImageReferences(t *testing.T) {
 	a := testDesktop()
 	e := a.editor

@@ -39,7 +39,12 @@ type canvasGenerationIndex struct {
 }
 
 func (a *desktop) canvasGenerations() map[string]canvasGenerationState {
-	project := a.editor.Project.ID
+	return a.canvasGenerationsFor(a.editor.Project.ID)
+}
+
+// canvasGenerationsFor reports generation state per node for any canvas, so
+// off-screen requests can tell whether an empty node already runs a task.
+func (a *desktop) canvasGenerationsFor(project string) map[string]canvasGenerationState {
 	if index := a.canvasGeneration; index != nil && index.project == project && index.revision == a.runRevision {
 		return index.nodes
 	}
@@ -103,52 +108,100 @@ func (a *desktop) selectionGeneration() canvasGenerationState {
 	return busiest
 }
 
+// generationRequest carries everything a generation needs. UI entries build
+// it from the panel and selection; other callers fill it directly.
+type generationRequest struct {
+	ProjectID     string
+	Prompt        string
+	Width, Height int
+	Count         int      // 1–4
+	References    []string // node IDs of existing images, at most 8
+	Slots         []string // empty node IDs that receive the results
+}
+
 func (a *desktop) prepareCanvasGeneration() []NativeRun {
 	if a.editor == nil || strings.TrimSpace(a.prompt) == "" {
 		return nil
 	}
 	e := a.editor
-	selected := e.selectedImages()
-	if len(selected) == 0 {
+	req := generationRequest{ProjectID: e.Project.ID, Prompt: a.prompt, Width: int(a.width), Height: int(a.height), Count: a.count}
+	for _, n := range e.selectedImages() {
+		if n.Asset == "" {
+			req.Slots = append(req.Slots, n.ID)
+		} else {
+			req.References = append(req.References, n.ID)
+		}
+	}
+	if len(req.References) > 0 {
+		a.updateDraft()
+	}
+	runs, err := a.prepareGeneration(req)
+	if err != nil {
+		a.message(err.Error())
 		return nil
+	}
+	if len(runs) == 0 {
+		return nil
+	}
+	if len(req.References) > 0 {
+		clear(e.Selection)
+		for _, r := range runs {
+			e.Selection[r.NodeID] = true
+		}
+	}
+	a.draftKey = ""
+	return runs
+}
+
+// prepareGeneration builds tasks from an explicit request. It runs on the UI
+// thread but never reads the panel, selection, or current-editor fields, and
+// reports validation failures to the caller instead of showing a message.
+func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) {
+	e := a.editors[req.ProjectID]
+	if e == nil {
+		return nil, fmt.Errorf("画布不存在")
+	}
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return nil, fmt.Errorf("提示词为空")
 	}
 	var references, slots []Node
 	var sources []Asset
-	states := a.canvasGenerations()
-	for _, n := range selected {
-		if n.Asset == "" {
-			if !states[n.ID].pending {
-				slots = append(slots, n)
-			}
+	states := a.canvasGenerationsFor(req.ProjectID)
+	for _, id := range req.Slots {
+		if n := e.Node(id); n != nil && n.Kind != textNodeKind && n.Asset == "" && !states[id].pending {
+			slots = append(slots, *n)
+		}
+	}
+	for _, id := range req.References {
+		n := e.Node(id)
+		if n == nil || n.Kind == textNodeKind {
 			continue
 		}
 		asset, ok := e.Assets[n.Asset]
-		if !ok {
-			a.message("选中的参考图片未保存在本机")
-			return nil
+		if n.Asset == "" || !ok {
+			return nil, fmt.Errorf("选中的参考图片未保存在本机")
 		}
-		references = append(references, n)
+		references = append(references, *n)
 		sources = append(sources, asset)
 	}
-	count := max(1, min(4, a.count))
+	count := max(1, min(4, req.Count))
 	switch {
 	case len(references) > 8:
-		a.message("最多选择 8 张参考图片")
-		return nil
+		return nil, fmt.Errorf("最多选择 8 张参考图片")
 	case len(references) > 0 && len(e.Project.Graph.Nodes)+count > e.Project.nodeLimit():
-		a.message("画布图片数量超过限制")
-		return nil
+		return nil, fmt.Errorf("画布图片数量超过限制")
 	case len(references) == 0 && len(slots) == 0:
-		return nil
+		return nil, nil
 	}
 
-	params := Params{fmt.Sprintf("%.0fx%.0f", a.width, a.height), "high", 1}
+	params := Params{fmt.Sprintf("%dx%d", req.Width, req.Height), "high", 1}
 	ids := make([]string, 0, count)
 	if len(references) == 0 {
 		c := command{Label: "生成", GenerationCount: count}
 		for _, before := range slots[:min(count, len(slots))] {
 			after := before
-			after.Config.Text, after.Config.Params = a.prompt, params
+			after.Config.Text, after.Config.Params = prompt, params
 			after.Config.Params.N = count
 			after.Config.CreationStarted = false
 			c.Nodes = append(c.Nodes, nodeDelta{Before: &before, After: &after})
@@ -156,9 +209,8 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 		}
 		e.Do(c)
 	} else {
-		a.updateDraft()
 		right, top := math.Inf(-1), math.Inf(1)
-		for _, n := range selected {
+		for _, n := range references {
 			r := nodeRect(n, e.Assets)
 			right, top = max(right, r.X+r.W), min(top, r.Y)
 		}
@@ -167,15 +219,14 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 		for i := range count {
 			n := newNode(e.Project.ID, Point{right + 120 + float64(i%2)*300, top + float64(i/2)*340})
 			n.Name = fmt.Sprintf("生成结果 %d", i+1)
-			n.Config = Config{Text: a.prompt, Params: params}
+			n.Config = Config{Text: prompt, Params: params}
 			nodes = append(nodes, n)
 			ids = append(ids, n.ID)
 			for _, src := range references {
 				edges = append(edges, Edge{uuid(), src.ID, "image", n.ID, "image"})
 			}
 		}
-		e.AddNamed(nodes, edges, "生成")
-		a.draftKey = ""
+		e.addNamed(nodes, edges, "生成", false)
 	}
 
 	groupID := uuid()
@@ -185,13 +236,13 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 		model = modelChoice{Model: apiImageModel}
 	}
 	for i := range count {
-		r := NativeRun{Funding: a.funding.Image, Model: model.Model, Effort: model.Effort, ID: uuid(), GenerationGroup: groupID, ProjectID: e.Project.ID, NodeID: ids[i%len(ids)], Prompt: a.prompt, Params: params, Sources: sources, Status: "queued", CreatedAt: timestamp()}
+		r := NativeRun{Funding: a.funding.Image, Model: model.Model, Effort: model.Effort, ID: uuid(), GenerationGroup: groupID, ProjectID: e.Project.ID, NodeID: ids[i%len(ids)], Prompt: prompt, Params: params, Sources: sources, Status: "queued", CreatedAt: timestamp()}
 		runs = append(runs, r)
 		a.runs = append([]NativeRun{r}, a.runs...)
 		a.running[r.ID] = true
 	}
 	a.runRevision++
-	return runs
+	return runs, nil
 }
 
 func canvasGenerationRect(card, view ui.Rect) ui.Rect {
