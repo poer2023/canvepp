@@ -198,7 +198,7 @@ func (a *desktop) eagleView(c *ui.Context) {
 		} else {
 			m.grid.Key = func(i int) any { return m.items[i].ID }
 			m.grid.Label = func(i int) string { return m.items[i].Name }
-			thinScroll(c, ui.GridView(c.Key("eagle-grid"), &m.grid, len(m.items), 210, 226, func(i int) {
+			thinScroll(ui.GridView(c.Key("eagle-grid"), &m.grid, len(m.items), 210, 226, func(i int) {
 				item := m.items[i]
 				ui.Column(c).Fill().Gap(4).Children(func() {
 					addAt := func(e *Editor, at Point) {

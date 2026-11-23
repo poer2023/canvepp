@@ -248,6 +248,19 @@ func (a *desktop) inNodeToolbar(n Node, p Point) bool {
 	return r.W > 0 && p.X >= float64(r.X-4) && p.X <= float64(r.X+r.W+4) && p.Y >= float64(r.Y-11) && p.Y <= float64(r.Y+r.H+11)
 }
 
+// NSGo sends editing menu roles to the native text field first. The canvas
+// handles the same commands when the workspace owns the keyboard.
+func (a *desktop) canvasMenuAction(command string) func() {
+	return func() {
+		if a.left != "画布" || a.editor == nil || a.previewOpen || a.closing || a.gesture != "" ||
+			a.win == nil || !a.win.IsFocused() {
+			return
+		}
+		a.canvasInput(ui.InputEvent{Kind: ui.InputCommand, Text: command})
+		a.win.Invalidate()
+	}
+}
+
 func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 	if a.hotkeyEnabled && a.hotkey == nil && a.hotkeyStatus != "全局监听已开启" {
 		kind := -1

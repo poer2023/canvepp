@@ -171,7 +171,7 @@ func (a *desktop) assistantView(c *ui.Context) {
 			assistantDragSpace(c.Key("assistant-drag-header"), "拖动助手顶部")
 			iconButton(c, "close", "关闭助手 · Esc", dismiss).Margin(assistantPadY, 0, 0, 0)
 		})
-		input := thinScroll(c, ui.TextArea(c, &b.draft), nil).Label("助手输入").Description("回车发送 · Shift + 回车换行").Lines(1, 8).
+		input := ui.TextArea(c, &b.draft).Label("助手输入").Description("回车发送 · Shift + 回车换行").Lines(1, 8).
 			FillWidth().MinHeight(0).Height(float32(inputHeight)).Padding(assistantTextPadY, assistantInset).Cursor(ui.CursorText).
 			FontSize(15).Background(ui.Transparent).Border(0, ui.Transparent).AutoFocus().Bind(&b.input)
 		disable(input, b.busy).OnTextKey(func(k ui.TextKey) bool {

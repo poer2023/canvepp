@@ -278,11 +278,11 @@ func (a *desktop) overviewPage(c *ui.Context) {
 		pageHeader(c, title, "返回当前画布", func() { a.openWorkspace("画布") }, func() {
 			searchWidth := min(float32(164), max(float32(76), width-182))
 			if quietSearch(c, &o.query, &o.search, "搜索全部图片", "搜索图片", searchWidth) {
-				o.imageScroll.Y = 0
+				o.imageScroll.ScrollTo(0, 0, ui.Animation{})
 				o.timeline.ScrollTo(0, ui.Start)
 			}
 			if o.layout != pictureTimeline && sortMenu(c, "全部图片排序", &o.order, pictureSortOptions) {
-				o.imageScroll.Y = 0
+				o.imageScroll.ScrollTo(0, 0, ui.Animation{})
 			}
 			icon := "board"
 			if o.layout == pictureTimeline {
@@ -310,7 +310,7 @@ func (a *desktop) overviewPage(c *ui.Context) {
 				return
 			}
 			scroll := &o.imageScroll
-			thinScroll(c, ui.Scroll(c.Key("overview-pictures")).Label("全部图片滚动区"), scroll).
+			thinScroll(ui.Scroll(c.Key("overview-pictures")).Label("全部图片滚动区"), scroll).
 				FillWidth().Grow(1).MinHeight(0).Padding(8, pictureInset, 12, pictureInset).Children(func() {
 				ui.Box(c).FillWidth().Height(o.height).Shrink(0).Children(func() {
 					first := sort.Search(len(o.rows), func(i int) bool { return o.rows[i].y+o.rows[i].height >= scroll.Y-64 })

@@ -27,7 +27,7 @@ func (a *desktop) settingsView(c *ui.Context) {
 			a.settingsSidebar(c)
 			ui.Box(c).Grow(1).MinWidth(0).FillHeight().Padding(0, canvasInset, canvasInset, 0).Children(func() {
 				ui.Box(c).Fill().Radius(canvasCorner).Clip().Background(t.Background).Children(func() {
-					scroll := thinScroll(c, ui.Scroll(c.Key(a.settingsTab)), nil).Fill().Padding(20, pageInset, 26).AlignItems(ui.Center)
+					scroll := thinScroll(ui.Scroll(c.Key(a.settingsTab)), nil).Fill().Padding(20, pageInset, 26).AlignItems(ui.Center)
 					paneMotion(c, scroll, 0, 0).Children(func() {
 						ui.Column(c).Label("设置正文").FillWidth().MaxWidth(680).Gap(23).Children(func() {
 							switch a.settingsTab {

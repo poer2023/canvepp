@@ -3,7 +3,9 @@ package nsview
 import (
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -29,10 +31,12 @@ type ListState struct {
 	Selected   *int
 	KeepOffset bool
 	index      int
+	offset     core.Point
 }
 
 func (s *ListState) ScrollTo(index int, align Align) {
 	s.index = index
+	s.offset = core.Point{}
 	if e := s.element; e != nil {
 		e.state.ref.ScrollToIndexAt(index, float32(align)/2, 0, false)
 	}
@@ -52,13 +56,68 @@ func (e Element) TrackScroll(s *ScrollState) Element {
 	s.element = e
 	return e
 }
-func (e Element) Scrollbars(visible bool) Element { e.scrollbar = visible; return e }
+
+type scrollbarLook struct {
+	width, edge float32
+	idle        time.Duration
+}
+
+func (e Element) ThinScrollbar(width, edge float32, idle time.Duration) Element {
+	e.scrollbar = &scrollbarLook{width, edge, idle}
+	return e
+}
+
+func (e Element) scrollbarMaker(get func() Element) core.ScrollbarMaker {
+	look := e.scrollbar
+	if look == nil {
+		return nil
+	}
+	inset := core.Points((look.edge - look.width) / 2)
+	thumb := func() core.Style {
+		return core.Style{Background: get().context.Theme().Scrollbar.native()}
+	}
+	return &base.ScrollbarTheme{
+		Mode:           base.ScrollbarHover,
+		Motion:         base.ScrollbarMotion{Idle: float64(look.idle.Milliseconds()), Enter: 90, Exit: 115},
+		MinThumbLength: 26,
+		Vertical: &base.ScrollbarLook{
+			Style: core.Style{Position: core.Absolute, Right: core.Pt(0), Top: core.Pt(0), Bottom: core.Pt(0),
+				Width: core.Pt(core.Points(look.edge)), Padding: core.Edges{Left: inset, Right: inset}},
+			ThumbStyle: core.Style{CornerRadius: core.Points(look.width / 2)}, ThumbStyleFunc: thumb,
+		},
+		Horizontal: &base.ScrollbarLook{
+			Style: core.Style{Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(0),
+				Height: core.Pt(core.Points(look.edge)), Padding: core.Edges{Top: inset, Bottom: inset}},
+			ThumbStyle: core.Style{CornerRadius: core.Points(look.width / 2)}, ThumbStyleFunc: thumb,
+		},
+	}
+}
+
+func (e Element) scrollOffset() core.Point {
+	if s := e.scrollState; s != nil {
+		return core.Point{X: core.Points(s.X), Y: core.Points(s.Y)}
+	}
+	if s := e.listState; s != nil && s.KeepOffset {
+		return s.offset
+	}
+	return core.Point{}
+}
+
 func (e Element) scrolled(ev core.ScrollEvent) {
-	if s := e.scrollState; s != nil && !ev.Stale {
-		s.X, s.Y = float32(ev.Offset.X), float32(ev.Offset.Y)
-		s.MaxX = max(0, float32(ev.ContentSize.Width-ev.Size.Width))
-		s.MaxY = max(0, float32(ev.ContentSize.Height-ev.Size.Height))
-		e.context.surface.Invalidate()
+	if ev.Stale {
+		return
+	}
+	if s := e.listState; s != nil && s.KeepOffset {
+		s.offset = ev.Offset
+	}
+	if s := e.scrollState; s != nil {
+		x, y := float32(ev.Offset.X), float32(ev.Offset.Y)
+		w := max(0, float32(ev.ContentSize.Width-ev.Size.Width))
+		h := max(0, float32(ev.ContentSize.Height-ev.Size.Height))
+		if s.X != x || s.Y != y || s.MaxX != w || s.MaxY != h {
+			s.X, s.Y, s.MaxX, s.MaxY = x, y, w, h
+			e.context.surface.Invalidate()
+		}
 	}
 }
 
@@ -94,6 +153,7 @@ func (s *Surface) nativeList(get func() Element, layout func(core.Bounds)) core.
 
 func (s *Surface) listNode(get func() Element, layout func(core.Bounds), columns int) core.Node {
 	first := get()
+	offset := first.scrollOffset()
 	estimate := first.cellHeight
 	if estimate <= 0 {
 		estimate = 42
@@ -109,7 +169,14 @@ func (s *Surface) listNode(get func() Element, layout func(core.Bounds), columns
 		NumColumns: columns, EstimatedSize: core.Points(estimate),
 		Gap: first.style.Gap, ColumnGap: first.style.Gap,
 		StyleFunc: func() core.Style { return get().nativeStyle() },
-		Ref:       &first.state.ref, OnLayout: layout,
+		Ref:       &first.state.ref, Bar: first.scrollbarMaker(get), TestID: first.label,
+		OnLayout: func(bounds core.Bounds) {
+			layout(bounds)
+			if offset != (core.Point{}) && bounds.Size.Height > 0 {
+				first.state.ref.ScrollTo(offset, false)
+				offset = core.Point{}
+			}
+		},
 		InitialScrollIndex: first.listState.index,
 		OnScroll:           func(ev core.ScrollEvent) { get().scrolled(ev) },
 		Row: func(scope *core.Scope, row core.ListRow) core.Node {

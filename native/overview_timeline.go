@@ -39,7 +39,7 @@ func (a *desktop) overviewTimeline(c *ui.Context, width float32) {
 	list.KeepOffset = true
 	list.Key = func(i int) any { return rows[i].key }
 	_, windowHeight := c.Size()
-	thinScroll(c, ui.List(c.Key("picture-timeline"), list, len(rows), func(i int) {
+	thinScroll(ui.List(c.Key("picture-timeline"), list, len(rows), func(i int) {
 		row := rows[i]
 		if row.title != "" {
 			timelineHeading(c, row.title)

@@ -256,7 +256,7 @@ func filePreviewView(c *ui.Context, p *filePreview, appearance string, close fun
 		case p.pdf != nil:
 			p.pdf.view(c)
 		case len(p.lines) != 0:
-			thinScroll(c, ui.List(c.Key("file-lines"), &p.list, len(p.lines), func(i int) {
+			thinScroll(ui.List(c.Key("file-lines"), &p.list, len(p.lines), func(i int) {
 				ui.Text(c, p.lines[i]).FontSize(13).Font("monospace").MinHeight(18)
 			}).Label("文本预览"), nil).Grow(1).MinHeight(0).FillWidth().Padding(12, 16)
 			if p.notice != "" {

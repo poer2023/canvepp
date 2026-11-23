@@ -142,7 +142,7 @@ func (a *desktop) canvasTextEditor(c *ui.Context) {
 		Description("点击画布其他位置或按 Command／Ctrl + Enter 保存，Esc 取消").
 		Absolute().Left(x).Top(y).Size(width, height).MinHeight(0).Padding(pad).
 		Font("").FontSize(canvasTextPt*z).LineHeight(canvasTextLeading).Placeholder("输入文字").
-		Background(ui.Transparent).TextColor(t.Text).Border(0, ui.Transparent).Radius(0).
+		Background(ui.Transparent).TextColor(t.Text).Border(1, t.TextMuted).Radius(0).
 		FocusRing(false).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 		switch {
 		case k.Key == ui.KeyEscape:
@@ -154,10 +154,7 @@ func (a *desktop) canvasTextEditor(c *ui.Context) {
 			return false
 		}
 		return true
-	}, "escape", "mod+enter").DrawOver(func(p *ui.Painter, r ui.Rect) {
-		p.Stroke(r, t.TextMuted, 0, 1)
-	})
-	thinScroll(c, field, nil)
+	}, "escape", "mod+enter")
 	if field.FocusWithin() {
 		edit.focused = true
 	} else if edit.focused {

@@ -302,7 +302,7 @@ func (a *desktop) imageThumbnail(c *ui.Context, asset Asset, size, top, bottom f
 
 func (a *desktop) sourceContent(c *ui.Context, asset Asset) {
 	r, hasRecord := a.sourceRecord(asset)
-	thinScroll(c, ui.Scroll(c.Key("source-scroll")), nil).Grow(1).Padding(8, 13, 12, 13).Gap(12).Children(func() {
+	thinScroll(ui.Scroll(c.Key("source-scroll")), nil).Grow(1).Padding(8, 13, 12, 13).Gap(12).Children(func() {
 		ui.Column(c).Gap(6).Children(func() {
 			flatTip(c, ui.Text(c, imageTitle(asset)).FontSize(12).SingleLine(), asset.Name)
 			ui.Text(c, imageTime(asset.CreatedAt)).FontSize(10).TextColor(c.Theme().TextMuted)
@@ -414,7 +414,7 @@ func (a *desktop) creationContent(c *ui.Context, asset Asset) {
 			}
 			return a.imageHistory().records[ids[i]].Prompt
 		}
-		thinScroll(c, ui.List(c.Key("creation-history-list"), &a.creationList, len(ids)+1, func(i int) {
+		thinScroll(ui.List(c.Key("creation-history-list"), &a.creationList, len(ids)+1, func(i int) {
 			if i == len(ids) {
 				a.imageActions(c, asset, false)
 				return

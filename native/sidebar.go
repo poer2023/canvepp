@@ -170,7 +170,7 @@ func (a *desktop) canvasDirectory(c *ui.Context) {
 		}
 		a.libraryList.Key = func(i int) any { return ids[i] }
 		a.libraryList.Label = func(i int) string { return a.editors[ids[i]].Project.Name }
-		thinScroll(c, ui.List(c.Key("canvas-directory"), &a.libraryList, len(ids), func(i int) {
+		thinScroll(ui.List(c.Key("canvas-directory"), &a.libraryList, len(ids), func(i int) {
 			a.sessionRow(c, a.editors[ids[i]])
 		}), nil).Grow(1).Margin(0, 7, 0, 0).Padding(0, 2, 0, 9).Gap(1)
 	})
@@ -188,7 +188,8 @@ func (a *desktop) canvasSearchPopover(c *ui.Context) {
 			panel.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).MarginStart(7)
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			f := editHint(c, ui.TextInput(c.Key("rail-query"), &a.canvasQuery).Label("画布搜索词"), "按名称搜索画布").Bind(&s.input).AutoFocus().Placeholder("搜索画布").Grow(1).MinWidth(0).Height(30).Border(0, ui.Transparent).Background(c.Theme().Background)
+			f := editHint(c, ui.TextInput(c.Key("rail-query"), &a.canvasQuery).Label("画布搜索词"), "按名称搜索画布").
+				Bind(&s.input).AutoFocus().Placeholder("搜索画布").Grow(1).Shrink(1).Basis(0).MinWidth(0).Height(30).Border(0, ui.Transparent).Background(c.Theme().Background)
 			if a.rail.Collapsed {
 				f.OnSubmit(func() {
 					if ids := a.filteredCanvases(); len(ids) > 0 {
@@ -212,7 +213,7 @@ func (a *desktop) canvasSearchPopover(c *ui.Context) {
 					return
 				}
 				a.searchResults.Key = func(i int) any { return ids[i] }
-				thinScroll(c, ui.List(c.Key("rail-search-results"), &a.searchResults, len(ids), func(i int) {
+				thinScroll(ui.List(c.Key("rail-search-results"), &a.searchResults, len(ids), func(i int) {
 					e := a.editors[ids[i]]
 					b := ui.ButtonBase(c.Key(e.Project.ID)).Label("搜索结果："+e.Project.Name).Height(30).FillWidth().Justify(ui.Start).Padding(0, 8).Radius(5).Cursor(ui.CursorPointer)
 					feedback(c, b, ui.Transparent, menuText(c, false)).Children(func() { ui.Text(c, e.Project.Name).SingleLine().FontSize(12) }).OnClick(func() { openResult(e) })

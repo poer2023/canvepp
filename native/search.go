@@ -47,7 +47,8 @@ func quietSearch(c *ui.Context, value *string, s *searchControl, label, placehol
 		}, tip).Bind(&s.toggle)
 		if s.open {
 			c.OnShortcut(0, ui.KeyEscape, func() { s.open, s.hadFocus = false, false; s.toggle.Focus() })
-			input := editHint(c, ui.TextInput(c.Key("input"), value).Label(label), label).Placeholder(placeholder).Grow(1).MinWidth(0).Height(30).Padding(0).FontSize(12).Background(ui.Transparent).Border(0, ui.Transparent).Bind(&s.input)
+			input := editHint(c, ui.TextInput(c.Key("input"), value).Label(label), label).Placeholder(placeholder).
+				Grow(1).Shrink(1).Basis(0).MinWidth(0).Height(30).Padding(0).FontSize(12).Background(ui.Transparent).Border(0, ui.Transparent).Bind(&s.input)
 			changed = input.Changed() || changed
 			if s.focusNext {
 				s.input.Focus()

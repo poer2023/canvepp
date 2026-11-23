@@ -129,7 +129,7 @@ func (w *Window) observe() {
 	w.scope.Effect(func() {
 		env := w.scope.Env()
 		windowSize := env.Window()
-		focused := hasWindowFocus(w.title)
+		focused := env.Lifecycle() == core.LifecycleActive
 		if seen && windowSize != last {
 			for _, f := range w.resize {
 				f()

@@ -24,7 +24,7 @@ func Text(c *Context, text string) Element {
 }
 func Textf(c *Context, f string, values ...any) Element { return Text(c, fmt.Sprintf(f, values...)) }
 func ButtonBase(c *Context) Element {
-	return Row(c).Center().Shrink(0).Role(RoleButton).Focusable().Cursor(CursorPointer)
+	return makeElement(c, kindButton).Row().Center().Shrink(0).Role(RoleButton).Focusable().Cursor(CursorPointer)
 }
 func Button(c *Context, text string) Element {
 	e := ButtonBase(c)
@@ -338,6 +338,7 @@ func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core
 		Ref: ref, StyleFunc: func() core.Style { return get().nativeStyle() }, Children: children,
 		Role: first.role, LabelFunc: func() string { return get().label }, OnLayout: layout,
 		AccessibilityDescriptionFunc: func() string { return get().description },
+		AccessibilityElementsHidden:  func() bool { return get().leaving },
 		AccessibilityLevel:           func() int { return get().level },
 		Disabled:                     func() bool { return get().disabled }, Selected: func() bool { return get().selected },
 		Expanded: func() bool { return get().expanded }, Selectable: first.selectable,
@@ -424,7 +425,11 @@ func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core
 		}
 	}
 	if first.contextMenu != nil {
-		view.OnContextMenu = func(ev core.ContextMenuEvent) { s.popup(get().contextMenu, ev.PagePosition) }
+		view.OnContextMenu = func(ev core.ContextMenuEvent) {
+			if build := get().contextMenu; build != nil {
+				s.popup(build, ev.PagePosition)
+			}
+		}
 	}
 	if first == s.root || first.onFileDrop != nil || first.acceptsFiles {
 		view.OnFileDrop = func(uris []string) {
@@ -473,8 +478,13 @@ func (s *Surface) nativeInput(get func() Element, layout func(core.Bounds)) core
 	first := get()
 	state := first.state
 	binding := &textBinding{get: get, keys: first.textKeys}
+	if first.autofocus {
+		// A press can mount this field while a focus command for the clicked
+		// view is still queued. Focus the field after that commit.
+		s.scope.AfterFunc(time.Millisecond, state.ref.Focus)
+	}
 	return core.Input{
-		Ref: &state.ref, LabelFunc: func() string { return get().label }, AutoFocus: first.autofocus,
+		Ref: &state.ref, LabelFunc: func() string { return get().label },
 		AccessibilityDescriptionFunc: func() string { return get().description },
 		Invalid:                      func() bool { return get().invalid != "" },
 		PlaceholderFunc:              func() string { return get().placeholder },

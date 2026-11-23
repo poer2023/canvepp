@@ -205,7 +205,7 @@ func (a *desktop) canvasTimelinePage(c *ui.Context) {
 					}
 				})
 			})
-			thinScroll(c, list.Label("全部画布滚动区"), nil).FillWidth().Grow(1).MinHeight(0).Padding(4, pageInset, 12, pageInset)
+			thinScroll(list.Label("全部画布滚动区"), nil).FillWidth().Grow(1).MinHeight(0).Padding(4, pageInset, 12, pageInset)
 		})
 	})
 }

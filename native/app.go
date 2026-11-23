@@ -1032,7 +1032,7 @@ func (a *desktop) creationForm(c *ui.Context) {
 			})
 			return
 		}
-		thinScroll(c, ui.Scroll(c.Key("creation-scroll")), nil).Grow(1).Padding(creationTopPad, 13, creationBottomPad, 13).Gap(creationFormGap).Children(func() {
+		thinScroll(ui.Scroll(c.Key("creation-scroll")), nil).Grow(1).Padding(creationTopPad, 13, creationBottomPad, 13).Gap(creationFormGap).Children(func() {
 			ids := a.draftSelection
 			if len(ids) > 1 {
 				ui.Row(c).MaxWidth(231).Gap(5).Wrap().Children(func() {
@@ -1052,7 +1052,7 @@ func (a *desktop) creationForm(c *ui.Context) {
 			}
 			ui.Column(c).FillWidth().Gap(creationPromptGap).Children(func() {
 				ui.Text(c, "提示词").Height(creationPromptLabelHeight).FontSize(12).TextColor(c.Theme().TextMuted)
-				input := editHint(c, thinScroll(c, ui.TextArea(c.Key("prompt"), &a.prompt), nil).Label("编辑提示词"), "编辑图片提示词").
+				input := editHint(c, ui.TextArea(c.Key("prompt"), &a.prompt).Label("编辑提示词"), "编辑图片提示词").
 					Placeholder("写下你的提示词…").FillWidth().Height(creationPromptHeight).Padding(8, 10).
 					FontSize(13).Radius(8).Background(creationFieldColor(c.Theme())).OnChange(a.updateDraft)
 				if input.Focused() {

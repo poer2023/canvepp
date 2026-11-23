@@ -33,6 +33,8 @@ type frameState struct {
 	dropped               []string
 	localDrop             any
 	seen                  uint64
+	entrance              *paneEntrance
+	panes                 *paneChildren
 }
 
 // Surface retains native views by identity across edits and input events.
@@ -103,6 +105,7 @@ func (s *Surface) build() Element {
 	c.root, *c.parent, s.root = root, root, root
 	root.Fill()
 	s.view(c)
+	s.transitionChildren(root, c.Now(), c.Preferences().ReduceMotion)
 	s.key = ""
 	for key, state := range s.states {
 		if state.deferred {
@@ -236,6 +239,7 @@ type nodeKind string
 
 const (
 	kindView    nodeKind = "view"
+	kindButton  nodeKind = "button"
 	kindText    nodeKind = "text"
 	kindInput   nodeKind = "input"
 	kindImage   nodeKind = "image"
@@ -255,11 +259,13 @@ type element struct {
 	path                                                               string
 	state                                                              *frameState
 	style                                                              core.Style
+	transition                                                         *ElementTransition
 	children                                                           []Element
 	label, description, text, placeholder                              string
 	role                                                               Role
 	level                                                              int
 	focus, autofocus, disabled, hidden, dragWindow, noInput, passInput bool
+	leaving                                                            bool
 	selected, expanded, masked, multiline, selectable                  bool
 	input                                                              *string
 	toggle                                                             *bool
@@ -277,7 +283,7 @@ type element struct {
 	listCount                                                          int
 	listRow                                                            func(int)
 	cellWidth, cellHeight                                              float32
-	scrollbar                                                          bool
+	scrollbar                                                          *scrollbarLook
 	anchor                                                             Element
 	anchorSide                                                         Anchor
 	endAlign                                                           bool
@@ -306,7 +312,11 @@ func (e Element) Key(key any) Element {
 	if ancestor := *e.context.parent; ancestor != nil {
 		parent = ancestor.path
 	}
-	e.path = parent + "/" + string(e.kind) + ":" + strconv.Quote(fmt.Sprintf("%T:%v", key, key))
+	format := "%T:%v"
+	if reflect.ValueOf(key).Kind() == reflect.Pointer {
+		format = "%T:%p"
+	}
+	e.path = parent + "/" + string(e.kind) + ":" + strconv.Quote(fmt.Sprintf(format, key, key))
 	s := e.context.surface
 	e.state = s.states[e.path]
 	if e.state == nil {
@@ -348,7 +358,14 @@ func (h *Handle) Focus() {
 		h.focus = true
 		return
 	}
-	h.element.state.ref.Focus()
+	e := h.element
+	if _, mounted := e.state.ref.Frame(); mounted {
+		e.state.ref.Focus()
+	} else if e.state.seen == e.context.surface.frame {
+		e.AutoFocus()
+	} else {
+		h.focus = true
+	}
 }
 
 func (h Handle) Bounds(*Context) Rect {
@@ -402,15 +419,7 @@ func (e Element) Pressed() bool      { return e.state.pressed }
 func (e Element) Focused() bool      { return e.state.focused }
 func (e Element) FocusVisible() bool { return e.Focused() }
 func (e Element) FocusWithin() bool {
-	if e.Focused() {
-		return true
-	}
-	for _, child := range e.children {
-		if child.FocusWithin() {
-			return true
-		}
-	}
-	return false
+	return e.state.ref.HoldsFocus()
 }
 func (e Element) Highlighted() bool { return e.Hovered() || e.Focused() }
 func (e Element) PointerPosition() (float32, float32, bool) {
@@ -462,20 +471,28 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 	case kindImage:
 		return core.Image{Ref: ref, StyleFunc: style, Label: first.label, SourceFunc: func() core.ImageSource { return get().image.source() }, ResizeMode: fitMode(first.fit), OnLayout: layout}
 	case kindIcon:
-		return core.Icon{SVG: first.icon.raw, StyleFunc: style, Label: first.label}
+		return core.Icon{SVGFunc: func() *core.SVG { return get().icon.raw }, StyleFunc: style, Label: first.label}
 	case kindScroll:
-		return core.Scroll{Ref: ref, StyleFunc: style, Children: children, OnLayout: layout, OnScroll: func(ev core.ScrollEvent) { get().scrolled(ev) }}
+		return core.Scroll{
+			Ref: ref, StyleFunc: style, Children: children, OnLayout: layout, Bar: first.scrollbarMaker(get),
+			Label: first.label, TestID: first.label, ContentOffset: first.scrollOffset(),
+			OnScroll: func(ev core.ScrollEvent) { get().scrolled(ev) },
+		}
 	case kindList:
 		return s.nativeList(get, layout)
 	case kindOverlay:
 		return s.overlay(get, layout, children)
 	}
-	if first.draw != nil || first.description != "" {
-		children = append([]core.Node{s.canvas(get, false)}, children...)
+	paint := func(over bool) core.Node {
+		return core.Show{When: func() bool {
+			e := get()
+			if over {
+				return e.drawOver != nil
+			}
+			return e.draw != nil
+		}, Then: func(*core.Scope) core.Node { return s.canvas(get, over) }}
 	}
-	if first.drawOver != nil || first.description != "" {
-		children = append(children, s.canvas(get, true))
-	}
+	children = []core.Node{paint(false), children[0], paint(true)}
 	if first.anchor != nil {
 		return s.overlay(get, layout, children)
 	}

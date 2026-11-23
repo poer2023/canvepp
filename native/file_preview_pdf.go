@@ -175,5 +175,5 @@ func (p *filePDFPreview) view(c *ui.Context) {
 			}
 		})
 	}).Label("PDF 页面").AutoFocus().Padding(filePreviewPadding, 0, 0)
-	thinScroll(c, list, nil).Grow(1).MinHeight(0).FillWidth()
+	thinScroll(list, nil).Grow(1).MinHeight(0).FillWidth()
 }

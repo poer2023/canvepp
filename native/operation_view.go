@@ -151,7 +151,7 @@ func (a *desktop) operationHistoryView(c *ui.Context) {
 			}
 			return rows[i].day
 		}
-		thinScroll(c, ui.List(c.Key(e.Project.ID+"-operations"), list, len(rows), func(i int) {
+		thinScroll(ui.List(c.Key(e.Project.ID+"-operations"), list, len(rows), func(i int) {
 			if row := rows[i]; row.event != nil {
 				a.operationRow(c, e, *row.event)
 			} else {
@@ -317,7 +317,7 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 		toolSurface(c, panel, 7).Background(c.Theme().Background).Padding(4).Width(240)
 		list := ui.Local(panel, "target-list", func() ui.ListState { return ui.ListState{} })
 		list.Key = func(i int) any { return targets[i].id }
-		thinScroll(c, ui.List(c, list, len(targets), func(i int) {
+		thinScroll(ui.List(c, list, len(targets), func(i int) {
 			target := targets[i]
 			where := "画布"
 			if target.trashID != "" {

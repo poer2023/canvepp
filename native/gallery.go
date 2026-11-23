@@ -56,7 +56,7 @@ func (a *desktop) galleryFilters(c *ui.Context) {
 			a.groupButton(c, "", all, len(items))
 			if len(a.libraryGroups) > 0 {
 				a.groupList.Key = func(i int) any { return a.libraryGroups[i].key }
-				thinScroll(c, ui.List(c.Key("groups-"+a.left), &a.groupList, len(a.libraryGroups), func(i int) {
+				thinScroll(ui.List(c.Key("groups-"+a.left), &a.groupList, len(a.libraryGroups), func(i int) {
 					g := a.libraryGroups[i]
 					a.groupButton(c, g.key, g.name, g.count)
 				}), nil).Height(float32(min(7, len(a.libraryGroups)) * 30)).FillWidth()
@@ -165,7 +165,7 @@ func (a *desktop) galleryView(c *ui.Context) {
 			v := a.galleryViewport()
 			v.grid.Key = func(i int) any { return items[i].key }
 			v.grid.Label = func(i int) string { return items[i].name }
-			grid := thinScroll(c, ui.GridView(c.Key("image-grid"), &v.grid, len(items), 240, 276, func(i int) { a.galleryCard(c, items[i]) }), &v.scroll).Grow(1).Padding(8, pageInset, 24, pageInset).Gap(16)
+			grid := thinScroll(ui.GridView(c.Key("image-grid"), &v.grid, len(items), 240, 276, func(i int) { a.galleryCard(c, items[i]) }), &v.scroll).Grow(1).Padding(8, pageInset, 24, pageInset).Gap(16)
 			if v.locateItem > 0 && grid.Bounds().W > 0 {
 				v.grid.ScrollTo(v.locateItem-1, ui.Center)
 				v.locateItem = 0

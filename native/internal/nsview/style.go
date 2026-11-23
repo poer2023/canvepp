@@ -286,18 +286,8 @@ func (e Element) Jump(key any, v float32) float32 {
 }
 func (e Element) Transition(t ElementTransition) Element {
 	if t.Colors {
-		e.style.Transition = core.Transition{Duration: t.Duration}
+		e.style.Transition = core.Transition{Duration: t.Duration, Properties: core.TransitionBackground | core.TransitionBorder}
 	}
-	if t.Enter != nil && !e.context.Preferences().ReduceMotion {
-		start := Local(e, "enter", func() time.Time { return e.context.Now() })
-		if age := e.context.Now().Sub(*start); t.Duration > 0 && age < t.Duration {
-			amount := 1 - EaseOut(float32(age)/float32(t.Duration))
-			e.Translate(t.Enter.X*amount, t.Enter.Y*amount)
-			if t.Enter.Opacity > 0 {
-				e.Opacity(1 - (1-t.Enter.Opacity)*amount)
-			}
-			e.context.AnimationFrame()
-		}
-	}
+	e.transition = &t
 	return e
 }

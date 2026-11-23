@@ -139,7 +139,15 @@ func main() {
 				{Label: "导出备份…", OnSelect: func() { a.backup(a.win) }},
 				{Role: nsdesktop.MenuClose},
 			}},
-			{Label: "编辑", Items: []core.MenuItem{{Role: nsdesktop.MenuUndo}, {Role: nsdesktop.MenuRedo}, {Separator: true}, {Role: nsdesktop.MenuCut}, {Role: nsdesktop.MenuCopy}, {Role: nsdesktop.MenuPaste}, {Role: nsdesktop.MenuSelectAll}}},
+			{Label: "编辑", Items: []core.MenuItem{
+				{Role: nsdesktop.MenuUndo, OnSelect: a.canvasMenuAction("undo")},
+				{Role: nsdesktop.MenuRedo, OnSelect: a.canvasMenuAction("redo")},
+				{Separator: true},
+				{Role: nsdesktop.MenuCut},
+				{Role: nsdesktop.MenuCopy, OnSelect: a.canvasMenuAction("copy")},
+				{Role: nsdesktop.MenuPaste, OnSelect: a.canvasMenuAction("paste")},
+				{Role: nsdesktop.MenuSelectAll, OnSelect: a.canvasMenuAction("selectAll")},
+			}},
 			{Label: "窗口", Role: nsdesktop.MenuWindowMenu, Items: []core.MenuItem{{Role: nsdesktop.MenuMinimize}, {Role: nsdesktop.MenuZoom}, {Role: nsdesktop.MenuBringAllToFront}}},
 		})
 		width, height := 1440, 900

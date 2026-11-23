@@ -84,7 +84,7 @@ func (a *desktop) pinterestView(c *ui.Context) {
 			ui.Row(c).Height(32).FillWidth().Children(func() {
 				quietSearch(c, &p.query, &p.search, "搜索 Pinterest 图板", "筛选图板", side-28)
 			})
-			list := thinScroll(c, ui.Scroll(c.Key("pinterest-boards")), nil).Grow(1).Gap(3)
+			list := thinScroll(ui.Scroll(c.Key("pinterest-boards")), nil).Grow(1).Gap(3)
 			resultsMotion(c, list, resultsMotionKey{query: p.query, count: len(p.boards)}).Children(func() {
 				matches := 0
 				filter := parseLibraryQuery(p.query)
@@ -163,7 +163,7 @@ func (a *desktop) pinterestView(c *ui.Context) {
 			} else {
 				p.grid.Key = func(i int) any { return p.pictures[i].Key }
 				p.grid.Label = func(i int) string { return p.pictures[i].Name }
-				thinScroll(c, ui.GridView(c.Key("pinterest-pictures"), &p.grid, len(p.pictures), 172, 228, func(i int) {
+				thinScroll(ui.GridView(c.Key("pinterest-pictures"), &p.grid, len(p.pictures), 172, 228, func(i int) {
 					pic := p.pictures[i]
 					hint := "查看大图"
 					if p.thumbErrors[pic.Key] {
@@ -225,7 +225,7 @@ func (a *desktop) pinterestConfigView(c *ui.Context) {
 		disable(iconButton(c, "back", "返回 Pinterest 收藏", func() { p.configure = false; p.draft.ClientSecret = "" }), p.working)
 		sectionTitle(c, "Pinterest 连接设置")
 	})
-	thinScroll(c, ui.Scroll(c), nil).Grow(1).Padding(8, 28, 24, 28).Children(func() {
+	thinScroll(ui.Scroll(c), nil).Grow(1).Padding(8, 28, 24, 28).Children(func() {
 		ui.Column(c).MaxWidth(560).FillWidth().Gap(16).Children(func() {
 			if p.connectAfterConfig {
 				ui.Text(c, "连接 Google 登录的收藏需要先配置 Canvepp 的 Pinterest 应用。").FontSize(12).TextColor(c.Theme().TextMuted)
