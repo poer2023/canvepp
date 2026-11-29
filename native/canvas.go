@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 	"time"
 
 	ui "canvepp/native/internal/nsview"
@@ -385,10 +386,9 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 				dy = step
 			}
 			if dx != 0 || dy != 0 {
-				e.BeginDrag()
-				e.MoveDrag(dx, dy)
-				e.EndDrag()
-				a.changed(e)
+				// NSGo delivers repeated presses but no native arrow key-up.
+				// A non-repeat press always starts a new undo step.
+				e.nudgeSelection(string(ev.Key), ev.Repeat, dx, dy)
 				return true
 			}
 		}
@@ -414,6 +414,10 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			return true
 		}
 	case ui.InputKeyUp:
+		if e.nudgeKey != "" && string(ev.Key) == e.nudgeKey {
+			e.nudgeKey = ""
+			return true
+		}
 		if ev.Key == ui.KeySpace {
 			a.space = false
 			return true
@@ -453,6 +457,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		e.ZoomAt(p, math.Pow(1.06, -max(-4, min(4, notches))))
 		return true
 	case ui.InputPointerDown:
+		e.nudgeKey = ""
 		a.pointer = p
 		if ev.Button == 1 {
 			if id := e.Hit(e.World(p)); id != "" && !e.Selection[id] {
@@ -587,17 +592,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 	generations := a.canvasGenerations()
 	z := float32(e.View.Zoom)
 	ox, oy := float32(e.View.X), float32(e.View.Y)
-	step := float32(32) * z
-	for step < 22 {
-		step *= 2
-	}
-	gx := float32(math.Mod(float64(ox), float64(step)))
-	gy := float32(math.Mod(float64(oy), float64(step)))
-	for x := r.X + gx; x < r.X+r.W; x += step {
-		for y := r.Y + gy; y < r.Y+r.H; y += step {
-			p.Fill(ui.Rect{X: x, Y: y, W: 1, H: 1}, t.Border, .5)
-		}
-	}
+	drawCanvasGrid(p, r, t, ox, oy, z)
 	view := Rect{-e.View.X / e.View.Zoom, -e.View.Y / e.View.Zoom, float64(r.W) / e.View.Zoom, float64(r.H) / e.View.Zoom}
 	p.Clip(r, canvasCorner, func() {
 		var points [257][2]float32
@@ -810,6 +805,79 @@ var checker = func() *ui.Bitmap {
 	}
 	return ui.NewBitmap(im)
 }()
+
+type canvasGridTileKey struct {
+	step, scale    float32
+	phaseX, phaseY float32
+	ink, paper     ui.Color
+}
+
+const canvasGridTileSize = 256
+
+var canvasGridTileCache struct {
+	sync.Mutex
+	key  canvasGridTileKey
+	tile *ui.Bitmap
+}
+
+func (key canvasGridTileKey) layout() (count int, period, span float32) {
+	count = max(1, int(canvasGridTileSize/key.step))
+	period = float32(count) * key.step
+	return count, period, min(period, canvasGridTileSize)
+}
+
+func canvasGridStep(zoom float32) float32 {
+	step := 32 * zoom
+	for step > 0 && step < 22 {
+		step *= 2
+	}
+	return step
+}
+
+func canvasGridTile(key canvasGridTileKey) *ui.Bitmap {
+	canvasGridTileCache.Lock()
+	defer canvasGridTileCache.Unlock()
+	if canvasGridTileCache.key == key && canvasGridTileCache.tile != nil {
+		return canvasGridTileCache.tile
+	}
+	count, _, span := key.layout()
+	pixels := int(math.Ceil(float64(span * key.scale)))
+	bitmap := image.NewRGBA(image.Rect(0, 0, pixels, pixels))
+	scale := float32(pixels) / span
+	rasterCanvasGrid(bitmap, count, key.step*scale, scale, (2+key.phaseX)*scale, (2+key.phaseY)*scale, key.ink, key.paper)
+	tile := ui.NewBitmap(bitmap)
+	canvasGridTileCache.key, canvasGridTileCache.tile = key, tile
+	return tile
+}
+
+func drawCanvasGrid(p *ui.Painter, r ui.Rect, theme *ui.Theme, ox, oy, zoom float32) {
+	step := canvasGridStep(zoom)
+	if step <= 0 || math.IsNaN(float64(step)) || math.IsInf(float64(step), 0) {
+		return
+	}
+	x0 := r.X + float32(math.Mod(float64(ox), float64(step))) - 2
+	y0 := r.Y + float32(math.Mod(float64(oy), float64(step))) - 2
+	key := canvasGridTileKey{step: step, scale: max(1, p.Scale()), ink: theme.Border, paper: theme.Background}
+	if pitch := step * key.scale; pitch == float32(math.Floor(float64(pitch))) {
+		// At an integral device-pixel pitch all dots have the same subpixel
+		// phase. Bake it into the tile so the blit needs no interpolation.
+		x := float32(math.Floor(float64(x0*key.scale))) / key.scale
+		y := float32(math.Floor(float64(y0*key.scale))) / key.scale
+		key.phaseX, key.phaseY = x0-x, y0-y
+		x0, y0 = x, y
+	}
+	_, period, span := key.layout()
+	tile := canvasGridTile(key)
+	size, _ := tile.Size()
+	src := ui.Rect{W: float32(size), H: float32(size)}
+	p.Clip(r, 0, func() {
+		for y := y0; y < r.Y+r.H; y += period {
+			for x := x0; x < r.X+r.W; x += period {
+				p.ImageRegion(tile, src, ui.Rect{X: x, Y: y, W: span, H: span}, ui.ImageOptions{})
+			}
+		}
+	})
+}
 
 func drawCheckers(p *ui.Painter, r ui.Rect, step float32) {
 	scale := max(step/12, .01)
