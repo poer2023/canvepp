@@ -32,7 +32,7 @@ func TestWebImportRequiresUserClickAndPinterestSources(t *testing.T) {
 	}
 }
 
-func TestPinterestLoginHandoffTargets(t *testing.T) {
+func TestPinterestThirdPartyLoginNavigation(t *testing.T) {
 	for _, tc := range []struct {
 		page, target string
 		popup, login bool
@@ -40,16 +40,77 @@ func TestPinterestLoginHandoffTargets(t *testing.T) {
 		{pinterestHome, "https://accounts.google.com/o/oauth2/auth?state=website", true, true},
 		{pinterestLoginURL, "https://accounts.google.com/gsi/select", false, true},
 		{pinterestLoginURL, "about:blank", true, true},
+		{pinterestHome, "about:blank", true, true},
+		{pinterestHome, "", true, true},
+		{pinterestHome, "about:blank", false, false},
+		{pinterestSavedPage, "about:blank", true, false},
 		{pinterestHome, pinterestHome + "connect/google/", false, true},
+		{pinterestHome, pinterestHome + "connect/line/callback/", false, true},
+		{pinterestLoginURL, "https://access.line.me/oauth2/v2.1/authorize", true, true},
+		{pinterestLoginURL, "https://access.line.me.evil.test/", true, false},
 		{pinterestHome, "https://accounts.google.com.evil.test/", true, false},
 		{pinterestHome, "https://accounts.google.com@evil.test/", false, false},
 		{"https://evil.test/", "https://accounts.google.com/", true, false},
+		{pinterestHome, pinterestHome + "connect/google-lookalike/", false, false},
 		{pinterestHome, pinterestHome + "pin/123/", true, false},
 		{pinterestHome, pinterestLoginURL, false, false},
 	} {
 		if got := pinterestLoginNavigation(tc.page, tc.target, tc.popup); got != tc.login {
-			t.Errorf("handoff %s: got %t", tc.target, got)
+			t.Errorf("third-party login %s → %s (popup=%t): got %t, want %t", tc.page, tc.target, tc.popup, got, tc.login)
 		}
+	}
+}
+
+func TestPinterestFirstPartyLoginPopup(t *testing.T) {
+	for _, tc := range []struct {
+		page, target string
+		link, allow  bool
+	}{
+		{pinterestHome, pinterestLoginURL, false, true},
+		{pinterestLoginURL, pinterestSavedPage, false, true},
+		{pinterestHome, pinterestHome + "pin/123/", true, true},
+		{pinterestHome, pinterestHome + "pin/123/", false, false},
+		{pinterestLoginURL, "https://elsewhere.test/", true, false},
+		{"https://elsewhere.test/", pinterestLoginURL, false, false},
+	} {
+		if got := pinterestPopupInPlace(tc.page, tc.target, tc.link); got != tc.allow {
+			t.Errorf("in-place popup %s → %s (link=%t): got %t, want %t", tc.page, tc.target, tc.link, got, tc.allow)
+		}
+	}
+}
+
+func TestPinterestLoginReturnToSaved(t *testing.T) {
+	login, err := url.Parse(pinterestSavedLoginURL)
+	if err != nil || !onPinterestLoginPage(pinterestSavedLoginURL) ||
+		login.ResolveReference(&url.URL{Path: login.Query().Get("next")}).String() != pinterestSavedPage {
+		t.Fatal("the official login URL must return to Saved")
+	}
+
+	b := &pinterestWeb{}
+	b.navigated(pinterestNavigation{url: pinterestHome})
+	if b.startURL != "" {
+		t.Fatal("ordinary browsing changed the default start URL")
+	}
+	b.beginLogin()
+	b.navigated(pinterestNavigation{url: pinterestSavedLoginURL})
+	b.loginBlocked = true
+	b.navigated(pinterestNavigation{url: pinterestSavedLoginURL})
+	if b.startURL != pinterestSavedLoginURL || !b.loginBlocked {
+		t.Fatal("repeated notifications for the same login page must keep the login route and hint")
+	}
+	b.navigated(pinterestNavigation{url: "about:blank"})
+	if b.startURL != pinterestSavedLoginURL {
+		t.Fatal("an unrelated page must not replace the login route")
+	}
+	b.navigated(pinterestNavigation{url: pinterestSavedPage, back: true})
+	if b.startURL != pinterestSavedPage || b.currentURL != pinterestSavedPage || b.loginBlocked || !b.back {
+		t.Fatal("the next mount should reopen Saved with the same WebKit session")
+	}
+}
+
+func BenchmarkPinterestLoginNavigation(b *testing.B) {
+	for b.Loop() {
+		pinterestLoginNavigation(pinterestLoginURL, "https://accounts.google.com/o/oauth2/auth", true)
 	}
 }
 
