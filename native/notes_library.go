@@ -286,7 +286,14 @@ func (a *desktop) noteLibrarySwatch(c *ui.Context, color string, size float32) {
 }
 
 func (a *desktop) noteLibraryEditorToolbar(c *ui.Context, item NoteListEntry, edit *noteEditSession) {
-	ui.Row(c.Key("note-edit-tools")).Height(34).FillWidth().AlignItems(ui.Center).Children(func() {
+	l := &a.notesLibrary
+	row := ui.Row(c.Key("note-edit-tools")).Height(noteToolHeight + 4).FillWidth().AlignItems(ui.Center)
+	l.toolsWidth = row.Bounds().W
+	row.Children(func() {
+		if edit != nil && !l.switching && l.toolsWidth > 0 {
+			a.NoteToolbar(c, edit, l.toolsWidth, func(color string) { a.changeLibraryNoteColor(item.ID, color) })
+			return
+		}
 		button := ui.ButtonBase(c.Key("note-color")).Label("便签颜色").Size(30, 30).Center().Radius(5)
 		disable(feedback(c, commandHint(c, button, "便签颜色"), ui.Transparent, c.Theme().TextMuted).
 			Children(func() { a.noteLibrarySwatch(c, item.Color, 14) }).
@@ -296,29 +303,36 @@ func (a *desktop) noteLibraryEditorToolbar(c *ui.Context, item NoteListEntry, ed
 						a.changeLibraryNoteColor(item.ID, swatch.Name)
 					}
 				}
-			}), edit == nil || a.notesLibrary.switching)
+			}), edit == nil || l.switching)
 	})
+	c.InvalidateAfterLayout(func() bool { return row.Bounds().W != l.toolsWidth })
 }
 
 func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteEditSession) {
 	l := &a.notesLibrary
 	view := l.readOnly
-	if edit != nil {
-		view = edit.input
-	} else if view == nil || item.Note != l.readOnlyNote {
+	if edit == nil && (view == nil || item.Note != l.readOnlyNote) {
 		view = noteview.NewEditor(noteview.EditorOptions{Markdown: item.Body})
 		view.SetLocked(true)
 		l.readOnly, l.readOnlyNote = view, item.Note
 	}
 	background, style := canvasNoteStyle(c.Theme(), item.Color)
-	style.ResolveImage = a.noteLibraryImageResolver(item.ID)
 	box := ui.Box(c.Key("note-body-size")).Grow(1).MinHeight(0).FillWidth().Clip().Radius(6).Background(background)
 	const pad float32 = 12
 	size := box.Bounds()
 	box.Children(func() {
-		if size.W > 2*pad && size.H > 2*pad {
-			view.View(c.Key(view), size.W-2*pad, size.H-2*pad, style).Absolute().Left(pad).Top(pad)
+		if size.W <= 2*pad || size.H <= 2*pad {
+			return
 		}
+		area := ui.Rect{X: pad, Y: pad, W: size.W - 2*pad, H: size.H - 2*pad}
+		if edit != nil {
+			a.NoteEditor(c.Key(edit), edit, area.W, area.H, style).Absolute().Left(pad).Top(pad)
+			a.NoteEditorOverlays(c, edit, size.W, size.H, area)
+			return
+		}
+		a.prepareNoteImages(c)
+		style = a.noteImageStyle(&l.readOnlyImages, style, item.ID, area.W, 1, c.PixelRatio(), view.Images())
+		view.View(c.Key(view), area.W, area.H, style).Absolute().Left(pad).Top(pad)
 	})
 	c.InvalidateAfterLayout(func() bool {
 		now := box.Bounds()

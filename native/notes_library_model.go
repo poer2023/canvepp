@@ -60,8 +60,8 @@ type notesLibrary struct {
 	editorErr                  error
 	readOnly                   *noteview.Editor
 	readOnlyNote               Note
-	imageNoteID                string
-	imageResolver              noteview.ImageResolver
+	readOnlyImages             noteImageView
+	toolsWidth                 float32
 	countBody, placeholder     string
 	characters                 int
 	export                     settingsTask

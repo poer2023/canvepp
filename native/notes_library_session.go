@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"canvepp/native/internal/noteview"
-	ui "canvepp/native/internal/nsview"
 )
 
 func (a *desktop) selectLibraryNote(id string, focusBody bool) {
@@ -20,7 +19,7 @@ func (a *desktop) selectLibraryNote(id string, focusBody bool) {
 	}
 	a.leaveNotesLibrary(func() {
 		l.selected, l.purgeID, l.purgeOpen = id, "", false
-		l.titleID, l.imageNoteID, l.editorErr, l.saveErr = "", "", nil, nil
+		l.titleID, l.editorErr, l.saveErr = "", nil, nil
 		if focusBody {
 			a.focusLibraryNoteBody()
 		}
@@ -147,40 +146,4 @@ func (a *desktop) afterWorkspaceNoteCommits(done func(error)) {
 		}
 		a.afterCanvasNoteCommits(done)
 	})
-}
-
-func (a *desktop) noteLibraryImageResolver(id string) *noteview.ImageResolver {
-	l := &a.notesLibrary
-	if l.imageNoteID != id {
-		l.imageNoteID = id
-		images := make(map[string]noteview.ImageContent)
-		l.imageResolver = func(src string) noteview.ImageContent {
-			if content, ok := images[src]; ok {
-				return content
-			}
-			images[src] = noteview.ImageContent{}
-			load := func() noteview.ImageContent {
-				data, err := a.store.ReadNoteAsset(id, src)
-				if err != nil {
-					return noteview.ImageContent{}
-				}
-				bitmap, err := ui.DecodeBitmap(data)
-				if err != nil {
-					return noteview.ImageContent{}
-				}
-				w, h := bitmap.Size()
-				return noteview.ImageContent{Bitmap: bitmap, Width: w, Height: h}
-			}
-			if a.win == nil {
-				images[src] = load()
-				return images[src]
-			}
-			go func() {
-				content := load()
-				a.publish(func() { images[src] = content })
-			}()
-			return noteview.ImageContent{}
-		}
-	}
-	return &l.imageResolver
 }
