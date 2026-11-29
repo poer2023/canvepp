@@ -170,7 +170,7 @@ func (a *desktop) pasteAcrossCanvases(clip Clipboard) {
 	}
 	target, at := a.editor, a.center()
 	if len(target.Project.Graph.Nodes)+len(clip.Nodes) > target.Project.nodeLimit() {
-		a.message("画布图片数量超过限制")
+		a.message("画布项目数量超过限制")
 		return
 	}
 	assets := []Asset{}
@@ -179,6 +179,26 @@ func (a *desktop) pasteAcrossCanvases(clip Clipboard) {
 			assets = append(assets, asset)
 		}
 	}
+	paste := func(mapped map[string]Asset) {
+		for i := range clip.Nodes {
+			if asset, ok := mapped[clip.Nodes[i].Asset]; ok {
+				target.Assets[asset.ID] = asset
+				clip.Nodes[i].Asset = asset.ID
+			}
+		}
+		clip.ProjectID = target.Project.ID
+		if err := target.Paste(clip, at); err != nil {
+			a.message(err.Error())
+		}
+		a.draftKey = ""
+	}
+	if len(assets) == 0 {
+		paste(nil)
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+		return
+	}
 	go func() {
 		mapped, err := a.store.CloneAssets(assets, target.Project.ID)
 		a.publish(func() {
@@ -186,17 +206,7 @@ func (a *desktop) pasteAcrossCanvases(clip Clipboard) {
 				a.message(err.Error())
 				return
 			}
-			for i := range clip.Nodes {
-				if asset, ok := mapped[clip.Nodes[i].Asset]; ok {
-					target.Assets[asset.ID] = asset
-					clip.Nodes[i].Asset = asset.ID
-				}
-			}
-			clip.ProjectID = target.Project.ID
-			if err = target.Paste(clip, at); err != nil {
-				a.message(err.Error())
-			}
-			a.draftKey = ""
+			paste(mapped)
 		})
 	}()
 }

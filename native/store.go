@@ -60,12 +60,18 @@ func openStore(dir string) (*Store, error) {
 	CREATE TABLE IF NOT EXISTS purged_nodes(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS purged_assets(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS assistant_chats(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS note_drafts(node_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS note_windows(node_id TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL, pinned INTEGER NOT NULL, open INTEGER NOT NULL);
 	CREATE INDEX IF NOT EXISTS native_runs_project ON native_runs(project_id);`)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	_ = os.Chmod(filepath.Join(dir, "canvepp.sqlite"), 0600)
+	if err = recoverNoteDrafts(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("恢复便签草稿: %w", err)
+	}
 	return &Store{DB: db, Dir: dir, openAI: newOpenAIClient(dir)}, nil
 }
 func (s *Store) Close() error { return s.DB.Close() }
@@ -110,6 +116,7 @@ func (s *Store) Assets(project string) ([]Asset, error) {
 	}
 	return out, rows.Err()
 }
+
 // SetAssetFavorite updates only the favorite flag inside the stored body so
 // callers keep the immutable asset identity and file mapping untouched.
 func (s *Store) SetAssetFavorite(a Asset, favorite bool) error {
@@ -153,6 +160,10 @@ func (s *Store) Save(p Project, trash []Trash) error { return s.SaveWithOperatio
 // SaveWithOperations rewrites the canvas and applies the supplied trash and
 // history changes in the same transaction.
 func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation) error {
+	return s.saveWithOperations(p, trash, events, nil)
+}
+
+func (s *Store) saveWithOperations(p Project, trash []Trash, events []Operation, drafts []NoteDraft) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	tx, err := s.DB.Begin()
@@ -199,6 +210,11 @@ func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation)
 			if purgedSet[n.ID] {
 				return errors.New("永久删除的图片不能恢复")
 			}
+			if n.isNote() {
+				if err = validateNoteBody(n.Config.Text); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if _, err = tx.Exec("INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", p.ID, string(encode(p))); err != nil {
@@ -215,6 +231,11 @@ func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation)
 	}
 	if err = saveOperations(tx, events); err != nil {
 		return err
+	}
+	for _, draft := range drafts {
+		if _, err = tx.Exec(deleteNoteDraftSQL, draft.NodeID, p.ID, draft.Body, draft.UpdatedAt); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

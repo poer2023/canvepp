@@ -101,7 +101,7 @@ func (s *Store) PurgeCard(project, nodeID string) (purgeResult, error) {
 	if err != nil {
 		return result, err
 	}
-	isText := false
+	isText, isNote := false, false
 	for rows.Next() {
 		var id, body string
 		var tr Trash
@@ -112,8 +112,9 @@ func (s *Store) PurgeCard(project, nodeID string) (purgeResult, error) {
 			rows.Close()
 			return result, err
 		}
-		if id == nodeID && tr.Node.isText() {
-			isText = true
+		if id == nodeID {
+			isText = tr.Node.isText()
+			isNote = tr.Node.isNote()
 		}
 		refs := append(slices.Clone(tr.Assets), tr.Node.Asset, tr.Display)
 		for _, aid := range refs {
@@ -218,6 +219,11 @@ func (s *Store) PurgeCard(project, nodeID string) (purgeResult, error) {
 	if _, err = tx.Exec("DELETE FROM canvas_trash WHERE project_id=? AND node_id=?", project, nodeID); err != nil {
 		return result, err
 	}
+	for _, table := range [...]string{"note_drafts", "note_windows"} {
+		if _, err = tx.Exec("DELETE FROM "+table+" WHERE node_id=?", nodeID); err != nil {
+			return result, err
+		}
+	}
 	if _, err = tx.Exec("INSERT INTO purged_nodes VALUES(?,?,?) ON CONFLICT(id) DO NOTHING", nodeID, project, string(encode(map[string]string{"deletedAt": timestamp()}))); err != nil {
 		return result, err
 	}
@@ -227,7 +233,10 @@ func (s *Store) PurgeCard(project, nodeID string) (purgeResult, error) {
 		return result, err
 	}
 	title := "永久删除了 1 张回收站图片"
-	if isText {
+	switch {
+	case isNote:
+		title = "永久删除了 1 张回收站便签"
+	case isText:
 		title = "永久删除了 1 段回收站文字"
 	}
 	o := Operation{ID: uuid(), ProjectID: project, Action: "purge", Text: title, At: timestamp(), UpdatedAt: timestamp(), Nodes: []string{nodeID}}

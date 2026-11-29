@@ -47,6 +47,8 @@ type Node struct {
 	Name           string          `json:"name"`
 	Position       Point           `json:"position"`
 	TextSize       Point           `json:"textSize,omitzero"`
+	NoteColor      string          `json:"noteColor,omitempty"`
+	NoteSize       Point           `json:"noteSize,omitzero"`
 	CanvasScale    float64         `json:"canvasScale,omitempty"` // Preserve 0.6.3 backup data when saving an existing canvas.
 	ConfigVersion  int             `json:"configVersion"`
 	Config         Config          `json:"config"`
@@ -88,11 +90,13 @@ type Project struct {
 	Graph          Graph       `json:"graph"`
 }
 
+const canvasNodeLimit = 500
+
 func (p *Project) nodeLimit() int {
 	if p.AdobeBoard != nil {
-		return max(500, p.AdobeBoard.LayerCount)
+		return max(canvasNodeLimit, p.AdobeBoard.LayerCount)
 	}
-	return 500
+	return canvasNodeLimit
 }
 
 type Asset struct {
@@ -154,6 +158,16 @@ func cloneGraph(g Graph) Graph {
 	return g
 }
 func nodeRect(n Node, assets map[string]Asset) Rect {
+	if n.isNote() {
+		w, h := n.NoteSize.X, n.NoteSize.Y
+		if w <= 0 {
+			w = defaultNoteWidth
+		}
+		if h <= 0 {
+			h = defaultNoteHeight
+		}
+		return Rect{n.Position.X, n.Position.Y, w, h}
+	}
 	if n.isText() {
 		return Rect{n.Position.X, n.Position.Y, max(36, n.TextSize.X), max(34, n.TextSize.Y)}
 	}
@@ -411,6 +425,12 @@ func mergeNode(cur *Node, from, to Node) {
 	if from.TextSize != to.TextSize {
 		cur.TextSize = to.TextSize
 	}
+	if from.NoteColor != to.NoteColor {
+		cur.NoteColor = to.NoteColor
+	}
+	if from.NoteSize != to.NoteSize {
+		cur.NoteSize = to.NoteSize
+	}
 	if from.Config != to.Config {
 		cur.Config = to.Config
 		cur.ConfigVersion++
@@ -513,27 +533,36 @@ func (e *Editor) trackTrash(t Trash) {
 	c.mu.Unlock()
 }
 
-func (e *Editor) Add(nodes []Node, edges []Edge) { e.AddNamed(nodes, edges, "新建") }
-func (e *Editor) AddNamed(nodes []Node, edges []Edge, label string) {
-	e.addNamed(nodes, edges, label, true)
+func (e *Editor) Add(nodes []Node, edges []Edge) error { return e.AddNamed(nodes, edges, "新建") }
+func (e *Editor) AddNamed(nodes []Node, edges []Edge, label string) error {
+	return e.addNamed(nodes, edges, label, true)
 }
 
 // addNamed inserts nodes and edges; selectNew controls whether the new nodes
 // replace the selection, so off-screen callers can leave the user's selection
 // alone.
-func (e *Editor) addNamed(nodes []Node, edges []Edge, label string, selectNew bool) {
+func (e *Editor) addNamed(nodes []Node, edges []Edge, label string, selectNew bool) error {
 	c := command{Label: label, AddedEdges: edges}
+	for _, n := range nodes {
+		if n.isNote() {
+			if len(e.Project.Graph.Nodes)+len(nodes) > canvasNodeLimit {
+				return errNoteCanvasFull
+			}
+			if err := n.setNoteBody(n.Config.Text); err != nil {
+				return err
+			}
+			n.NoteColor = noteSwatch(n.NoteColor).Name
+		}
+		c.Nodes = append(c.Nodes, nodeDelta{After: &n})
+	}
 	if selectNew {
 		clear(e.Selection)
-	}
-	for _, n := range nodes {
-		n := n
-		c.Nodes = append(c.Nodes, nodeDelta{After: &n})
-		if selectNew {
-			e.Selection[n.ID] = true
+		for _, d := range c.Nodes {
+			e.Selection[d.After.ID] = true
 		}
 	}
 	e.Do(c)
+	return nil
 }
 func (e *Editor) Delete() { e.deleteNodes(e.Selected()) }
 func (e *Editor) deleteNodes(nodes []Node) {
@@ -554,17 +583,28 @@ func (e *Editor) deleteNodes(nodes []Node) {
 	}
 	e.Do(c)
 }
-func (e *Editor) Edit(n Node) {
+func (e *Editor) Edit(n Node) error {
 	old := e.Node(n.ID)
-	if old == nil || reflect.DeepEqual(*old, n) {
-		return
+	if old == nil {
+		return nil
 	}
-	before := *old
 	label := "修改图片"
-	if n.isText() {
+	switch {
+	case n.isNote():
+		if err := n.setNoteBody(n.Config.Text); err != nil {
+			return err
+		}
+		n.NoteColor = noteSwatch(n.NoteColor).Name
+		label = "修改便签"
+	case n.isText():
 		label = "修改文字"
 	}
+	if reflect.DeepEqual(*old, n) {
+		return nil
+	}
+	before := *old
 	e.Do(command{Label: label, Nodes: []nodeDelta{{&before, &n}}})
+	return nil
 }
 func (e *Editor) BeginDrag() {
 	e.drag = map[string]Point{}
@@ -654,7 +694,7 @@ func (e *Editor) extendNudge(positions map[string]Point) bool {
 	}
 	return true
 }
-func (e *Editor) Restore(id string) {
+func (e *Editor) Restore(id string) error {
 	var selected *Trash
 	for i := len(e.Trash) - 1; i >= 0; i-- {
 		if e.Trash[i].ID == id {
@@ -663,7 +703,7 @@ func (e *Editor) Restore(id string) {
 		}
 	}
 	if selected == nil || e.Node(selected.Node.ID) != nil {
-		return
+		return nil
 	}
 	n := selected.Node
 	if n.Asset == "" {
@@ -677,7 +717,7 @@ func (e *Editor) Restore(id string) {
 			}
 		}
 	}
-	e.AddNamed([]Node{n}, edges, "恢复")
+	return e.AddNamed([]Node{n}, edges, "恢复")
 }
 
 type Clipboard struct {
@@ -731,8 +771,7 @@ func (e *Editor) Paste(clip Clipboard, at Point) error {
 		edge.Target = ids[edge.Target]
 		edges = append(edges, edge)
 	}
-	e.AddNamed(nodes, edges, "粘贴")
-	return nil
+	return e.AddNamed(nodes, edges, "粘贴")
 }
 func encode(v any) []byte {
 	b, err := json.Marshal(v)
