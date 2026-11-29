@@ -1,0 +1,17 @@
+Window        Theme  Zoom  Text                   Delta X/Y (pt)   Mask mismatch
+1000x680      light  100%  heading (no caret)     0.0   0.0         0.000%
+1000x680      light  100%  body                   0.0   0.0         0.000%
+1000x680      light  200%  heading (no caret)     0.0   0.0         0.000%
+1000x680      light  200%  body                   0.0   0.0         0.000%
+1000x680      dark   100%  heading (no caret)     0.0   0.0         0.060%
+1000x680      dark   100%  body                   0.0   0.0         0.156%
+1000x680      dark   200%  heading (no caret)     0.0   0.0         0.314%
+1000x680      dark   200%  body                   0.0   0.0         0.000%
+1440x900      light  100%  heading (no caret)     0.0   0.0         0.000%
+1440x900      light  100%  body                   0.0   0.0         0.000%
+1440x900      light  200%  heading (no caret)     0.0   0.0         0.000%
+1440x900      light  200%  body                   0.0   0.0         0.000%
+1440x900      dark   100%  heading (no caret)     0.0   0.0         0.060%
+1440x900      dark   100%  body                   0.0   0.0         0.156%
+1440x900      dark   200%  heading (no caret)     0.0   0.0         0.314%
+1440x900      dark   200%  body                   0.0   0.0         0.000%

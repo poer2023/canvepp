@@ -31,6 +31,9 @@ const (
 type EditorOptions struct {
 	Markdown         string
 	InitialSelection InitialSelection
+	// InitialPoint positions the caret on first layout, in unscaled points
+	// relative to the top-left of the content area.
+	InitialPoint *ui.Point
 	// OnChange receives canonical storage Markdown after each document change.
 	OnChange func(markdown string)
 	// OnCommit runs once per focus session, even if the content did not change.
@@ -71,6 +74,7 @@ type Editor struct {
 	layoutDoc  notedoc.Doc
 	layoutMark Composition
 	style      Style
+	zoom       float32
 	width      float32
 	height     float32
 	scrollY    float32
@@ -79,7 +83,7 @@ type Editor struct {
 
 // NewEditor parses the initial Markdown. The default caret is at the end.
 func NewEditor(options EditorOptions) *Editor {
-	e := &Editor{state: notedoc.NewState(notedoc.Parse(options.Markdown)), reveal: true}
+	e := &Editor{state: notedoc.NewState(notedoc.Parse(options.Markdown)), reveal: true, zoom: 1}
 	options.Markdown = ""
 	e.options = options
 	e.baseline = e.state.Doc
@@ -128,6 +132,19 @@ func (e *Editor) MarkCommitted(markdown string) {
 
 // Focus focuses the current view, or requests focus on its first mount.
 func (e *Editor) Focus() { e.sink.Focus() }
+
+// Undo and Redo consume the corresponding host editing-menu actions.
+func (e *Editor) Undo() { e.changeHistory(false) }
+func (e *Editor) Redo() { e.changeHistory(true) }
+
+func (e *Editor) changeHistory(redo bool) {
+	if e.marked == "" {
+		e.undo(redo)
+		if e.redraw != nil {
+			e.redraw()
+		}
+	}
+}
 
 // SelectAll selects the entire document without modifying its content.
 func (e *Editor) SelectAll() {

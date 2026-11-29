@@ -1,0 +1,541 @@
+package main
+
+import (
+	"slices"
+	"time"
+
+	"canvepp/native/internal/notedoc"
+	"canvepp/native/internal/noteview"
+	ui "canvepp/native/internal/nsview"
+)
+
+const (
+	canvasNoteDraftDelay = 500 * time.Millisecond
+	canvasNoteColorKey   = "last_note_color"
+)
+
+type canvasNoteEditing struct {
+	active  *canvasNoteEdit
+	pending []*canvasNoteEdit
+	idle    []func(error)
+
+	color      string
+	theme      *ui.Theme
+	measure    noteview.MeasureFunc
+	pixelRatio float32
+	pointer    bool
+	post       func(func())
+}
+
+type canvasNoteEdit struct {
+	canvas      *Editor
+	node        Node
+	body        string
+	baseline    string
+	input       *noteview.Editor
+	draft       NoteDraft
+	timer       *time.Timer
+	generation  uint64
+	newRevision int
+	newNote     bool
+	placing     bool
+	positioned  bool
+	writing     bool
+	ready       bool
+	discarded   bool
+	err         error
+	history     []bool
+}
+
+func (a *desktop) postNoteDraft(fn func()) {
+	if a.notes.post != nil {
+		a.notes.post(fn)
+		return
+	}
+	a.publish(fn)
+}
+
+func (a *desktop) noteInsertionPoint(usePointer bool) Point {
+	point := Point{a.canvasW / 2, a.canvasH / 2}
+	if usePointer && a.notes.pointer && a.pointer.X >= 0 && a.pointer.X < a.canvasW &&
+		a.pointer.Y >= 0 && a.pointer.Y < a.canvasH {
+		point = a.pointer
+	}
+	return a.editor.World(point)
+}
+
+func (a *desktop) insertCanvasNote(at Point) {
+	if len(a.editor.Project.Graph.Nodes) >= canvasNodeLimit {
+		a.message(errNoteCanvasFull.Error())
+		return
+	}
+	a.beginCanvasNote(newNoteNode(a.editor.Project.ID, at, a.notes.color), true, nil)
+}
+
+func (a *desktop) beginCanvasNote(node Node, placing bool, point *Point) {
+	if a.closing || a.editor.Project.DeletedAt != "" ||
+		a.notes.active != nil && a.notes.active.node.ID == node.ID {
+		return
+	}
+	var edit *canvasNoteEdit
+	for _, pending := range a.notes.pending {
+		if pending.node.ID != node.ID || pending.discarded {
+			continue
+		}
+		if pending.err == nil {
+			return
+		}
+		edit = pending
+		a.removePendingNoteEdit(edit)
+		edit.ready, edit.err = false, nil
+		break
+	}
+	a.commitCanvasText()
+	a.commitCanvasNote()
+	a.textPlacing = false
+	a.hover, a.draftKey, a.space = "", "", false
+	clear(a.editor.Selection)
+	if !placing {
+		a.editor.Selection[node.ID] = true
+	}
+	if edit == nil {
+		edit = &canvasNoteEdit{canvas: a.editor, node: node, placing: placing, newNote: placing, body: node.Config.Text}
+		options := noteview.EditorOptions{
+			Markdown: node.Config.Text, InitialSelection: noteview.SelectStart,
+			OnChange: func(body string) { a.canvasNoteChanged(edit, body) },
+			OnCommit: func(reason noteview.CommitReason) {
+				if a.notes.active == edit {
+					a.commitCanvasNote()
+					if reason != noteview.CommitBlur {
+						a.canvas.Focus()
+					}
+				}
+			},
+		}
+		if point != nil {
+			options.InitialPoint = &ui.Point{
+				X: float32(point.X-node.Position.X) - canvasNotePadding,
+				Y: float32(point.Y-node.Position.Y) - canvasNotePadding,
+			}
+		}
+		edit.input = noteview.NewEditor(options)
+		edit.baseline = edit.input.Markdown()
+	}
+	a.notes.active = edit
+	if edit.newRevision != 0 {
+		// Reopening an edit after its first canvas save failed must restart
+		// that save, even if the user immediately closes the editor again.
+		a.saves.Put(edit.canvas)
+	}
+	edit.input.Focus()
+}
+
+func (a *desktop) openSelectedCanvasNote() bool {
+	e := a.editor
+	if len(e.Selection) == 1 {
+		for id := range e.Selection {
+			if node := e.Node(id); node != nil && node.isNote() {
+				a.beginCanvasNote(*node, false, nil)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (a *desktop) canvasNoteChanged(edit *canvasNoteEdit, body string) {
+	if a.notes.active != edit || edit.discarded {
+		return
+	}
+	if edit.placing {
+		if body == "" {
+			return
+		}
+		if err := edit.canvas.Add([]Node{edit.node}, nil); err != nil {
+			a.message(err.Error())
+			return
+		}
+		edit.placing = false
+		edit.newRevision = edit.canvas.Project.Revision
+	}
+	if body == edit.baseline {
+		body = edit.node.Config.Text
+	}
+	edit.body, edit.ready = body, false
+	edit.stopTimer()
+	generation := edit.generation
+	edit.timer = time.AfterFunc(canvasNoteDraftDelay, func() {
+		a.postNoteDraft(func() {
+			if edit.generation == generation {
+				edit.ready = true
+				a.writeCanvasNoteDraft(edit)
+			}
+		})
+	})
+}
+
+func (edit *canvasNoteEdit) stopTimer() {
+	edit.generation++
+	if edit.timer != nil {
+		edit.timer.Stop()
+		edit.timer = nil
+	}
+}
+
+func (a *desktop) commitCanvasNote() {
+	edit := a.notes.active
+	if edit == nil {
+		return
+	}
+	a.notes.active = nil
+	edit.stopTimer()
+	if edit.placing || edit.discarded ||
+		edit.body == edit.node.Config.Text && edit.draft.UpdatedAt == "" && !edit.writing {
+		return
+	}
+	edit.ready = true
+	a.notes.pending = append(a.notes.pending, edit)
+	a.writeCanvasNoteDraft(edit)
+	a.settleCanvasNoteCommits()
+}
+
+func (a *desktop) canvasNoteAnchorSaved(id string, revision int, err error) {
+	update := func(edit *canvasNoteEdit) {
+		if edit == nil || edit.discarded || edit.canvas.Project.ID != id ||
+			edit.newRevision == 0 || edit.newRevision > revision {
+			return
+		}
+		edit.err = err
+		if err == nil {
+			edit.newRevision = 0
+			a.writeCanvasNoteDraft(edit)
+		}
+	}
+	update(a.notes.active)
+	for _, edit := range a.notes.pending {
+		update(edit)
+	}
+	a.settleCanvasNoteCommits()
+}
+
+// Only one write per editing session may be in flight. A timer that expires
+// during a write leaves the latest body ready for the next write.
+func (a *desktop) writeCanvasNoteDraft(edit *canvasNoteEdit) {
+	if !edit.ready || edit.writing || edit.newRevision != 0 || edit.discarded {
+		return
+	}
+	edit.ready, edit.writing, edit.err = false, true, nil
+	body := edit.body
+	if body == edit.draft.Body && edit.draft.UpdatedAt != "" {
+		edit.writing = false
+		return
+	}
+	store, project, id := a.store, edit.canvas.Project.ID, edit.node.ID
+	color := ""
+	if edit.newNote {
+		color = edit.node.NoteColor
+	}
+	go func() {
+		draft, err := store.SaveNoteDraft(project, id, body)
+		var colorErr error
+		if err == nil && color != "" {
+			_, colorErr = store.DB.Exec("INSERT OR IGNORE INTO native_meta VALUES(?,?)", canvasNoteColorKey, color)
+		}
+		a.postNoteDraft(func() {
+			edit.writing = false
+			if err == nil {
+				edit.draft = draft
+				edit.newNote = colorErr != nil
+			}
+			if colorErr != nil {
+				a.message("便签颜色偏好未保存：" + colorErr.Error())
+			}
+			if edit.discarded {
+				a.clearDiscardedNoteDraft(edit)
+				a.settleCanvasNoteCommits()
+				return
+			}
+			edit.err = err
+			if err != nil {
+				a.message("便签草稿未保存：" + err.Error())
+			}
+			if edit.ready {
+				a.writeCanvasNoteDraft(edit)
+			}
+			a.settleCanvasNoteCommits()
+		})
+	}()
+}
+
+func (a *desktop) removePendingNoteEdit(edit *canvasNoteEdit) {
+	if i := slices.Index(a.notes.pending, edit); i != -1 {
+		a.notes.pending = slices.Delete(a.notes.pending, i, i+1)
+	}
+}
+
+func (a *desktop) settleCanvasNoteCommits() {
+	var firstErr error
+	for i := 0; i < len(a.notes.pending); {
+		edit := a.notes.pending[i]
+		if edit.err != nil {
+			if firstErr == nil {
+				firstErr = edit.err
+			}
+			i++
+			continue
+		}
+		if edit.writing || edit.newRevision != 0 || edit.ready {
+			// Apply commands in the order the editing sessions ended.
+			return
+		}
+		if edit.discarded {
+			a.removePendingNoteEdit(edit)
+			continue
+		}
+		node := edit.canvas.Node(edit.node.ID)
+		if node == nil || !node.isNote() || edit.canvas.Project.DeletedAt != "" {
+			a.discardCanvasNote(edit)
+			continue
+		}
+		if edit.draft.UpdatedAt != "" {
+			if err := edit.canvas.CommitNoteDraft(*node, edit.draft); err != nil {
+				edit.err = err
+				a.message("便签未保存：" + err.Error())
+				continue
+			}
+			edit.input.MarkCommitted(edit.draft.Body)
+		}
+		a.removePendingNoteEdit(edit)
+		for _, redo := range edit.history {
+			a.applyCanvasHistory(edit.canvas, redo)
+		}
+	}
+	idle := a.notes.idle
+	a.notes.idle = nil
+	for _, done := range idle {
+		done(firstErr)
+	}
+}
+
+func (a *desktop) clearDiscardedNoteDraft(edit *canvasNoteEdit) {
+	draft := edit.draft
+	if draft.UpdatedAt == "" {
+		return
+	}
+	edit.writing = true
+	store := a.store
+	go func() {
+		err := store.DeleteNoteDraft(draft)
+		a.postNoteDraft(func() {
+			edit.writing, edit.err = false, err
+			if err != nil {
+				a.message("便签草稿未清除：" + err.Error())
+			}
+			a.settleCanvasNoteCommits()
+		})
+	}()
+}
+
+func (a *desktop) discardCanvasNote(edit *canvasNoteEdit) {
+	edit.stopTimer()
+	edit.discarded, edit.ready, edit.err, edit.newRevision = true, false, nil, 0
+	edit.history = nil
+	if a.notes.active == edit {
+		a.notes.active = nil
+		if edit.writing || edit.draft.UpdatedAt != "" {
+			a.notes.pending = append(a.notes.pending, edit)
+		}
+	}
+	if !edit.writing {
+		a.clearDiscardedNoteDraft(edit)
+	}
+}
+
+func (a *desktop) discardMissingCanvasNotes(e *Editor) {
+	discardMissing := func(edit *canvasNoteEdit) {
+		if edit == nil || edit.canvas != e || edit.discarded {
+			return
+		}
+		node := e.Node(edit.node.ID)
+		if e.Project.DeletedAt != "" || !edit.placing && (node == nil || !node.isNote()) {
+			a.discardCanvasNote(edit)
+		}
+	}
+	discardMissing(a.notes.active)
+	for _, edit := range a.notes.pending {
+		discardMissing(edit)
+	}
+}
+
+func (a *desktop) retryCanvasNoteCommit(edit *canvasNoteEdit) {
+	edit.err = nil
+	switch {
+	case edit.discarded:
+		a.clearDiscardedNoteDraft(edit)
+	case edit.newRevision != 0:
+		a.saves.Put(edit.canvas)
+	default:
+		edit.ready = true
+		a.writeCanvasNoteDraft(edit)
+	}
+}
+
+func (a *desktop) afterCanvasNoteCommits(done func(error)) {
+	a.commitCanvasNote()
+	a.notes.idle = append(a.notes.idle, done)
+	for _, edit := range a.notes.pending {
+		if edit.err != nil {
+			a.retryCanvasNoteCommit(edit)
+		}
+	}
+	a.settleCanvasNoteCommits()
+}
+
+func (a *desktop) canvasNoteSaveError(c *ui.Context, e *Editor) {
+	for _, edit := range a.notes.pending {
+		if edit.canvas != e || edit.err == nil || edit.newRevision != 0 {
+			continue
+		}
+		top := float32(56)
+		if e.saveError != "" {
+			top += 56
+		}
+		toolSurface(c, ui.Row(c.Key("note-save-error")).Role(ui.RoleStatus).Label("便签未保存").
+			Absolute().Bottom(top).Left(14).MaxWidth(float32(a.canvasW)-28).
+			Padding(6, 10).Gap(8).AlignItems(ui.Center), 6).Children(func() {
+			uiIcon(c, "warning", 16).TextColor(c.Theme().Danger)
+			ui.Column(c).MaxWidth(366).Shrink(1).MinWidth(0).Children(func() {
+				ui.Text(c, "便签未保存").FontSize(12).TextColor(c.Theme().Danger)
+				flatTip(c, ui.Text(c, edit.err.Error()).MaxLines(2).FontSize(11).TextColor(c.Theme().TextMuted), edit.err.Error())
+			})
+			iconButton(c, "refresh", "重试保存便签", func() {
+				a.retryCanvasNoteCommit(edit)
+				a.settleCanvasNoteCommits()
+			})
+		})
+		return
+	}
+}
+
+func (a *desktop) canvasHistory(e *Editor, redo bool) {
+	a.commitCanvasNote()
+	for i := len(a.notes.pending) - 1; i >= 0; i-- {
+		edit := a.notes.pending[i]
+		if edit.canvas == e && !edit.discarded && edit.err == nil {
+			edit.history = append(edit.history, redo)
+			return
+		}
+	}
+	a.applyCanvasHistory(e, redo)
+}
+
+func (a *desktop) applyCanvasHistory(e *Editor, redo bool) {
+	if redo {
+		e.Redo()
+	} else {
+		e.Undo()
+	}
+	a.discardMissingCanvasNotes(e)
+	a.draftKey = ""
+}
+
+func (a *desktop) positionCanvasNoteEditor() {
+	edit := a.notes.active
+	if edit == nil || edit.canvas != a.editor || edit.positioned {
+		return
+	}
+	edit.positioned = true
+	q := nodeRect(edit.node, edit.canvas.Assets)
+	v := &edit.canvas.View
+	_, style := canvasNoteStyle(a.notes.theme, edit.node.NoteColor)
+	if float64(style.Body.Size*a.notes.pixelRatio)*v.Zoom < 8 {
+		*v = Viewport{X: (a.canvasW-q.W)/2 - q.X, Y: (a.canvasH-q.H)/2 - q.Y, Zoom: 1}
+		return
+	}
+	x, y := q.X*v.Zoom+v.X, q.Y*v.Zoom+v.Y
+	maxX := max(0, a.canvasW-q.W*v.Zoom)
+	maxY := max(0, a.canvasH-canvasToolsInset-36-q.H*v.Zoom)
+	v.X += min(max(0, x), maxX) - x
+	v.Y += min(max(0, y), maxY) - y
+}
+
+func (a *desktop) canvasNoteEditor(c *ui.Context) {
+	edit := a.notes.active
+	if edit == nil || edit.canvas != a.editor {
+		return
+	}
+	n := edit.node
+	if current := edit.canvas.Node(n.ID); current != nil {
+		n = *current
+	}
+	q, v := nodeRect(n, edit.canvas.Assets), edit.canvas.View
+	z := float32(v.Zoom)
+	_, style := canvasNoteStyle(c.Theme(), n.NoteColor)
+	style.Scale = z
+	x := float32(v.X) + float32(q.X)*z + canvasNotePadding*z
+	y := float32(v.Y) + float32(q.Y)*z + canvasNotePadding*z
+	edit.input.View(c.Key(edit), (float32(q.W)-2*canvasNotePadding)*z, (float32(q.H)-2*canvasNotePadding)*z, style).
+		Absolute().Left(x).Top(y)
+}
+
+func (a *desktop) toggleCanvasNoteTask(n Node, point Point) bool {
+	state := &a.notes
+	if state.measure == nil || a.isEditingCanvasNote(a.editor, n.ID) {
+		return false
+	}
+	for _, pending := range state.pending {
+		if pending.node.ID == n.ID && !pending.discarded {
+			return false
+		}
+	}
+	q := nodeRect(n, a.editor.Assets)
+	_, style := canvasNoteStyle(state.theme, n.NoteColor)
+	if style.Body.Size*float32(a.editor.View.Zoom)*state.pixelRatio < 4 {
+		return false
+	}
+	x, y := float32(point.X-q.X)-canvasNotePadding, float32(point.Y-q.Y)-canvasNotePadding
+	width, height := float32(q.W)-2*canvasNotePadding, float32(q.H)-2*canvasNotePadding
+	if x < 0 || y < 0 || x >= width || y >= height {
+		return false
+	}
+	entry := a.editor.canvasNoteLayout(n)
+	layout := entry.bodyLayout(width, style, state.measure)
+	if layout.Height() > height && y >= height-1/float32(a.editor.View.Zoom) {
+		return false
+	}
+	block, hit := layout.TaskAt(ui.Point{X: x, Y: y})
+	if !hit {
+		return false
+	}
+	n.Config.Text = notedoc.NewState(entry.doc).ToggleTask(block).Doc.Markdown()
+	if err := a.editor.Edit(n); err != nil {
+		a.message(err.Error())
+	}
+	return true
+}
+
+func (a *desktop) canvasNoteForPaint(e *Editor, n Node) Node {
+	for _, edit := range a.notes.pending {
+		if !edit.discarded && edit.canvas == e && edit.node.ID == n.ID {
+			n.Config.Text = edit.body
+			break
+		}
+	}
+	return n
+}
+
+func (a *desktop) isEditingCanvasNote(e *Editor, id string) bool {
+	edit := a.notes.active
+	return edit != nil && edit.canvas == e && edit.node.ID == id
+}
+
+func (a *desktop) paintNewCanvasNote(p *ui.Painter, e *Editor, r ui.Rect, x, y, zoom float32) {
+	edit := a.notes.active
+	if edit == nil || edit.canvas != e || !edit.placing {
+		return
+	}
+	q := nodeRect(edit.node, e.Assets)
+	rect := ui.Rect{X: r.X + x + float32(q.X)*zoom, Y: r.Y + y + float32(q.Y)*zoom,
+		W: float32(q.W) * zoom, H: float32(q.H) * zoom}
+	e.paintCanvasNote(p, edit.node, rect, r, float32(q.W), min(7*zoom, 4), zoom, true)
+}

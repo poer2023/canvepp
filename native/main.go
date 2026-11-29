@@ -197,9 +197,17 @@ func main() {
 				return
 			}
 			if tray != nil && !a.exitFromTray {
+				a.closing = true
 				a.commitCanvasText()
-				a.saveLayout()
-				win.Hide()
+				a.afterCanvasNoteCommits(func(err error) {
+					a.closing = false
+					if err != nil {
+						a.message("保存失败，窗口保持打开：" + err.Error())
+						return
+					}
+					a.saveLayout()
+					win.Hide()
+				})
 				return
 			}
 			if a.backupSettings.busy || a.importSettings.busy || a.importNoteSettings.busy || a.restoreSettings.busy || a.openLibrarySettings.busy {
@@ -224,58 +232,67 @@ func main() {
 			}
 			a.closing = true
 			a.commitCanvasText()
-			a.saveLayout()
-			reopenPinterestDock := a.dockVisible() && a.dock.active == dockPinterest
-			activeID := ""
-			if a.editor != nil {
-				activeID = a.editor.Project.ID
-			}
-			for _, e := range a.editors {
-				a.saves.Put(e)
-			}
-			if *receipt != "" {
-				if err := os.WriteFile(*receipt, encode(a.performanceReceipt()), 0600); err != nil {
-					log.Print(err)
+			a.afterCanvasNoteCommits(func(noteErr error) {
+				if noteErr != nil {
+					a.closing = false
+					a.exitFromTray = false
+					revealWorkspace()
+					a.message("保存失败，窗口保持打开：" + noteErr.Error())
+					return
 				}
-			}
-			go func() {
-				err := a.saves.Flush()
-				if err == nil && activeID != "" {
-					_, err = store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('active_project',?)", activeID)
+				a.saveLayout()
+				reopenPinterestDock := a.dockVisible() && a.dock.active == dockPinterest
+				activeID := ""
+				if a.editor != nil {
+					activeID = a.editor.Project.ID
 				}
-				if err == nil {
-					_, err = store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('pinterest_dock_open',?)", reopenPinterestDock)
+				for _, e := range a.editors {
+					a.saves.Put(e)
 				}
-				a.publish(func() {
-					if err != nil {
-						a.closing = false
-						a.exitFromTray = false
-						revealWorkspace()
-						a.message("保存失败，窗口保持打开：" + err.Error())
-						return
+				if *receipt != "" {
+					if err := os.WriteFile(*receipt, encode(a.performanceReceipt()), 0600); err != nil {
+						log.Print(err)
 					}
-					a.closed = true
-					if tray != nil {
-						tray.Remove()
+				}
+				go func() {
+					err := a.saves.Flush()
+					if err == nil && activeID != "" {
+						_, err = store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('active_project',?)", activeID)
 					}
-					a.stopExplorerPreview()
-					if a.hotkey != nil {
-						a.hotkey.Stop()
+					if err == nil {
+						_, err = store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('pinterest_dock_open',?)", reopenPinterestDock)
 					}
-					if a.assistant != nil && a.assistant.win != nil {
-						a.assistant.win.Close()
-					}
-					if a.settingsWin != nil {
-						a.settingsWin.Close()
-					}
-					if a.materials != nil {
-						a.materials.stop()
-					}
-					close(a.images.stop)
-					win.Close()
-					nsdesk.Quit()
-				})
-			}()
+					a.publish(func() {
+						if err != nil {
+							a.closing = false
+							a.exitFromTray = false
+							revealWorkspace()
+							a.message("保存失败，窗口保持打开：" + err.Error())
+							return
+						}
+						a.closed = true
+						if tray != nil {
+							tray.Remove()
+						}
+						a.stopExplorerPreview()
+						if a.hotkey != nil {
+							a.hotkey.Stop()
+						}
+						if a.assistant != nil && a.assistant.win != nil {
+							a.assistant.win.Close()
+						}
+						if a.settingsWin != nil {
+							a.settingsWin.Close()
+						}
+						if a.materials != nil {
+							a.materials.stop()
+						}
+						close(a.images.stop)
+						win.Close()
+						nsdesk.Quit()
+					})
+				}()
+			})
 		})
 	}, append(pinterestNativeOptions(), nsdesk.OpenLinkSchemes("canvepp", generationNoticeScheme(*dir))...)...)
 }

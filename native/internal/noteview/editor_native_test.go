@@ -158,7 +158,7 @@ func TestNativeEditorZoomCaret(t *testing.T) {
 		app.Post(func() { caret = e.caretInViewport() })
 		app.Settle()
 		frame := app.Find(editorTestField).Frame
-		if dx, dy := float32(frame.Origin.X)-caret.X, float32(frame.Origin.Y)-caret.Y; dx < -.5 || dx > .5 || dy < -.5 || dy > .5 {
+		if dx, dy := float32(frame.Origin.X)-caret.X*scale, float32(frame.Origin.Y)-caret.Y*scale; dx < -.5 || dx > .5 || dy < -.5 || dy > .5 {
 			t.Fatalf("zoom %.0f%%: native input at %v, drawing caret at %+v", scale*100, frame.Origin, caret)
 		}
 	}

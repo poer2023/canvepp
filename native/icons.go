@@ -19,6 +19,7 @@ var icons = map[string]*ui.SVG{
 	"user":          glyph(`<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a4 4 0 0 1 4-4h8a4 4 0 0 1 4 4v2"/>`),
 	"picture":       glyph(`<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>`),
 	"text-lines":    glyph(`<path d="M4 6h16M4 10h12M4 14h16M4 18h10"/>`),
+	"sticky-note":   glyph(`<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11l5-5V5a2 2 0 0 0-2-2h-3Z"/><path d="M16 21v-4a1 1 0 0 1 1-1h4"/>`),
 	"type":          glyph(`<path d="M4 7V4h16v3M12 4v16m-4 0h8"/>`),
 	"subscription":  glyph(`<path d="M3.85 8.62a4 4 0 0 1 4.78-4.78 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.76 4 4 0 0 1-4.78 4.78 4 4 0 0 1-6.74 0 4 4 0 0 1-4.78-4.78 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/>`),
 	"plug":          glyph(`<path d="m14 7 3-3m0 6 3-3M7 17l-2 2m1-5 8-8 4 4-8 8H7Z"/>`),

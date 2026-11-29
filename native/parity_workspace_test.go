@@ -74,19 +74,25 @@ func TestNSGoCanvasTextWritesInPlaceAndReloads(t *testing.T) {
 	if e.Node(node.ID).Config.Text != "修订后的文字" {
 		t.Fatalf("shortcut did not save the edit: draft=%+v text=%q", a.textEdit, e.Node(node.ID).Config.Text)
 	}
-	app.PressAt(canvasSelector, core.Point{X: 380, Y: 274})
-	app.Key("t")
-	app.PressAt(canvasSelector, core.Point{X: 310, Y: 130})
+	app.HoverAt(canvasSelector, core.Point{X: 115, Y: 119})
+	app.RightClick(canvasSelector)
+	app.ChoosePopup("编辑文字")
 	app.Advance(20 * time.Millisecond)
-	app.Type(textSelector, "取消草稿")
+	app.Clear(textSelector)
+	app.Type(textSelector, "Esc 保存")
 	app.Key("escape")
-	if a.textEdit != nil || len(e.Project.Graph.Nodes) != 1 || e.Node(node.ID).Config.Text != "修订后的文字" {
-		t.Fatal("Escape saved a text draft")
+	if a.textEdit != nil || len(e.Project.Graph.Nodes) != 1 || e.Node(node.ID).Config.Text != "Esc 保存" {
+		t.Fatal("Escape did not save the text draft")
+	}
+	app.Key("mod+z")
+	if e.Node(node.ID).Config.Text != "修订后的文字" {
+		t.Fatal("undo did not restore the text before Escape")
 	}
 	app.Key("mod+z")
 	if e.Node(node.ID).Config.Text != node.Config.Text {
 		t.Fatal("undo lost the initial text")
 	}
+	app.Key("mod+shift+z")
 	app.Key("mod+shift+z")
 	e.Selection[node.ID] = true
 	a.moveSelectionToTrash()
@@ -104,7 +110,7 @@ func TestNSGoCanvasTextWritesInPlaceAndReloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	layer := reopened.editor.Node(node.ID)
-	if layer == nil || layer.Kind != textNodeKind || layer.Config.Text != "修订后的文字" ||
+	if layer == nil || layer.Kind != textNodeKind || layer.Config.Text != "Esc 保存" ||
 		!strings.Contains(reopened.editor.Events[0].Text, "文字") {
 		t.Fatal("text and its history did not survive reload", layer)
 	}

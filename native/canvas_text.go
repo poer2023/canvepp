@@ -37,6 +37,7 @@ type canvasTextLayouts struct {
 
 func (a *desktop) toggleCanvasTextTool() {
 	a.commitCanvasText()
+	a.commitCanvasNote()
 	a.textPlacing = !a.textPlacing
 	a.hover, a.space = "", false
 	a.canvas.Focus()
@@ -44,6 +45,7 @@ func (a *desktop) toggleCanvasTextTool() {
 
 func (a *desktop) beginCanvasText(at Point, node *Node) {
 	a.commitCanvasText()
+	a.commitCanvasNote()
 	if node == nil && len(a.editor.Project.Graph.Nodes) >= a.editor.Project.nodeLimit() {
 		a.textPlacing = false
 		a.message("画布项目数量超过限制")
@@ -187,19 +189,15 @@ func (a *desktop) canvasTextEditor(c *ui.Context) {
 		x, y = fitX, fitY
 	}
 	finish := func() { a.commitCanvasText(); a.canvas.Focus() }
-	cancel := func() { a.textEdit = nil; a.canvas.Focus() }
 	t := c.Theme()
 	field.Label("编辑画布文字").
-		Description("点击画布其他位置或按 Command／Ctrl + Enter 保存，Esc 取消").
+		Description("点击画布其他位置或按 Esc、Command／Ctrl + Enter 保存").
 		Absolute().Left(x).Top(y).Size(width, height).MinHeight(0).Padding(pad-border).
 		Font("").FontSize(canvasTextPt*z).FixedLineHeight(canvasTextPt*z*canvasTextLeading).Placeholder("输入文字").
 		Background(ui.Transparent).TextColor(t.Text).Border(border, t.TextMuted).Radius(0).
 		FocusRing(false).AutoFocus().OnTextKey(func(k ui.TextKey) bool {
 		switch {
-		case k.Key == ui.KeyEscape:
-			cancel()
-		case k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
-			edit.value = k.Text()
+		case k.Key == ui.KeyEscape || (k.Key == ui.KeyEnter && k.Mods == ui.Cmd):
 			finish()
 		default:
 			return false
