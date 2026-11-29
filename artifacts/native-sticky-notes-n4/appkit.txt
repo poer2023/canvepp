@@ -1,0 +1,13 @@
+  building the tests for macos…
+  ✓ built the tests for macos (10.8s)
+  ✓ TestNativeCanvasNoteResizeScreenshots (8.74s)
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1000x680-light-handles.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1000x680-light-resized.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1000x680-light-locked.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1000x680-dark-handles.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1000x680-dark-resized.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1440x900-light-handles.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1440x900-light-resized.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1440x900-dark-handles.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-97f473f2-4ab96826ff8119ca/artifacts/native-sticky-notes-n4/macos-1440x900-dark-resized.png
+  1 passed, 0 failed, 0 skipped

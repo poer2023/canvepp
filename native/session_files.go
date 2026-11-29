@@ -25,8 +25,7 @@ type sessionSnapshot struct {
 // Include versions of live nodes and the source images used to generate them.
 func snapshotSession(e *Editor) (sessionSnapshot, error) {
 	s := sessionSnapshot{Project: e.Project, Images: []sessionImage{}}
-	s.Graph = cloneGraph(s.Graph)
-	s.Graph.View = e.View
+	s.Graph = e.canvasGraphSnapshot()
 	live := make(map[string]bool)
 	var pending []string
 	for _, node := range s.Graph.Nodes {

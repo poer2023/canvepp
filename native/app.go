@@ -35,8 +35,7 @@ func newSaveQueue(s *Store, report func(string, int, error)) *saveQueue {
 }
 func (q *saveQueue) Put(e *Editor) {
 	p := e.Project
-	p.Graph = cloneGraph(p.Graph)
-	p.Graph.View = e.View
+	p.Graph = e.canvasGraphSnapshot()
 	q.mu.Lock()
 	q.pending[p.ID] = e.saveSnapshot(p)
 	q.mu.Unlock()
@@ -231,6 +230,7 @@ type desktop struct {
 	start              Point
 	panStart           Viewport
 	gesture            string
+	noteResizeEditor   *Editor
 	space              bool
 	selectionRect      *Rect
 	addSelection       bool
@@ -924,6 +924,9 @@ func (a *desktop) view(c *ui.Context) {
 	}
 	a.purgeAnchorDrawn = false
 	canvasPage := a.left == "画布"
+	if owner := a.noteResizeEditor; owner != nil && (!canvasPage || a.editor != owner || a.previewOpen || a.closing) {
+		a.endCanvasNoteResize(false)
+	}
 	if !canvasPage {
 		clear(a.imageReveals)
 	}

@@ -85,6 +85,9 @@ const (
 	CursorText        = core.CursorText
 	CursorGrab        = core.CursorGrab
 	CursorGrabbing    = core.CursorGrabbing
+	CursorColResize   = core.CursorColResize
+	CursorRowResize   = core.CursorRowResize
+	CursorNwseResize  = core.CursorNwseResize
 )
 
 type Align uint8
