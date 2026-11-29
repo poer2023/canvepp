@@ -66,7 +66,7 @@ CGO_ENABLED=1 GOFLAGS="-modfile=$mod -tags=canvepp_desktop,canvepp_note_window_t
 - 普通和补丁模式的全仓 `go vet ./...` 与 `go test -race ./...` 均通过。该轮主包分别耗时 333.717 秒、323.933 秒。G-5 相关包另以两种模式复跑定向竞态检查。
 - AppKit 宿主 5 项通过，覆盖两种尺寸与两种主题下的只读和编辑对齐、工具条与图片选中、网址输入、浮窗标题以及画布和浮窗提交。独立的 AppKit 浮窗生命周期用例通过。
 - Apple M4 上，1280 × 720 PNG 解码至 256 长边档约 33.15 ms/op。含 200 段正文的调宽预览约 0.031 ms/op。纯 Go 单键基准中，64 KiB 与 8 KiB 夹具的 p95 分别为 3.193 ms 和 3.389 ms。
-- 最终源码通过 macOS arm64 构建及深度签名校验。
+- 最终源码的 macOS arm64 和 Windows x64 构建脚本均返回 0。macOS 深度签名校验通过，两个 ZIP 均通过完整性检查，Windows 生成了 NSIS 安装程序。
 
 ## 未验证
 
