@@ -1,0 +1,12 @@
+  building the tests for macos…
+  ✓ built the tests for macos (14.9s)
+  ✓ TestNativeCanvasNoteToolbarScreenshots (7.6s)
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1000x680-light-toolbar.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1000x680-light-colors.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1000x680-dark-toolbar.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1000x680-dark-colors.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1440x900-light-toolbar.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1440x900-light-colors.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1440x900-dark-toolbar.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-80400937-58beb3015227324a/artifacts/native-sticky-notes-n5/macos-1440x900-dark-colors.png
+  1 passed, 0 failed, 0 skipped
