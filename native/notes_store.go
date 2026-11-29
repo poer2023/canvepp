@@ -8,13 +8,15 @@ import (
 	"strings"
 )
 
-const noteColumns = "id,body,title,color,created_at,updated_at,deleted_at,legacy_id,revision"
+const noteColumns = "id,body,title,color,created_at,updated_at,deleted_at,legacy_id,revision,skin_override"
+
+const noteSkinColumnQuery = "SELECT count(*) FROM pragma_table_info('notes') WHERE name='skin_override'"
 
 const globalNotesSchema = `
 	CREATE TABLE IF NOT EXISTS notes(
 		id TEXT PRIMARY KEY, body TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', color TEXT NOT NULL,
 		created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT, legacy_id TEXT,
-		revision INTEGER NOT NULL);
+		revision INTEGER NOT NULL, skin_override TEXT NOT NULL DEFAULT '');
 	CREATE INDEX IF NOT EXISTS notes_legacy ON notes(legacy_id) WHERE legacy_id IS NOT NULL;
 	CREATE TABLE IF NOT EXISTS note_drafts(note_id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS note_windows(note_id TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL,
@@ -29,20 +31,26 @@ const globalNotesSchema = `
 `
 
 type Note struct {
-	ID        string `json:"id"`
-	Body      string `json:"body"`
-	Title     string `json:"title,omitempty"`
-	Color     string `json:"color"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
-	DeletedAt string `json:"deletedAt,omitempty"`
-	LegacyID  string `json:"legacyId,omitempty"`
-	Revision  int    `json:"revision"`
+	ID           string `json:"id"`
+	Body         string `json:"body"`
+	Title        string `json:"title,omitempty"`
+	Color        string `json:"color"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
+	DeletedAt    string `json:"deletedAt,omitempty"`
+	LegacyID     string `json:"legacyId,omitempty"`
+	Revision     int    `json:"revision"`
+	SkinOverride string `json:"skinOverride,omitempty"`
 }
 
-type NoteContent struct{ Body, Title, Color string }
+type NoteContent struct {
+	Body, Title, Color string
+	SkinOverride       string `json:"SkinOverride,omitempty"`
+}
 
-func (n Note) Content() NoteContent { return NoteContent{n.Body, n.Title, n.Color} }
+func (n Note) Content() NoteContent {
+	return NoteContent{Body: n.Body, Title: n.Title, Color: n.Color, SkinOverride: n.SkinOverride}
+}
 
 func (n Note) DisplayName() string {
 	if n.Title != "" {
@@ -54,7 +62,7 @@ func (n Note) DisplayName() string {
 func noteRow(row interface{ Scan(...any) error }) (Note, error) {
 	var n Note
 	var deleted, legacy sql.NullString
-	err := row.Scan(&n.ID, &n.Body, &n.Title, &n.Color, &n.CreatedAt, &n.UpdatedAt, &deleted, &legacy, &n.Revision)
+	err := row.Scan(&n.ID, &n.Body, &n.Title, &n.Color, &n.CreatedAt, &n.UpdatedAt, &deleted, &legacy, &n.Revision, &n.SkinOverride)
 	n.DeletedAt, n.LegacyID = deleted.String, legacy.String
 	return n, err
 }
@@ -63,17 +71,17 @@ func insertNote(tx *sql.Tx, n Note, ignoreExisting bool) error {
 	if err := validateNoteBody(n.Body); err != nil {
 		return err
 	}
-	insert := "INSERT INTO notes(" + noteColumns + ") VALUES(?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),?)"
+	insert := "INSERT INTO notes(" + noteColumns + ") VALUES(?,?,?,?,?,?,NULLIF(?,''),NULLIF(?,''),?,?)"
 	if ignoreExisting {
 		insert += " ON CONFLICT(id) DO NOTHING"
 	}
-	_, err := tx.Exec(insert, n.ID, n.Body, n.Title, n.Color, n.CreatedAt, n.UpdatedAt, n.DeletedAt, n.LegacyID, n.Revision)
+	_, err := tx.Exec(insert, n.ID, n.Body, n.Title, n.Color, n.CreatedAt, n.UpdatedAt, n.DeletedAt, n.LegacyID, n.Revision, n.SkinOverride)
 	return err
 }
 
 func newNote(id string, c NoteContent) Note {
 	now := timestamp()
-	return Note{ID: id, Body: c.Body, Title: c.Title, Color: noteSwatch(c.Color).Name, CreatedAt: now, UpdatedAt: now, Revision: 1}
+	return Note{ID: id, Body: c.Body, Title: c.Title, Color: noteSwatch(c.Color).Name, CreatedAt: now, UpdatedAt: now, Revision: 1, SkinOverride: c.SkinOverride}
 }
 
 func (s *Store) loadNotes() error {
@@ -163,9 +171,10 @@ func (s *Store) changeNote(id string, content NoteContent, revision int, expecte
 	n := old
 	if old.Content() != content {
 		n.Body, n.Title, n.Color = content.Body, content.Title, content.Color
+		n.SkinOverride = content.SkinOverride
 		n.UpdatedAt, n.Revision = timestamp(), old.Revision+1
-		result, err := tx.Exec("UPDATE notes SET body=?,title=?,color=?,updated_at=?,revision=? WHERE id=? AND revision=?",
-			n.Body, n.Title, n.Color, n.UpdatedAt, n.Revision, id, old.Revision)
+		result, err := tx.Exec("UPDATE notes SET body=?,title=?,color=?,skin_override=?,updated_at=?,revision=? WHERE id=? AND revision=?",
+			n.Body, n.Title, n.Color, n.SkinOverride, n.UpdatedAt, n.Revision, id, old.Revision)
 		if err != nil {
 			return old, old, err
 		}
@@ -358,7 +367,7 @@ func noteFromLegacyNode(n Node, at string) Note {
 	if n.LegacyNoteID == "" && (title == noteName(n.Config.Text) || title == noteName("")) {
 		title = ""
 	}
-	note := newNote(n.ID, NoteContent{n.Config.Text, title, n.NoteColor})
+	note := newNote(n.ID, NoteContent{Body: n.Config.Text, Title: title, Color: n.NoteColor})
 	note.LegacyID = n.LegacyNoteID
 	if at != "" {
 		note.CreatedAt, note.UpdatedAt = at, at
@@ -425,8 +434,18 @@ func migrateGlobalNotes(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	var migrated int
-	if err = tx.QueryRow("SELECT count(*) FROM native_meta WHERE key='global_notes_v1'").Scan(&migrated); err != nil || migrated != 0 {
+	if err = tx.QueryRow("SELECT count(*) FROM native_meta WHERE key='global_notes_v1'").Scan(&migrated); err != nil {
 		return err
+	}
+	if migrated != 0 {
+		var columns int
+		if err = tx.QueryRow(noteSkinColumnQuery).Scan(&columns); err != nil || columns != 0 {
+			return err
+		}
+		if _, err = tx.Exec("ALTER TABLE notes ADD COLUMN skin_override TEXT NOT NULL DEFAULT ''"); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	legacy := make(map[string]bool)
 	for _, table := range []string{"note_drafts", "note_windows"} {

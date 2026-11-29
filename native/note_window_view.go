@@ -17,7 +17,6 @@ var (
 	noteWindowPinGlyph   = glyph(`<path d="m16 3 5 5-4 1-3 4v4l-2 2-7-7 2-2h4l4-3 1-4zM9 15l-6 6"/>`)
 	noteWindowUnpinGlyph = glyph(`<path d="m16 3 5 5-4 1-2 3m-3 7-7-7 2-2h3m-1 5-6 6M3 3l18 18"/>`)
 	noteDesktopGlyph     = glyph(`<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/>`)
-	noteWindowColorGlyph = glyph(`<circle cx="12" cy="12" r="7"/>`)
 )
 
 func noteToolButton(c *ui.Context, icon *ui.SVG, label string, surface noteToolSurface, selected, disabled bool) ui.Element {
@@ -98,16 +97,20 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 	}
 	header := noteToolSurface{Background: background, Ink: ink}
 	editorHeight := max(1, height-noteWindowHeaderHeight-noteToolHeight-noteWindowStatusHeight-2*canvasNotePadding)
-	ui.Column(c).Fill().Radius(8).Clip().Background(background).
-		Border(1, background.Mix(ink, .26)).Children(func() {
+	box := ui.Column(c).Fill().Radius(8).Clip().Background(background).Border(1, background.Mix(ink, .26))
+	note := edit.note
+	note.ID, note.Color = w.record.NoteID, w.color
+	a.applyNoteSkin(c, box, note, w.color)
+	box.Children(func() {
 		ui.Row(c).FillWidth().Height(noteWindowHeaderHeight).Shrink(0).Padding(0, 4).AlignItems(ui.Center).
 			DragWindow().Cursor(ui.CursorGrab).Children(func() {
 			ui.Box(c.Key("drag")).Width(14).Shrink(0).FillHeight().DragWindow().Cursor(ui.CursorGrab).
 				Label("拖动便签窗口").ContextMenu(func(m *ui.Menu) { a.noteWindowHistoryMenu(m, w) })
 			a.noteWindowTitle(c, w, ink)
-			noteToolButton(c, noteWindowColorGlyph, "便签颜色", header, false, edit.ending).Bind(&w.colorButton).Menu(func(m *ui.Menu) {
-				a.noteWindowColorMenu(m, w)
-			})
+			picker, _ := a.noteAppearancePicker(c, note, header, edit.ending,
+				func(color string) { a.useNoteEditor(edit, func() { a.applyNoteWindowColor(w, color) }) },
+				func(override string) { a.useNoteEditor(edit, func() { a.setNoteSessionSkin(edit, override) }) })
+			picker.Bind(&w.colorButton)
 			pin, label := noteWindowPinGlyph, "置顶"
 			if w.record.Pinned {
 				pin, label = noteWindowUnpinGlyph, "取消置顶"
@@ -217,14 +220,6 @@ func (a *desktop) toggleNoteWindowPin(w *floatingNote) {
 	w.win.SetFloating(w.record.Pinned)
 	w.frameDirty = true
 	a.saveNoteWindowFrame(w)
-}
-
-func (a *desktop) noteWindowColorMenu(m *ui.Menu, w *floatingNote) {
-	for i, swatch := range noteColors {
-		if m.Item(noteColorLabels[i]).Checked(w.color == swatch.Name).Chosen() {
-			a.useNoteEditor(w.edit, func() { a.applyNoteWindowColor(w, swatch.Name) })
-		}
-	}
 }
 
 func (a *desktop) applyNoteWindowColor(w *floatingNote, color string) {

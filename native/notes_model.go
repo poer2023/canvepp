@@ -553,17 +553,21 @@ func (a *desktop) EndGlobalNoteEdit(done func(error)) {
 
 func (a *desktop) UpdateGlobalNote(id string, revision int, content NoteContent) (Note, error) {
 	edit := a.notes.library
+	history := &a.notes.libraryHistory
+	if w := a.noteWindows.open[id]; w != nil && (edit == nil || edit.note.ID != id) {
+		history = &w.history
+	}
+	return a.updateGlobalNote(id, revision, content, edit, history.push)
+}
+
+func (a *desktop) updateGlobalNote(id string, revision int, content NoteContent, edit *noteEditSession, record func(NoteDelta)) (Note, error) {
 	ownCleanEdit := edit != nil && edit.note.ID == id && edit.body == edit.note.Body && !edit.writing && len(edit.commits) == 0
 	if !ownCleanEdit && a.noteEditBusy(id) {
 		return Note{}, errors.New("请先保存当前便签")
 	}
 	old, next, err := a.store.changeNote(id, content, revision, nil, nil)
 	if err == nil && old != next {
-		history := &a.notes.libraryHistory
-		if w := a.noteWindows.open[id]; w != nil && (edit == nil || edit.note.ID != id) {
-			history = &w.history
-		}
-		history.push(NoteDelta{NoteID: id, Before: old.Content(), After: next.Content()})
+		record(NoteDelta{NoteID: id, Before: old.Content(), After: next.Content()})
 		a.refreshGlobalNote(id)
 	}
 	return next, err

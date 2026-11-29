@@ -1,0 +1,89 @@
+Unpatched AppKit probe (exit 1)
+building the tests for macos…
+  ✓ built the tests for macos (36.3s)
+  ✗ TestNativeNoteSkinOffscreen (1.11s)
+      canvas_note_skin_offscreen_test.go:20: Offscreen shader colors=1, opaque pixels in expected color range=0/2704
+      canvas_note_skin_offscreen_test.go:20: offscreen texture does not preserve shader output
+      canvas_note_skin_offscreen_test.go:21: Offscreen shader colors=53, opaque pixels in expected color range=2704/2704
+      --- FAIL: TestNativeNoteSkinOffscreen/standalone (0.82s)
+      --- PASS: TestNativeNoteSkinOffscreen/with-direct-shader (0.29s)
+  0 passed, 1 failed, 0 skipped
+  error 1 test failed
+
+Patched standalone probe (exit 0)
+building the tests for macos…
+  ✓ built the tests for macos (22.4s)
+  ✓ TestNativeNoteSkinOffscreen/standalone (430ms)
+  1 passed, 0 failed, 0 skipped
+
+Baseline library overlay (exit 1)
+--- FAIL: TestNoteSkinHosts (0.02s)
+    --- FAIL: TestNoteSkinHosts/macos-1000x680-light (0.02s)
+        --- FAIL: TestNoteSkinHosts/macos-1000x680-light/library (0.02s)
+            note_skin_native_test.go:72: nsgotest: no view matches "id:canvepp-shader-fill"
+FAIL
+FAIL	canvepp/native	0.049s
+FAIL
+
+Ordinary vet (exit 0)
+
+
+Ordinary race (exit 0)
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+ok  	canvepp/native	177.405s
+ok  	canvepp/native/experiments/noteeditor	(cached)
+ok  	canvepp/native/experiments/notesink	(cached)
+ok  	canvepp/native/internal/notedoc	(cached)
+ok  	canvepp/native/internal/notegraph	(cached)
+ok  	canvepp/native/internal/noteview	(cached)
+?   	canvepp/native/internal/nsdesk	[no test files]
+ok  	canvepp/native/internal/nsview	(cached)
+ok  	canvepp/native/internal/skin	(cached)
+
+Patched vet (exit 0)
+
+
+Patched race (exit 0)
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+ok  	canvepp/native	167.839s
+ok  	canvepp/native/experiments/noteeditor	1.200s
+ok  	canvepp/native/experiments/notesink	1.042s
+ok  	canvepp/native/internal/notedoc	5.471s
+ok  	canvepp/native/internal/notegraph	1.077s
+ok  	canvepp/native/internal/noteview	1.107s
+?   	canvepp/native/internal/nsdesk	[no test files]
+ok  	canvepp/native/internal/nsview	1.744s
+ok  	canvepp/native/internal/skin	1.047s
+
+AppKit and pixel checks (exit 0)
+✓ built the tests for macos (10.0s)
+  ✓ TestNativeCanvasNoteSkinTiles (1.1s)
+  ✓ TestNativeCanvasNoteToolbarScreenshots (6.93s)
+  ✓ TestNoteSkinHosts (14.68s)
+  ✓ TestNativeNoteSkinContrast (1.82s)
+  4 passed, 0 failed, 0 skipped
+
+Patched Windows x64 test binary (exit 0)
+/tmp/canvepp-k2.2vBOh8/k2-windows-final.test.exe: PE32+ executable (console) x86-64, for MS Windows
+
+macOS build and signature (exit 0)
+NSGo v0.4.0 · Canvepp Native 0.6.13 · macos_arm64
+
+  building macos_arm64…
+  ✓ built macos_arm64 (9.9s, 25.9 MB)
+    → /tmp/canvepp-nsgo-build.2o1FRU/Canvepp Native-0.6.13-macos_arm64
+/Users/hao/.t3/worktrees/canvepp/t3-48fb2968-fbf9063bf67c79fe/native/build/runtime/darwin-arm64
+/tmp/canvepp-nsgo-build.2o1FRU/Canvepp Native-0.6.13-macos_arm64/Canvepp Native.app: replacing existing signature
+
+Windows x64 build and NSIS installer (exit 0)
+NSGo v0.4.0 · Canvepp Native 0.6.13 · windows_x64
+
+  building windows_x64…
+  ✓ built windows_x64 (7.9s, 38.2 MB)
+    → /tmp/canvepp-nsgo-build.9KxEPK/Canvepp Native-0.6.13-windows_x64
+/Users/hao/.t3/worktrees/canvepp/t3-48fb2968-fbf9063bf67c79fe/native/build/runtime/win32-x64
+
+macOS and Windows ZIP integrity tests: Done testing (exit 0 for each).
+/tmp/canvepp-k2.2vBOh8/packaged-windows.exe: PE32+ executable (GUI) x86-64, for MS Windows

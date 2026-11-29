@@ -109,8 +109,10 @@ func (entry *canvasNoteLayout) firstLine() string {
 
 func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, width, radius, zoom float32, editing bool, a *desktop) {
 	background, style := canvasNoteStyle(p.Theme(), n.NoteColor)
-	p.Fill(rect, background, radius)
 	textPixels := style.Body.Size * zoom * p.Scale()
+	if textPixels < 2 || !a.paintCanvasNoteSkin(p, e, n, rect, viewport, radius) {
+		p.Fill(rect, background, radius)
+	}
 	if editing || textPixels < 2 || n.Config.Text == "" {
 		return
 	}

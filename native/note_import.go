@@ -176,7 +176,7 @@ func (s *Store) importStickyNotes(source string) (stickyNoteImport, error) {
 			report.Duplicate++
 			continue
 		}
-		n := newNote(uuid(), NoteContent{legacy.body, strings.TrimSpace(legacy.Title), legacy.Color})
+		n := newNote(uuid(), NoteContent{Body: legacy.body, Title: strings.TrimSpace(legacy.Title), Color: legacy.Color})
 		n.LegacyID = legacy.id
 		if !legacy.created.IsZero() {
 			n.CreatedAt, n.UpdatedAt = legacy.created.UTC().Format(time.RFC3339Nano), legacy.created.UTC().Format(time.RFC3339Nano)

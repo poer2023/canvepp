@@ -407,6 +407,22 @@ func (p *Painter) Image(bitmap *Bitmap, r Rect, fit Fit) {
 
 type ImageOptions struct{ Tint Color }
 
+// OffscreenContext returns the surface scope and repaint callback for retained images.
+func (p *Painter) OffscreenContext() (*core.Scope, func()) {
+	s := p.context.surface
+	return s.scope, s.Invalidate
+}
+
+func (p *Painter) ImageSourceRegion(source core.ImageSource, src, dst Rect) {
+	d := p.drawing.SetImageSmoothing(false)
+	if src.X == 0 && src.Y == 0 && src.W == float32(source.Size.Width) && src.H == float32(source.Size.Height) {
+		d.DrawImageIn(source, dst.X, dst.Y, dst.W, dst.H)
+	} else {
+		d.DrawImageFrom(source, src.X, src.Y, src.W, src.H, dst.X, dst.Y, dst.W, dst.H)
+	}
+	d.SetImageSmoothing(true)
+}
+
 func (p *Painter) ImageRegion(bitmap *Bitmap, src, dst Rect, options ImageOptions) {
 	if bitmap == nil || dst.W <= 0 || dst.H <= 0 {
 		return
