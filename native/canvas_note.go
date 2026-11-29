@@ -80,11 +80,11 @@ func (entry *canvasNoteLayout) firstLine() string {
 	return entry.title
 }
 
-func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, width, radius, zoom float32) {
+func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, width, radius, zoom float32, editing bool) {
 	background, style := canvasNoteStyle(p.Theme(), n.NoteColor)
 	p.Fill(rect, background, radius)
 	textPixels := style.Body.Size * zoom * p.Scale()
-	if textPixels < 2 || n.Config.Text == "" {
+	if editing || textPixels < 2 || n.Config.Text == "" {
 		return
 	}
 	pad := canvasNotePadding * zoom

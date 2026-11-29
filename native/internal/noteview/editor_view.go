@@ -23,7 +23,7 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 			c.After(time.Second / 60)
 		}
 	}
-	layout, scroll := e.layout, e.scrollY
+	layout, scroll, zoom := e.layout, e.scrollY, e.zoom
 	selection, caret, marked := e.state.Sel, e.head(), len(e.marked)
 	var options PaintOptions
 	if e.focused {
@@ -36,7 +36,8 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 			}
 		}
 	}
-	caretFrame := e.caretInViewport()
+	caretRect := e.caretInViewport()
+	caretFrame := ui.Rect{X: caretRect.X * zoom, Y: caretRect.Y * zoom, W: caretRect.W * zoom, H: caretRect.H * zoom}
 	// A private input element must remain mounted and focused while the user
 	// scrolls. Park it at the nearest edge when the real caret is offscreen.
 	caretFrame.X = min(max(0, width-caretFrame.W), max(0, caretFrame.X))
@@ -46,10 +47,12 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 		Cursor(ui.CursorPointer).HandleInput(func(event ui.InputEvent) bool {
 		return e.pointer(event)
 	}).Draw(func(p *ui.Painter, bounds ui.Rect) {
-		layout.paint(p, ui.Point{Y: -scroll}, options, scroll, scroll+bounds.H,
-			func(x, y float32, text string, font ui.Font, color ui.Color) {
-				e.paintText(p, x, y, text, font, color)
-			})
+		p.ClipScale(bounds, zoom, func() {
+			layout.paint(p, ui.Point{Y: -scroll}, options, scroll, scroll+bounds.H/zoom,
+				func(x, y float32, text string, font ui.Font, color ui.Color) {
+					e.paintText(p, x, y, text, font, color)
+				})
+		})
 	}).Children(func() {
 		ui.TextSink(c.Key("input"), &e.sink, caretFrame, ui.TextSinkCallbacks{
 			OnCommit:      func(text string, fromIME bool) { e.typeText(text, fromIME, time.Now()) },
@@ -82,7 +85,15 @@ func (e *Editor) paintText(p *ui.Painter, x, y float32, text string, font ui.Fon
 }
 
 func (e *Editor) reflow(width, height float32, style Style, measure MeasureFunc) {
-	width, height = max(0, width), max(0, height)
+	// Measure and draw with the original fonts, as the read-only note does.
+	// Measuring independently resized native fonts can change the line breaks
+	// and baselines at the same canvas position.
+	e.zoom = style.Scale
+	if e.zoom <= 0 {
+		e.zoom = 1
+	}
+	width, height = max(0, width)/e.zoom, max(0, height)/e.zoom
+	style.Scale = 1
 	if height != e.height {
 		e.reveal = true
 	}
@@ -99,6 +110,10 @@ func (e *Editor) reflow(width, height float32, style Style, measure MeasureFunc)
 		}
 		e.layout = e.cache.Layout(visible, width, style, &mark, measure)
 		e.layoutDoc, e.layoutMark, e.width, e.style = e.state.Doc, mark, width, style
+		if point := e.options.InitialPoint; point != nil {
+			e.selectCaret(e.layout.HitTest(*point), false)
+			e.options.InitialPoint = nil
+		}
 		e.reveal = true
 	}
 	if e.reveal {

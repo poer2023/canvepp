@@ -24,10 +24,10 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 	if e.layout == nil {
 		return false
 	}
-	point := ui.Point{X: event.X, Y: event.Y}
+	point := ui.Point{X: event.X / e.zoom, Y: event.Y / e.zoom}
 	switch event.Kind {
 	case ui.InputScroll:
-		e.scrollBy(event.DY)
+		e.scrollBy(event.DY / e.zoom)
 		return true
 	case ui.InputPointerDown:
 		if event.Button != 0 {
@@ -95,7 +95,8 @@ func (e *Editor) dragTo(point ui.Point) {
 	drag.point = point
 	if e.canDragScroll(point.Y) {
 		delta := min(point.Y, 0) + max(point.Y-e.height, 0)
-		e.scrollBy(min(32, max(-32, delta)))
+		limit := 32 / e.zoom
+		e.scrollBy(min(limit, max(-limit, delta)))
 	}
 	point.Y = min(max(0, e.height-.001), max(0, point.Y))
 	local := e.contentPoint(point)

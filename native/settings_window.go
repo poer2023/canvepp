@@ -24,6 +24,7 @@ func (a *desktop) toggleSettings() {
 		a.closeSettings()
 		return
 	}
+	a.commitCanvasNote()
 	a.settingsOpen = true
 	if a.win == nil {
 		return

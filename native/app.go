@@ -190,6 +190,7 @@ type desktop struct {
 	overview               overviewState
 	noticeOverview         overviewState
 	generationNotices      generationNoticeTracker
+	notes                  canvasNoteEditing
 	textEdit               *canvasTextEdit
 	textPlacing            bool
 	canvasTimeline         canvasTimeline
@@ -278,6 +279,7 @@ func newDesktop(s *Store) (*desktop, error) {
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='frosted_appearance'").Scan(&a.frosted)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='parallel_generation'").Scan(&a.parallelGeneration)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='trackpad_pans'").Scan(&a.scrollPans)
+	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", canvasNoteColorKey).Scan(&a.notes.color)
 	if a.appearance != "light" && a.appearance != "dark" {
 		a.appearance = ""
 	}
@@ -419,6 +421,7 @@ func (a *desktop) attach(win *nsdesk.Window) {
 	win.Invalidate()
 }
 func (a *desktop) onCanvasSaved(id string, rev int, err error) {
+	defer a.canvasNoteAnchorSaved(id, rev, err)
 	e := a.editors[id]
 	if e == nil {
 		if err != nil {
@@ -447,11 +450,13 @@ func (a *desktop) publish(fn func()) {
 	}
 }
 func (a *desktop) changed(e *Editor) {
+	a.discardMissingCanvasNotes(e)
 	a.status = "保存中…"
 	if a.saves != nil {
 		a.saves.Put(e)
 	}
 }
+
 type noticeUndo struct {
 	editor   *Editor
 	revision int
@@ -513,6 +518,7 @@ func (a *desktop) undoNotice(i int) {
 }
 func (a *desktop) createCanvas() {
 	a.commitCanvasText()
+	a.commitCanvasNote()
 	a.textPlacing = false
 	a.closeSettings()
 	a.left = "画布"
@@ -696,6 +702,7 @@ func (a *desktop) exportImage(asset Asset) {
 	}()
 }
 func (a *desktop) preview(asset Asset) {
+	a.commitCanvasNote()
 	a.previewAsset = asset
 	a.previewOpen = true
 	a.previewView = Viewport{Zoom: 0}
@@ -713,17 +720,23 @@ func (a *desktop) backup(owner *nsdesk.Window) {
 	if owner == nil {
 		owner = a.win
 	}
-	go func() {
-		paths, err := nsdesk.Dialog.Open(nsdesk.OpenDialogOptions{Parent: owner, Title: "选择备份位置", Directory: true, CreateDirectories: true})
-		if err != nil || len(paths) == 0 {
-			a.publishSettings(func() { a.finishSettingsTask(&a.backupSettings, "", err) })
+	a.afterCanvasNoteCommits(func(noteErr error) {
+		if noteErr != nil {
+			a.finishSettingsTask(&a.backupSettings, "", noteErr)
 			return
 		}
-		if err = a.saves.Flush(); err == nil {
-			err = a.store.Backup(filepath.Join(paths[0], "Canvepp-"+time.Now().Format("20060102-150405")))
-		}
-		a.publishSettings(func() { a.finishSettingsTask(&a.backupSettings, "备份已保存", err) })
-	}()
+		go func() {
+			paths, err := nsdesk.Dialog.Open(nsdesk.OpenDialogOptions{Parent: owner, Title: "选择备份位置", Directory: true, CreateDirectories: true})
+			if err != nil || len(paths) == 0 {
+				a.publishSettings(func() { a.finishSettingsTask(&a.backupSettings, "", err) })
+				return
+			}
+			if err = a.saves.Flush(); err == nil {
+				err = a.store.Backup(filepath.Join(paths[0], "Canvepp-"+time.Now().Format("20060102-150405")))
+			}
+			a.publishSettings(func() { a.finishSettingsTask(&a.backupSettings, "备份已保存", err) })
+		}()
+	})
 }
 func (a *desktop) importLegacy() {
 	if a.closing || a.importSettings.busy {
@@ -1027,6 +1040,7 @@ func (a *desktop) view(c *ui.Context) {
 
 func (a *desktop) openWorkspace(page string) {
 	a.commitCanvasText()
+	a.commitCanvasNote()
 	a.textPlacing = false
 	a.closeSettings()
 	a.left, a.groupOpen = page, false

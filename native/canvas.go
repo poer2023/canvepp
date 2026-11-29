@@ -47,6 +47,11 @@ func (a *desktop) canvasView(c *ui.Context) {
 			a.fitNext = false
 		}
 		a.focusCanvasNode()
+		a.notes.theme, a.notes.measure, a.notes.pixelRatio = c.Theme(), c.TextWidth, c.PixelRatio()
+		if !box.Hovered() {
+			a.notes.pointer = false
+		}
+		a.positionCanvasNoteEditor()
 		view := Rect{-e.View.X / e.View.Zoom, -e.View.Y / e.View.Zoom, a.canvasW / e.View.Zoom, a.canvasH / e.View.Zoom}
 		if a.images != nil && !a.panelDragging {
 			a.requestCanvasThumbs(c, e, view)
@@ -93,6 +98,9 @@ func (a *desktop) canvasView(c *ui.Context) {
 			}
 			if m.Item("插入文字").Chosen() {
 				a.beginCanvasText(e.World(a.pointer), nil)
+			}
+			if m.Item("插入便签").Chosen() {
+				a.insertCanvasNote(e.World(a.pointer))
 			}
 			if m.Item("导入图片…").Chosen() {
 				a.chooseImages()
@@ -141,7 +149,8 @@ func (a *desktop) canvasView(c *ui.Context) {
 		a.syncImageReveals(c, view, motion)
 		box.Draw(func(p *ui.Painter, r ui.Rect) { a.paintCanvas(p, r, motion) })
 		a.canvasGenerationAccessibility(c)
-		if len(e.Project.Graph.Nodes) == 0 && !a.panel.Open && a.gesture == "" && !a.textPlacing && a.textEdit == nil {
+		a.canvasNoteEditor(c)
+		if len(e.Project.Graph.Nodes) == 0 && !a.panel.Open && a.gesture == "" && !a.textPlacing && a.textEdit == nil && a.notes.active == nil {
 			a.emptyCanvasActions(c, box)
 		}
 		if n := e.Node(a.hover); n != nil && n.isImage() && a.gesture == "" && !a.panelDragging {
@@ -158,24 +167,25 @@ func (a *desktop) canvasView(c *ui.Context) {
 				if pr.X < 100 {
 					undoX = pr.X + pr.W + 10
 				}
-				if pr.X+pr.W > float32(a.canvasW)-252 {
+				if pr.X+pr.W > float32(a.canvasW)-284 {
 					zoomRight = float32(a.canvasW) - pr.X + 10
 				}
 			}
 		}
 		undoBottom := float32(canvasToolsInset)
 		viewGap, percentW := float32(2), float32(38)
-		if a.canvasW < 350 {
+		if a.canvasW < 380 {
 			undoBottom += 40
 			undoX, zoomRight = 14, 14
 			viewGap, percentW = 0, 32
 		}
 		a.chromeSurface(c, ui.Row(c.Key("undo-redo-tools")).Absolute().Bottom(undoBottom).Left(undoX).Height(34).Padding(2, 4).Gap(2).AlignItems(ui.Center), 10).Children(func() {
-			disable(iconButton(c, "undo", "撤销", func() { e.Undo(); a.draftKey = "" }), len(e.undo) == 0)
-			disable(iconButton(c, "redo", "重做", func() { e.Redo(); a.draftKey = "" }), len(e.redo) == 0)
+			disable(iconButton(c, "undo", "撤销", func() { a.canvasHistory(e, false) }), len(e.undo) == 0)
+			disable(iconButton(c, "redo", "重做", func() { a.canvasHistory(e, true) }), len(e.redo) == 0)
 		})
 		a.chromeSurface(c, ui.Row(c.Key("canvas-view-tools")).Absolute().Bottom(canvasToolsInset).Right(zoomRight).Height(34).Padding(2, 4).Gap(viewGap).AlignItems(ui.Center), 10).Children(func() {
 			choiceIcon(c, "type", "文字工具", a.textPlacing || a.textEdit != nil, a.toggleCanvasTextTool).Description("按 T，在画布上点按放置文字")
+			iconButton(c, "sticky-note", "新建便签", func() { a.insertCanvasNote(a.noteInsertionPoint(false)) }, "新建便签 · N")
 			iconButton(c.Key("zoom-out"), "minus", "缩小画布", func() { e.ZoomAt(Point{a.canvasW / 2, a.canvasH / 2}, .8) })
 			ui.Textf(c, "%.0f%%", e.View.Zoom*100).FontFeatures("tnum").Width(percentW).FontSize(10)
 			iconButton(c.Key("zoom-in"), "plus", "放大画布", func() { e.ZoomAt(Point{a.canvasW / 2, a.canvasH / 2}, 1.25) })
@@ -183,10 +193,11 @@ func (a *desktop) canvasView(c *ui.Context) {
 			iconButton(c, "chat", "打开助手输入条", a.showAssistant, "打开助手 · ⌘ ⇧ Space")
 			iconButton(c.Key("zoom-fit"), "expand", "适应画布", func() { e.Fit(a.canvasW, a.canvasH) })
 		})
-		if !a.textPlacing && a.textEdit == nil && (len(e.Selection) == 0 || len(a.draftSelection) > 0) {
+		if !a.textPlacing && a.textEdit == nil && a.notes.active == nil && (len(e.Selection) == 0 || len(a.draftSelection) > 0) {
 			a.floatingInspector(c)
 		}
 		a.canvasTextEditor(c)
+		a.canvasNoteSaveError(c, e)
 		if e.saveError != "" {
 			toolSurface(c, ui.Row(c.Key("save-error")).Role(ui.RoleStatus).Label("画布未保存").Absolute().Bottom(56).Left(14).MaxWidth(float32(a.canvasW)-28).Padding(6, 10).Gap(8).AlignItems(ui.Center), 6).Children(func() {
 				uiIcon(c, "warning", 16).TextColor(c.Theme().Danger)
@@ -319,8 +330,19 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		}
 	}
 
-	if a.editor == nil {
+	if a.editor == nil || a.closing {
 		return false
+	}
+	if edit := a.notes.active; edit != nil && ev.Kind == ui.InputCommand {
+		switch ev.Text {
+		case "undo":
+			edit.input.Undo()
+		case "redo":
+			edit.input.Redo()
+		case "selectAll":
+			edit.input.SelectAll()
+		}
+		return true
 	}
 	e := a.editor
 	p := Point{float64(ev.X), float64(ev.Y)}
@@ -332,6 +354,17 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 	}
 	switch ev.Kind {
 	case ui.InputKeyDown:
+		if ev.Mods == 0 && !ev.Repeat {
+			switch ev.Key {
+			case ui.KeyN:
+				a.insertCanvasNote(a.noteInsertionPoint(true))
+				return true
+			case ui.KeyEnter:
+				if a.openSelectedCanvasNote() {
+					return true
+				}
+			}
+		}
 		if ev.Mods == 0 && ev.Key == ui.KeyT && !ev.Repeat {
 			a.toggleCanvasTextTool()
 			return true
@@ -355,8 +388,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 				a.paste()
 				return true
 			case ui.KeyZ:
-				e.Undo()
-				a.draftKey = ""
+				a.canvasHistory(e, false)
 				return true
 			case ui.KeyN:
 				a.addNode(a.center())
@@ -370,8 +402,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			}
 		}
 		if ev.Mods == ui.Cmd|ui.Shift && ev.Key == ui.KeyZ {
-			e.Redo()
-			a.draftKey = ""
+			a.canvasHistory(e, true)
 			return true
 		}
 		if ev.Key == ui.KeyTab {
@@ -409,7 +440,8 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		}
 		if ev.Key == ui.KeyEscape {
 			if a.textPlacing || a.textEdit != nil {
-				a.textPlacing, a.textEdit = false, nil
+				a.commitCanvasText()
+				a.textPlacing = false
 				return true
 			}
 			if a.gesture == "drag" {
@@ -438,11 +470,9 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		case "paste":
 			a.paste()
 		case "undo":
-			e.Undo()
-			a.draftKey = ""
+			a.canvasHistory(e, false)
 		case "redo":
-			e.Redo()
-			a.draftKey = ""
+			a.canvasHistory(e, true)
 		case "delete":
 			a.moveSelectionToTrash()
 		case "selectAll":
@@ -467,8 +497,9 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		return true
 	case ui.InputPointerDown:
 		e.nudgeKey = ""
-		a.pointer = p
+		a.pointer, a.notes.pointer = p, true
 		if ev.Button == 1 {
+			a.commitCanvasNote()
 			if id := e.Hit(e.World(p)); id != "" && !e.Selection[id] {
 				clear(e.Selection)
 				e.Selection[id] = true
@@ -490,10 +521,23 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			return true
 		}
 		a.commitCanvasText()
+		world := e.World(p)
+		id := e.Hit(world)
+		note := e.Node(id)
+		wasEditing := note != nil && a.isEditingCanvasNote(e, note.ID)
+		a.commitCanvasNote()
 		if a.beginCanvasNoteResize(p) {
 			return true
 		}
-		id := e.Hit(e.World(p))
+		if note != nil && note.isNote() && !wasEditing {
+			if ev.Clicks == 2 {
+				a.beginCanvasNote(*note, false, &world)
+				return true
+			}
+			if ev.Clicks < 2 && a.toggleCanvasNoteTask(*note, world) {
+				return true
+			}
+		}
 		if ev.Clicks == 2 && id != "" {
 			if n := e.Node(id); n != nil {
 				if n.isText() {
@@ -538,7 +582,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		}
 		return true
 	case ui.InputPointerMove:
-		a.pointer = p
+		a.pointer, a.notes.pointer = p, true
 		if a.textPlacing && a.gesture == "" {
 			return false
 		}
@@ -654,8 +698,13 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			}
 			asset, hasAsset := e.Assets[n.Asset]
 			state := generations[n.ID]
+			editing := a.textEdit != nil && a.textEdit.editor == e && a.textEdit.id == n.ID
 			if n.isNote() {
-				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z)
+				editing = a.isEditingCanvasNote(e, n.ID)
+				if len(a.notes.pending) != 0 {
+					n = a.canvasNoteForPaint(e, n)
+				}
+				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z, editing)
 			} else if n.isText() {
 				a.paintCanvasText(p, n, rect, z)
 			} else if hasAsset {
@@ -693,7 +742,6 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 					p.Icon(icons["spark"], ui.Rect{X: rect.X + rect.W/2 - 12*z, Y: rect.Y + rect.H/2 - 12*z, W: 24 * z, H: 24 * z}, t.TextMuted)
 				}
 			}
-			editing := a.textEdit != nil && a.textEdit.editor == e && a.textEdit.id == n.ID
 			if editing {
 				continue
 			}
@@ -703,6 +751,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 				p.Stroke(ui.Rect{X: rect.X - 1.5, Y: rect.Y - 1.5, W: rect.W + 3, H: rect.H + 3}, t.TextMuted, radius+1.5, .8)
 			}
 		}
+		a.paintNewCanvasNote(p, e, r, ox, oy, z)
 		if m := a.materials; m != nil {
 			for _, drop := range m.importing {
 				if drop.editor != e || drop.source != "pinterest" {
