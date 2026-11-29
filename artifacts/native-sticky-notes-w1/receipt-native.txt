@@ -1,0 +1,31 @@
+# canvepp/native
+ld: warning: ignoring duplicate libraries: '-lobjc'
+2026/11/29 19:05:31 live note window f7ca9c36-5f26-4949-ab76-bfc658ca1e3d frame={X:80 Y:92 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 7511ee87-4324-41db-80a7-d5593df0825a frame={X:92 Y:104 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 7b15d4b1-863a-4d6d-b9b8-f68b84552df5 frame={X:104 Y:116 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window ae38e826-39c6-4ad5-a11f-ad061c534112 frame={X:116 Y:128 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 5742fe29-62b6-459f-b9de-c365c1249181 frame={X:128 Y:140 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 88718778-3743-4f91-b2fb-0fb2f9453ca8 frame={X:188 Y:200 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window f17fdf1b-b7c1-4f0f-a590-520ec83e12f1 frame={X:140 Y:152 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 8d1754d4-09d4-43a2-9e57-5359ea913f00 frame={X:152 Y:164 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window b63951b6-cb6e-45b1-a443-82bd90ed19bd frame={X:164 Y:176 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 1165807b-fcaf-4b4a-bc33-9cdeaf3e8dbd frame={X:176 Y:188 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window d257a8aa-251d-43c1-92d0-39829cce7955 frame={X:200 Y:212 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:31 live note window 97cc9679-fb22-4109-a794-778dab47dc7c frame={X:212 Y:224 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:32 two close/reopen cycles retained the exact native frame
+2026/11/29 19:05:32 main window closed with all notes still open; edited one before quitting
+# canvepp/native
+ld: warning: ignoring duplicate libraries: '-lobjc'
+2026/11/29 19:05:39 live note window 8d1754d4-09d4-43a2-9e57-5359ea913f00 frame={X:152 Y:164 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window b63951b6-cb6e-45b1-a443-82bd90ed19bd frame={X:164 Y:176 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window d257a8aa-251d-43c1-92d0-39829cce7955 frame={X:200 Y:212 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window 97cc9679-fb22-4109-a794-778dab47dc7c frame={X:212 Y:224 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window f7ca9c36-5f26-4949-ab76-bfc658ca1e3d frame={X:136 Y:94 Move:true Width:358 Height:261 Animated:false}
+2026/11/29 19:05:39 live note window 7b15d4b1-863a-4d6d-b9b8-f68b84552df5 frame={X:104 Y:116 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window 1165807b-fcaf-4b4a-bc33-9cdeaf3e8dbd frame={X:176 Y:188 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window 88718778-3743-4f91-b2fb-0fb2f9453ca8 frame={X:188 Y:200 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window 7511ee87-4324-41db-80a7-d5593df0825a frame={X:92 Y:104 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window ae38e826-39c6-4ad5-a11f-ad061c534112 frame={X:116 Y:128 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window 5742fe29-62b6-459f-b9de-c365c1249181 frame={X:128 Y:140 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 live note window f17fdf1b-b7c1-4f0f-a590-520ec83e12f1 frame={X:140 Y:152 Move:true Width:240 Height:200 Animated:false}
+2026/11/29 19:05:39 restart restored the exact native frame and the last edited body

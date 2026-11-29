@@ -1,0 +1,13 @@
+  building the tests for macos…
+  ✓ built the tests for macos (14.3s)
+  ✓ TestNativeNoteWindowEditingKeys (3.05s)
+  ✓ TestNativeNoteWindowScreenshots (3.22s)
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-220x160-light-note.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-1000x680-light-canvas.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-240x200-light-note.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-1440x900-light-canvas.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-220x160-dark-note.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-1000x680-dark-canvas.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-240x200-dark-note.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-acc12a65-96100a081b276003/artifacts/native-sticky-notes-w1/macos-1440x900-dark-canvas.png
+  2 passed, 0 failed, 0 skipped
