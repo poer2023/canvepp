@@ -183,9 +183,7 @@ func (a *desktop) noteLibraryRowKey(ev ui.InputEvent, list *ui.ListState, item N
 	}
 	if ev.Key == ui.KeyZ && (ev.Mods == ui.Cmd || ev.Mods == ui.Cmd|ui.Shift) {
 		a.leaveNotesLibrary(func() {
-			if err := a.GlobalNoteHistory(ev.Mods&ui.Shift != 0); err != nil {
-				a.message(err.Error())
-			}
+			a.GlobalNoteHistory(ev.Mods&ui.Shift != 0)
 		})
 		return true
 	}
@@ -266,7 +264,7 @@ func (a *desktop) noteLibraryDetail(c *ui.Context, item NoteListEntry) {
 			}, "escape", "mod+enter")
 			disable(field, l.switching)
 		} else {
-			fittingLabel(c, item.DisplayName(), 16, 500).Grow(1)
+			fittingLabel(c, item.DisplayName(), 16, 500).TextColor(t.Text).Grow(1)
 		}
 		if item.DeletedAt == "" {
 			a.noteLibraryActiveTools(c, item)

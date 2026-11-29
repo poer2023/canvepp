@@ -210,7 +210,7 @@ func (a *desktop) noteLibraryTrashTools(c *ui.Context, item NoteListEntry) {
 		toolSurface(c, panel, 8).Margin(3, 0, 0, 0)
 		ui.Column(c).Width(278).Padding(12).Gap(8).Children(func() {
 			name := item.DisplayName()
-			flatTip(c, ui.Text(c, "永久删除「"+name+"」？").FontSize(14).Bold().MaxLines(2), name)
+			flatTip(c, ui.Text(c, "永久删除「"+name+"」？").FontSize(14).Bold().MaxLines(2).TextColor(c.Theme().Text), name)
 			ui.Textf(c, "将删除便签及其在 %d 张画布上的卡片，无法恢复。", len(item.Canvases)).
 				FontSize(12).TextColor(c.Theme().TextMuted)
 			ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
