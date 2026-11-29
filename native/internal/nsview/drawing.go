@@ -8,6 +8,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"slices"
 	"strings"
 	"time"
 
@@ -271,6 +272,10 @@ type Painter struct {
 	scale   float32
 }
 
+// ReserveOps gives a recurring drawing enough space for its previous frame.
+func (p *Painter) ReserveOps(n int) { p.drawing.Ops = slices.Grow(p.drawing.Ops, n) }
+func (p *Painter) OpCount() int     { return len(p.drawing.Ops) }
+
 func (p *Painter) Theme() *Theme  { return p.context.Theme() }
 func (p *Painter) Now() time.Time { return time.Now() }
 func (p *Painter) After(d time.Duration) {
@@ -312,6 +317,13 @@ func (p *Painter) Clip(r Rect, radius float32, f func()) {
 	defer p.drawing.Restore()
 	f()
 }
+
+// ClipScale clips in screen coordinates and draws in points relative to r.
+func (p *Painter) ClipScale(r Rect, scale float32, f func()) {
+	p.drawing.Save().BeginPath().Rect(r.X, r.Y, r.W, r.H).Clip().Transform(scale, 0, 0, scale, r.X, r.Y)
+	defer p.drawing.Restore()
+	f()
+}
 func (p *Painter) Text(x, y float32, text string, size float32, color Color) {
 	p.TextLayout(&TextLayout{
 		lines:   strings.Split(hardLineBreaks.Replace(text), "\n"),
@@ -322,7 +334,30 @@ func (p *Painter) Text(x, y float32, text string, size float32, color Color) {
 
 // TextFont draws one pre-laid-out run with its top at y.
 func (p *Painter) TextFont(x, y float32, text string, font Font, color Color) {
-	p.drawing.SetTextBaseline(core.BaselineTop).SetFillColor(color.native()).FillText(text, x, y, font.native())
+	p.DrawTextRun(x, y, p.PrepareTextRun(text, font), color)
+}
+
+// TextRun holds a positioned run's platform font and top-to-baseline offset.
+type TextRun struct{ op core.DrawOp }
+
+func (p *Painter) PrepareTextRun(text string, font Font) TextRun {
+	native := font.native()
+	if native.Size == 0 {
+		native.Size = core.DefaultFontSize
+	}
+	if native.Weight == 0 {
+		native.Weight = core.FontWeightNormal
+	}
+	return TextRun{core.DrawOp{Kind: core.DrawFillText, Text: text, Font: native,
+		Y1: p.drawing.TextMetrics(text, native).Ascent, TextAlign: core.TextAlignStart, TextBaseline: core.BaselineTop}}
+}
+
+func (p *Painter) DrawTextRun(x, y float32, run TextRun, color Color) {
+	// The baseline is already resolved. Drawing needn't replay earlier paths
+	// to recover text alignment or measure the run again.
+	run.op.X, run.op.Y = x, y
+	p.drawing.SetFillColor(color.native())
+	p.drawing.Ops = append(p.drawing.Ops, run.op)
 }
 
 func (p *Painter) TextLayout(layout *TextLayout, x, y float32, color Color) {

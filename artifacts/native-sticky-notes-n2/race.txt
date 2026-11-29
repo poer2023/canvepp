@@ -1,0 +1,8 @@
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+ok  	canvepp/native	79.674s
+ok  	canvepp/native/experiments/notesink	(cached)
+ok  	canvepp/native/internal/notedoc	(cached)
+ok  	canvepp/native/internal/noteview	1.034s
+?   	canvepp/native/internal/nsdesk	[no test files]
+ok  	canvepp/native/internal/nsview	1.607s

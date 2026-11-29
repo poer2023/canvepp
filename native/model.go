@@ -205,6 +205,8 @@ type Editor struct {
 	index        map[string]int
 	drag         map[string]Point
 	textLayouts  canvasTextLayouts
+	noteLayouts  map[string]*canvasNoteLayout
+	notePaintOps int
 	OnChange     func()
 	dirty        bool
 	saveError    string
@@ -228,6 +230,11 @@ func newEditor(p Project, assets []Asset, trash []Trash) *Editor {
 func (e *Editor) reindex() {
 	e.rebuildNodeIndex()
 	e.textLayouts.reindexed = true
+	for id := range e.noteLayouts {
+		if n := e.Node(id); n == nil || !n.isNote() {
+			delete(e.noteLayouts, id)
+		}
+	}
 }
 func (e *Editor) rebuildNodeIndex() {
 	e.index = make(map[string]int, len(e.Project.Graph.Nodes))
@@ -478,6 +485,7 @@ func (e *Editor) apply(c command, forward bool) {
 				delete(e.Selection, from.ID)
 				delete(e.textLayouts.nodes, from.ID)
 				delete(e.textLayouts.pending, from.ID)
+				delete(e.noteLayouts, from.ID)
 				e.rebuildNodeIndex()
 			}
 		} else if cur := e.Node(to.ID); cur != nil {
