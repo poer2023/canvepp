@@ -96,6 +96,7 @@ func (a *desktop) controlPanel(c *ui.Context) {
 			active := !a.settingsOpen
 			sidebarNavRow(c, "canvases", allCanvases, allCanvases, "查看全部画布", active && a.left == allCanvases, compact, func() { a.openWorkspace(allCanvases) })
 			sidebarNavRow(c, "library", allPictures, allPictures, "查看全部图片", active && a.left == allPictures, compact, func() { a.openWorkspace(allPictures) })
+			sidebarNavRow(c, "sticky-note", allNotes, allNotes, "查看全部便签", active && a.left == allNotes, compact, func() { a.openWorkspace(allNotes) })
 		})
 		ui.Divider(c).Margin(0, 12).Background(c.Theme().Border.Mix(c.Theme().Surface, .48))
 		a.canvasDirectory(c)

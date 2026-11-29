@@ -175,8 +175,9 @@ func (a *desktop) pasteTextAsNote(text string) {
 		return
 	}
 	at := a.noteInsertionPoint(false)
-	at.X -= defaultNoteWidth / 2
-	at.Y -= defaultNoteHeight / 2
+	size := currentNoteSize()
+	at.X -= size.X / 2
+	at.Y -= size.Y / 2
 	n := newNoteNode(e.Project.ID, at, a.notes.color)
 	n.Config.Text = notedoc.FromPlainText(text).Markdown()
 	if err := e.AddNamed([]Node{n}, nil, "粘贴"); err != nil {

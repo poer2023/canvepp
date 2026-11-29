@@ -56,7 +56,7 @@ func newNoteNode(project string, at Point, color string) Node {
 	n := newNode(project, at)
 	n.Kind, n.Name = noteNodeKind, noteName("")
 	n.NoteColor = noteSwatch(color).Name
-	n.NoteSize = Point{defaultNoteWidth, defaultNoteHeight}
+	n.NoteSize = currentNoteSize()
 	return n
 }
 

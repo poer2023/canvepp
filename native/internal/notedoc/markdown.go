@@ -326,16 +326,21 @@ func unescapeInline(text string, destination bool) string {
 
 // Markdown serializes the document in the note's storage dialect.
 func (d Doc) Markdown() string {
-	return d.markdown(false)
+	return d.markdown(false, nil)
 }
 
 // ExportMarkdown produces Markdown for external use, with a blank line
 // between blocks and standard escaping, code spans and link destinations.
 func (d Doc) ExportMarkdown() string {
-	return d.markdown(true)
+	return d.ExportMarkdownWithImages(nil)
 }
 
-func (d Doc) markdown(external bool) string {
+// ExportMarkdownWithImages substitutes destinations for stored image blocks.
+func (d Doc) ExportMarkdownWithImages(sources map[string]string) string {
+	return d.markdown(true, sources)
+}
+
+func (d Doc) markdown(external bool, sources map[string]string) string {
 	if !d.isNormalized() {
 		d = d.Normalize()
 	}
@@ -351,7 +356,11 @@ func (d Doc) markdown(external bool) string {
 		switch block.Kind {
 		case Image:
 			listIndent = "  "
-			writeImage(&out, *block.Image)
+			image := *block.Image
+			if src := sources[image.Src]; src != "" {
+				image.Src = src
+			}
+			writeImage(&out, image)
 			continue
 		case Heading:
 			listIndent = "  "

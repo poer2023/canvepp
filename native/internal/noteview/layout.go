@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"canvepp/native/internal/notedoc"
@@ -37,7 +38,18 @@ type Style struct {
 	ResolveImage                    *ImageResolver
 }
 
+const DefaultBodySize = 14
+
+var bodySize atomic.Int32
+
+// SetBodySize applies the active library's typography to newly built styles.
+func SetBodySize(points int) { bodySize.Store(int32(points)) }
+
 func DefaultStyle(theme *ui.Theme) Style {
+	size := bodySize.Load()
+	if size == 0 {
+		size = DefaultBodySize
+	}
 	link := theme.Accent
 	if theme.Dark {
 		link = link.Mix(theme.Text, .35)
@@ -47,7 +59,7 @@ func DefaultStyle(theme *ui.Theme) Style {
 		highlights, ink = darkHighlights, ui.Hex("#f4f4f4")
 	}
 	return Style{
-		Body:         ui.Font{Size: 14, LineHeight: 1.45, Family: theme.Font},
+		Body:         ui.Font{Size: float32(size), LineHeight: 1.45, Family: theme.Font},
 		HeadingSizes: [3]float32{22, 18, 16}, CodeFamily: "monospace",
 		BlockGap: 4, Indent: 16, MarkerGap: 6, CheckboxSize: 12, CaretWidth: 1, Scale: 1,
 		Colors: Colors{Text: theme.Text, Marker: theme.TextMuted, Link: link,
