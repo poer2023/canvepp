@@ -1,0 +1,25 @@
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkCanvasNotePaint300-10    	     190	   6195598 ns/op	         3.133 paintCPU_p95_ms	27557561 B/op	     809 allocs/op
+BenchmarkCanvasNotePaint300-10    	     153	   7917767 ns/op	         4.427 paintCPU_p95_ms	27556169 B/op	     806 allocs/op
+BenchmarkCanvasNotePaint300-10    	     180	   6447072 ns/op	         3.262 paintCPU_p95_ms	27556273 B/op	     807 allocs/op
+PASS
+ok  	canvepp/native	3.650s
+
+Repeat after the full race suite exited
+
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkCanvasNotePaint300-10    	     244	   4905078 ns/op	         2.371 paintCPU_p95_ms	27557572 B/op	     810 allocs/op
+BenchmarkCanvasNotePaint300-10    	     246	   4601093 ns/op	         2.282 paintCPU_p95_ms	27556338 B/op	     807 allocs/op
+BenchmarkCanvasNotePaint300-10    	     261	   4482359 ns/op	         2.390 paintCPU_p95_ms	27556310 B/op	     806 allocs/op
+PASS
+ok  	canvepp/native	3.576s

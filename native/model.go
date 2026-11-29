@@ -207,6 +207,7 @@ type Editor struct {
 	textLayouts  canvasTextLayouts
 	noteLayouts  map[string]*canvasNoteLayout
 	notePaintOps int
+	noteResize   canvasNoteResize
 	OnChange     func()
 	dirty        bool
 	saveError    string

@@ -58,7 +58,13 @@ func (a *desktop) canvasView(c *ui.Context) {
 		if box.FileDragOver() {
 			box.Border(2, c.Theme().Text)
 		}
+		resizeHandle, resizeHint := a.canvasNoteResizeCursor(box)
 		switch {
+		case resizeHandle != nil:
+			box.Cursor(resizeHandle.cursor)
+			if resizeHint {
+				hintAtPointer(c, box, canvasNoteResizeHint)
+			}
 		case a.gesture == "pan" || a.gesture == "drag":
 			box.Cursor(ui.CursorGrabbing)
 		case a.space:
@@ -290,7 +296,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 	if a.previewOpen {
 		return false
 	}
-	if a.hotkeyEnabled && a.hotkey == nil && a.hotkeyStatus != "全局监听已开启" {
+	if a.gesture != canvasNoteResizeGesture && a.hotkeyEnabled && a.hotkey == nil && a.hotkeyStatus != "全局监听已开启" {
 		kind := -1
 		switch ev.Kind {
 		case ui.InputKeyDown:
@@ -320,6 +326,9 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 	p := Point{float64(ev.X), float64(ev.Y)}
 	if a.motionTrace != nil {
 		a.motionTrace.input(ev, a.gesture, "canvas")
+	}
+	if a.gesture == canvasNoteResizeGesture {
+		return a.resizeCanvasNoteInput(ev, p)
 	}
 	switch ev.Kind {
 	case ui.InputKeyDown:
@@ -481,6 +490,9 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			return true
 		}
 		a.commitCanvasText()
+		if a.beginCanvasNoteResize(p) {
+			return true
+		}
 		id := e.Hit(e.World(p))
 		if ev.Clicks == 2 && id != "" {
 			if n := e.Node(id); n != nil {
@@ -701,6 +713,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 				p.Icon(icons["download"], ui.Rect{X: rect.X + rect.W/2 - 9, Y: rect.Y + rect.H/2 - 9, W: 18, H: 18}, t.TextMuted)
 			}
 		}
+		e.paintCanvasNoteHandles(p, r)
 		if q := a.selectionRect; q != nil {
 			rect := ui.Rect{X: r.X + ox + float32(q.X)*z, Y: r.Y + oy + float32(q.Y)*z, W: float32(q.W) * z, H: float32(q.H) * z}
 			p.Fill(rect, t.Text.Alpha(.06), 0)
