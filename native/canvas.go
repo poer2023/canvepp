@@ -114,6 +114,9 @@ func (a *desktop) canvasView(c *ui.Context) {
 				if n := e.Node(id); n.isText() && m.Item("编辑文字").Chosen() {
 					a.beginCanvasText(n.Position, n)
 				}
+				if e.Node(id).isNote() {
+					a.noteWindowContextMenu(m, e, id)
+				}
 				if m.Item(a.nodeLockLabel(e.Node(id))).Disabled(e.Project.LayoutLocked).Chosen() {
 					e.toggleNodeLock(id)
 				}
@@ -705,6 +708,9 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 					n = a.canvasNoteForPaint(e, n)
 				}
 				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z, editing)
+				if a.IsNoteWindowOpen(n.ID) {
+					paintNoteWindowPin(p, n, rect, r)
+				}
 			} else if n.isText() {
 				a.paintCanvasText(p, n, rect, z)
 			} else if hasAsset {
@@ -1174,7 +1180,7 @@ func (a *desktop) performanceReceipt() map[string]any {
 			return 0
 		}
 		return a.images.bytes
-	}(), "canvasCards": len(a.editor.Project.Graph.Nodes), "zoom": a.editor.View.Zoom, "motion": a.motionTrace.receipt()}
+	}(), "canvasCards": len(a.editor.Project.Graph.Nodes), "zoom": a.editor.View.Zoom, "motion": a.motionTrace.receipt(), "noteWindows": a.noteWindowReceipt()}
 }
 func sortTimes(x []int64) {
 	for i := 1; i < len(x); i++ {

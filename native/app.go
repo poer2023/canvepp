@@ -191,6 +191,7 @@ type desktop struct {
 	noticeOverview         overviewState
 	generationNotices      generationNoticeTracker
 	notes                  canvasNoteEditing
+	noteWindows            noteWindows
 	textEdit               *canvasTextEdit
 	textPlacing            bool
 	canvasTimeline         canvasTimeline
@@ -280,6 +281,9 @@ func newDesktop(s *Store) (*desktop, error) {
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='parallel_generation'").Scan(&a.parallelGeneration)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='trackpad_pans'").Scan(&a.scrollPans)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", canvasNoteColorKey).Scan(&a.notes.color)
+	var restoreNotes string
+	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", noteWindowRestoreKey).Scan(&restoreNotes)
+	a.noteWindows.skipRestore = restoreNotes == "0" || restoreNotes == "false"
 	if a.appearance != "light" && a.appearance != "dark" {
 		a.appearance = ""
 	}
@@ -451,6 +455,7 @@ func (a *desktop) publish(fn func()) {
 }
 func (a *desktop) changed(e *Editor) {
 	a.discardMissingCanvasNotes(e)
+	a.syncNoteWindows(e)
 	a.status = "保存中…"
 	if a.saves != nil {
 		a.saves.Put(e)

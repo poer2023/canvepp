@@ -45,7 +45,7 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 
 	return ui.Box(c).Size(width, height).Shrink(0).Clip().
 		Cursor(ui.CursorPointer).HandleInput(func(event ui.InputEvent) bool {
-		return e.pointer(event)
+		return !e.locked && e.pointer(event)
 	}).Draw(func(p *ui.Painter, bounds ui.Rect) {
 		p.ClipScale(bounds, zoom, func() {
 			layout.paint(p, ui.Point{Y: -scroll}, options, scroll, scroll+bounds.H/zoom,
@@ -55,12 +55,26 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 		})
 	}).Children(func() {
 		ui.TextSink(c.Key("input"), &e.sink, caretFrame, ui.TextSinkCallbacks{
-			OnCommit:      func(text string, fromIME bool) { e.typeText(text, fromIME, time.Now()) },
-			OnComposition: e.compose,
-			OnPaste:       func(text string) { e.pasteText(text, time.Now()) },
-			OnKey:         func(key ui.TextKey) bool { return e.key(key, time.Now(), c.WriteClipboard, isWindowsEditor()) },
-			OnFocus:       e.onFocus,
-			OnBlur:        func() { e.finish(CommitBlur) },
+			OnCommit: func(text string, fromIME bool) {
+				if !e.locked {
+					e.typeText(text, fromIME, time.Now())
+				}
+			},
+			OnComposition: func(text string) {
+				if !e.locked {
+					e.compose(text)
+				}
+			},
+			OnPaste: func(text string) {
+				if !e.locked {
+					e.pasteText(text, time.Now())
+				}
+			},
+			OnKey: func(key ui.TextKey) bool {
+				return e.locked || e.key(key, time.Now(), c.WriteClipboard, isWindowsEditor())
+			},
+			OnFocus: e.onFocus,
+			OnBlur:  func() { e.finish(CommitBlur) },
 		}).Label(editorLabel).Description("富文本便签的正文").
 			AccessibilityText(e.plain())
 	})
