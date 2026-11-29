@@ -66,16 +66,24 @@ func (l *Layout) paint(p *ui.Painter, origin ui.Point, options PaintOptions, top
 		return block.rowY(len(block.rows)) > top
 	})
 	end := sort.Search(len(l.blocks), func(i int) bool { return l.blocks[i].y >= bottom })
-	// Paint code backgrounds before selection so the highlight stays visible.
+	// Paint pictures and text backgrounds before selection.
 	// Only emit drawing commands for rows intersecting the viewport.
 	visible := l.blocks[first:max(first, end)]
 	for _, block := range visible {
+		if block.image {
+			l.paintImage(p, block, origin)
+			continue
+		}
 		from, to := block.visibleRows(top, bottom)
 		for j := from; j < to; j++ {
 			for _, part := range block.rows[j].fragments {
-				if part.marks&notedoc.Code != 0 {
+				background := l.highlightBackground(part.highlight)
+				if background.A == 0 && part.marks&notedoc.Code != 0 {
+					background = l.colors.CodeBackground
+				}
+				if background.A != 0 {
 					p.Fill(ui.Rect{X: origin.X + part.x, Y: origin.Y + block.rowY(j),
-						W: part.width, H: block.lineHeight}, l.colors.CodeBackground, 0)
+						W: part.width, H: block.lineHeight}, background, 0)
 				}
 			}
 		}
@@ -130,7 +138,14 @@ func (l *Layout) paintFragment(p *ui.Painter, x, y float32, part fragment, text 
 	if part.link != "" {
 		color = l.colors.Link
 	}
-	text(x, y, part.text, part.font, color)
+	if l.highlightBackground(part.highlight).A != 0 && l.colors.HighlightText.A != 0 {
+		color = l.colors.HighlightText
+	}
+	if part.fileIcon > 0 {
+		side := part.fileIcon * .8
+		p.Icon(fileLinkIcon, ui.Rect{X: x, Y: y + (part.font.Size-side)/2, W: side, H: side}, color)
+	}
+	text(x+part.fileIcon, y, part.text, part.font, color)
 	if part.marks&notedoc.Strike != 0 {
 		strike := y + part.font.Size*.55
 		p.Line(x, strike, x+part.width, strike, l.caretWidth, color)
@@ -139,6 +154,38 @@ func (l *Layout) paintFragment(p *ui.Painter, x, y float32, part fragment, text 
 		underline := y + part.font.Size
 		p.Line(x, underline, x+part.width, underline, l.caretWidth, color)
 	}
+}
+
+func (l *Layout) highlightBackground(color notedoc.Highlight) ui.Color {
+	if color == notedoc.NoHighlight || int(color) >= len(l.colors.Highlights) {
+		return ui.Transparent
+	}
+	return l.colors.Highlights[color]
+}
+
+func (l *Layout) paintImage(p *ui.Painter, block placement, origin ui.Point) {
+	rect := translated(block.imageRect(), origin)
+	if rect.W <= 0 {
+		return
+	}
+	if block.bitmap != nil {
+		p.Image(block.bitmap, rect, ui.Contain)
+		return
+	}
+	p.Fill(rect, l.colors.CodeBackground, 0)
+	side := min(block.fontSize*1.5, rect.W/2, rect.H/2)
+	p.Icon(imagePlaceholderIcon, ui.Rect{X: rect.X + (rect.W-side)/2, Y: rect.Y + (rect.H-side)/2, W: side, H: side}, l.colors.Marker)
+}
+
+// Lucide file-text and image glyphs, matching the host's icon set.
+var fileLinkIcon = noteGlyph(`<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
+<path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8m8 4H8m8 4H8"/>`)
+
+var imagePlaceholderIcon = noteGlyph(`<rect x="3" y="3" width="18" height="18" rx="2"/>
+<circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>`)
+
+func noteGlyph(paths string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">` + paths + "</svg>"))
 }
 
 func (l *Layout) paintCheckbox(p *ui.Painter, box ui.Rect, checked bool) {

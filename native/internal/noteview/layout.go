@@ -21,6 +21,8 @@ type MeasureFunc func(text string, font ui.Font) float32
 // Colors are supplied by the note's host and can change without reflow.
 type Colors struct {
 	Text, Marker, Link, CodeBackground, Selection, Caret ui.Color
+	Highlights                                           [notedoc.HighlightGray + 1]ui.Color
+	HighlightText                                        ui.Color
 }
 
 // Style gives font sizes and spacing in points at Scale 1. LineHeight in
@@ -32,6 +34,7 @@ type Style struct {
 	BlockGap, Indent, MarkerGap     float32
 	CheckboxSize, CaretWidth, Scale float32
 	Colors                          Colors
+	ResolveImage                    *ImageResolver
 }
 
 func DefaultStyle(theme *ui.Theme) Style {
@@ -39,12 +42,17 @@ func DefaultStyle(theme *ui.Theme) Style {
 	if theme.Dark {
 		link = link.Mix(theme.Text, .35)
 	}
+	highlights, ink := lightHighlights, ui.Hex("#202020")
+	if theme.Dark {
+		highlights, ink = darkHighlights, ui.Hex("#f4f4f4")
+	}
 	return Style{
 		Body:         ui.Font{Size: 14, LineHeight: 1.45, Family: theme.Font},
 		HeadingSizes: [3]float32{22, 18, 16}, CodeFamily: "monospace",
 		BlockGap: 4, Indent: 16, MarkerGap: 6, CheckboxSize: 12, CaretWidth: 1, Scale: 1,
 		Colors: Colors{Text: theme.Text, Marker: theme.TextMuted, Link: link,
-			CodeBackground: theme.SurfaceHover, Selection: theme.Selection, Caret: theme.Text},
+			CodeBackground: theme.SurfaceHover, Selection: theme.Selection, Caret: theme.Text,
+			Highlights: highlights, HighlightText: ink},
 	}
 }
 
@@ -60,6 +68,7 @@ type Composition struct {
 type Cache struct {
 	settings layoutSettings
 	blocks   map[blockKey]cachedBlock
+	images   map[imageKey]*blockLayout
 	widths   map[measureKey]float32
 	result   *Layout
 	scratch  blockScratch
@@ -100,6 +109,7 @@ type placement struct {
 	*blockLayout
 	y        float32
 	firstRow int
+	bitmap   *ui.Bitmap
 }
 
 type blockLayout struct {
@@ -112,6 +122,7 @@ type blockLayout struct {
 	length       int
 	composingAt  int
 	composingLen int
+	image        bool
 }
 
 type row struct {
@@ -127,6 +138,8 @@ type stop struct {
 type appearance struct {
 	marks     notedoc.Marks
 	link      string
+	highlight notedoc.Highlight
+	fileIcon  float32
 	composing bool
 }
 
@@ -158,10 +171,14 @@ func (c *Cache) Layout(doc notedoc.Doc, width float32, style Style, composition 
 	}
 	colors := style.Colors
 	style.Colors = Colors{}
+	resolveImage := style.ResolveImage
+	style.ResolveImage = nil
 	settings := layoutSettings{max(0, width), style}
 	old := c.blocks
+	oldImages := c.images
 	if settings != c.settings {
 		old = nil
+		oldImages = nil
 	}
 	if style != c.settings.style {
 		c.widths = nil
@@ -175,45 +192,56 @@ func (c *Cache) Layout(doc notedoc.Doc, width float32, style Style, composition 
 		caretWidth: style.CaretWidth * style.Scale,
 	}
 	cache := make(map[blockKey]cachedBlock, len(blocks))
+	var images map[imageKey]*blockLayout
 	builder := blockBuilder{measure: measure, widths: c.widths, scratch: &c.scratch}
 	var numbers [2]int
 	unchanged := old != nil && len(blocks) == len(c.result.blocks)
 	for i, block := range blocks {
-		level := min(1, max(0, block.Level))
-		if block.Kind == notedoc.Paragraph || block.Kind == notedoc.Heading {
-			level = 0
-		}
-		if level == 0 {
-			numbers[1] = 0
-		}
-		if block.Kind == notedoc.Ordered {
-			numbers[level]++
-		} else {
-			numbers[level] = 0
-		}
-		key := blockKey{kind: block.Kind, level: level, checked: block.Checked,
-			number: numbers[level], runs: hashRuns(block.Runs)}
-		if block.Kind == notedoc.Heading {
-			key.level = min(3, max(1, block.Level))
-		}
-		if composition != nil && composition.At.Block == i && composition.Text != "" {
-			key.composing, key.composeAt = composition.Text, composition.At.Offset
-			result.compositionBlock = i
-		}
-		entry, found := cache[key]
-		if !found || !slices.Equal(entry.runs, block.Runs) {
-			entry, found = old[key]
-			if !found || !slices.Equal(entry.runs, block.Runs) {
-				entry = cachedBlock{slices.Clone(block.Runs), builder.layout(block.Runs, key, settings)}
+		p := placement{y: result.height, firstRow: result.rowCount}
+		if block.Kind == notedoc.Image && block.Image != nil {
+			if images == nil {
+				images = make(map[imageKey]*blockLayout)
 			}
-			cache[key] = entry
+			p.blockLayout, p.bitmap = layoutImage(*block.Image, settings, resolveImage, oldImages, images)
+			numbers = [2]int{}
+		} else {
+			level := min(1, max(0, block.Level))
+			if block.Kind == notedoc.Paragraph || block.Kind == notedoc.Heading {
+				level = 0
+			}
+			if level == 0 {
+				numbers[1] = 0
+			}
+			if block.Kind == notedoc.Ordered {
+				numbers[level]++
+			} else {
+				numbers[level] = 0
+			}
+			key := blockKey{kind: block.Kind, level: level, checked: block.Checked,
+				number: numbers[level], runs: hashRuns(block.Runs)}
+			if block.Kind == notedoc.Heading {
+				key.level = min(3, max(1, block.Level))
+			}
+			if composition != nil && composition.At.Block == i && composition.Text != "" {
+				key.composing, key.composeAt = composition.Text, composition.At.Offset
+				result.compositionBlock = i
+			}
+			entry, found := cache[key]
+			if !found || !slices.Equal(entry.runs, block.Runs) {
+				entry, found = old[key]
+				if !found || !slices.Equal(entry.runs, block.Runs) {
+					entry = cachedBlock{slices.Clone(block.Runs), builder.layout(block.Runs, key, settings)}
+				}
+				cache[key] = entry
+			}
+			p.blockLayout = entry.layout
 		}
-		result.blocks[i] = placement{entry.layout, result.height, result.rowCount}
-		if unchanged && entry.layout != c.result.blocks[i].blockLayout {
+		result.blocks[i] = p
+		if unchanged && p != c.result.blocks[i] {
 			unchanged = false
 		}
-		result.rowCount += len(entry.layout.rows)
-		result.height += entry.layout.lineHeight * float32(len(entry.layout.rows))
+		result.rowCount += len(p.rows)
+		result.height += p.lineHeight * float32(len(p.rows))
 		if i+1 < len(blocks) {
 			result.height += style.BlockGap * style.Scale
 		}
@@ -221,7 +249,7 @@ func (c *Cache) Layout(doc notedoc.Doc, width float32, style Style, composition 
 	if unchanged && c.result.colors == colors && c.result.compositionBlock == result.compositionBlock {
 		return c.result
 	}
-	c.settings, c.blocks, c.widths, c.result = settings, cache, builder.widths, result
+	c.settings, c.blocks, c.images, c.widths, c.result = settings, cache, images, builder.widths, result
 	return result
 }
 
@@ -348,8 +376,13 @@ func blockText(runs []notedoc.Run, key blockKey, codeFamily string, font ui.Font
 		pieces = append(pieces, piece{start, visible.Len(), runFont, style})
 	}
 	inserted := key.composing == ""
+	previousLink := ""
 	for _, run := range runs {
-		style := appearance{marks: run.Marks, link: run.Link}
+		style := appearance{marks: run.Marks, link: run.Link, highlight: run.Highlight}
+		if run.Link != previousLink && notedoc.FileRefID(run.Link) != "" {
+			style.fileIcon = font.Size
+		}
+		previousLink = run.Link
 		value := run.Text
 		if !inserted && block.composingAt <= visible.Len()+len(value) {
 			offset := block.composingAt - visible.Len()
@@ -358,7 +391,10 @@ func blockText(runs []notedoc.Run, key blockKey, codeFamily string, font ui.Font
 			}
 			block.composingAt = visible.Len() + offset
 			appendPiece(value[:offset], style)
-			appendPiece(key.composing, appearance{marks: run.Marks, composing: true})
+			appendPiece(key.composing, appearance{marks: run.Marks, highlight: run.Highlight, composing: true})
+			if offset > 0 {
+				style.fileIcon = 0
+			}
 			value, inserted = value[offset:], true
 		}
 		appendPiece(value, style)
@@ -392,7 +428,7 @@ func (b *blockBuilder) wrap(text string, pieces []piece, x, width float32) []row
 	breaks := b.boundaries(text)
 	var total float32
 	for _, part := range pieces {
-		total += b.width(text[part.start:part.end], part.font)
+		total += b.width(text[part.start:part.end], part.font) + part.fileIcon
 	}
 	// Match B-3: if the whole line fits, leave it intact. Otherwise stop
 	// at the first overflow, even when shaping makes a later prefix fit.
@@ -411,11 +447,11 @@ func (b *blockBuilder) wrap(text string, pieces []piece, x, width float32) []row
 			at := breaks[end].ByteOffset
 			for pieces[i].end < at {
 				part := pieces[i]
-				prefix += b.width(text[max(offset, part.start):part.end], part.font)
+				prefix += b.pieceWidth(text, part, offset, part.end)
 				i++
 			}
 			part := pieces[i]
-			advance := prefix + b.width(text[max(offset, part.start):at], part.font)
+			advance := prefix + b.pieceWidth(text, part, offset, at)
 			if checkWidth && advance > width && fit > start {
 				break
 			}
@@ -440,7 +476,10 @@ func (b *blockBuilder) wrap(text string, pieces []piece, x, width float32) []row
 		at, end := x, breaks[fit].ByteOffset
 		for _, part := range pieces[first:] {
 			value := text[max(offset, part.start):min(end, part.end)]
-			w := b.width(value, part.font)
+			w := b.pieceWidth(text, part, offset, min(end, part.end))
+			if offset > part.start {
+				part.fileIcon = 0
+			}
 			out.fragments = append(out.fragments, fragment{value, part.font, part.appearance, at, w})
 			at += w
 			if part.end >= end {
@@ -451,4 +490,12 @@ func (b *blockBuilder) wrap(text string, pieces []piece, x, width float32) []row
 		start = fit
 	}
 	return rows
+}
+
+func (b *blockBuilder) pieceWidth(text string, part piece, start, end int) float32 {
+	width := b.width(text[max(start, part.start):end], part.font)
+	if start <= part.start {
+		width += part.fileIcon
+	}
+	return width
 }

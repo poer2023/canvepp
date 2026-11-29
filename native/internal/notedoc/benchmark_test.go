@@ -46,7 +46,7 @@ func BenchmarkNote64KiB(b *testing.B) {
 		s := NewState(doc)
 		states := make([]State, len(doc.Blocks))
 		for i, block := range doc.Blocks {
-			states[i] = s.WithSelection(caret(Pos{i, block.byteLen() / 2}))
+			states[i] = s.WithSelection(caret(Pos{i, block.positionLen() / 2}))
 		}
 		var edited State
 		var samples percentile

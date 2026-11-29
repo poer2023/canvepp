@@ -71,25 +71,32 @@ func (s State) moveHead(pos Pos, movement Movement) Pos {
 	case DocumentStart:
 		return Pos{}
 	case DocumentEnd:
-		return Pos{len(blocks) - 1, blocks[len(blocks)-1].byteLen()}
+		return Pos{len(blocks) - 1, blocks[len(blocks)-1].positionLen()}
 	case BlockStart:
 		return Pos{pos.Block, 0}
 	case BlockEnd:
-		return Pos{pos.Block, blocks[pos.Block].byteLen()}
+		return Pos{pos.Block, blocks[pos.Block].positionLen()}
 	}
 
-	text := blocks[pos.Block].PlainText()
+	block := blocks[pos.Block]
 	switch movement {
 	case GraphemeLeft:
 		if pos.Offset > 0 {
-			start, _ := graphemeBounds(text, pos.Offset-1)
+			if block.Kind == Image {
+				return Pos{Block: pos.Block}
+			}
+			start, _ := graphemeBounds(block.PlainText(), pos.Offset-1)
 			return Pos{pos.Block, start}
 		}
 		if pos.Block > 0 {
-			return Pos{pos.Block - 1, blocks[pos.Block-1].byteLen()}
+			return Pos{pos.Block - 1, blocks[pos.Block-1].positionLen()}
 		}
 	case GraphemeRight:
-		if pos.Offset < len(text) {
+		if pos.Offset < block.positionLen() {
+			if block.Kind == Image {
+				return Pos{pos.Block, 1}
+			}
+			text := block.PlainText()
 			_, end := graphemeBounds(text, pos.Offset+1)
 			return Pos{pos.Block, end}
 		}
@@ -98,11 +105,15 @@ func (s State) moveHead(pos Pos, movement Movement) Pos {
 		}
 	case WordStart:
 		for i, offset := pos.Block, pos.Offset; i >= 0; i-- {
+			block := blocks[i]
 			if i != pos.Block {
-				text = blocks[i].PlainText()
-				offset = len(text)
+				offset = block.positionLen()
 			}
-			if offset, ok := wordBoundary(text, offset, true); ok {
+			if block.Kind == Image {
+				if offset == 1 {
+					return Pos{Block: i}
+				}
+			} else if offset, ok := wordBoundary(block.PlainText(), offset, true); ok {
 				return Pos{i, offset}
 			}
 		}
@@ -110,13 +121,18 @@ func (s State) moveHead(pos Pos, movement Movement) Pos {
 	case WordEnd:
 		for i, offset := pos.Block, pos.Offset; i < len(blocks); i++ {
 			if i != pos.Block {
-				text, offset = blocks[i].PlainText(), 0
+				offset = 0
 			}
-			if offset, ok := wordBoundary(text, offset, false); ok {
+			block := blocks[i]
+			if block.Kind == Image {
+				if offset == 0 {
+					return Pos{i, 1}
+				}
+			} else if offset, ok := wordBoundary(block.PlainText(), offset, false); ok {
 				return Pos{i, offset}
 			}
 		}
-		return Pos{len(blocks) - 1, blocks[len(blocks)-1].byteLen()}
+		return Pos{len(blocks) - 1, blocks[len(blocks)-1].positionLen()}
 	}
 	return pos
 }

@@ -73,6 +73,12 @@ func TestNativeScreenshots(t *testing.T) {
 }
 
 func TestNativeLayoutLatency(t *testing.T) {
+	doc := benchmarkDocument()
+	testNativeLayoutLatency(t, doc, len(doc.Blocks)/2)
+}
+
+func testNativeLayoutLatency(t *testing.T, doc notedoc.Doc, editBlock int) {
+	t.Helper()
 	if nsgotest.Target() == "" {
 		t.Skip("run with nsgo test -target macos for platform text measurements")
 	}
@@ -82,7 +88,6 @@ func TestNativeLayoutLatency(t *testing.T) {
 			measure = c.TextWidth
 		}, nil).Node()
 	})
-	doc := benchmarkDocument()
 	style := DefaultStyle(ui.LightTheme())
 	var first []time.Duration
 	var updates []time.Duration
@@ -94,7 +99,7 @@ func TestNativeLayoutLatency(t *testing.T) {
 			start := time.Now()
 			cache.Layout(doc, 320, style, nil, measure)
 			first = append(first, time.Since(start))
-			run := &doc.Blocks[len(doc.Blocks)/2].Runs[1]
+			run := &doc.Blocks[editBlock].Runs[1]
 			original := run.Text
 			for i := range 40 {
 				run.Text = fmt.Sprintf("%s%02d", original[:len(original)-2], i)
