@@ -37,6 +37,7 @@ const (
 type WindowOptions struct {
 	Title                                    string
 	X, Y, Width, Height, MinWidth, MinHeight int
+	Frame                                    core.WindowFrame
 	Parent                                   *Window
 	TitleBarStyle                            TitleBarStyle
 	Vibrancy                                 Vibrancy
@@ -44,7 +45,7 @@ type WindowOptions struct {
 	BackgroundColor                          string
 	CornerRadius                             int
 	Hidden, Frameless, Panel, SkipTaskbar, AlwaysOnTop, AutoHideMenuBar, HideWindowButtons,
-	DisableResize, DisableMinimize, DisableMaximize, DisableFullScreen, UseContentSize bool
+	DisableResize, DisableMinimize, DisableMaximize, DisableFullScreen, UseContentSize, NoShadow, AllWorkspaces bool
 }
 
 type CloseEvent struct{ prevent func() }
@@ -58,14 +59,24 @@ type Window struct {
 	scope                             *core.Scope
 	surface                           *nsview.Surface
 	title                             string
-	frame                             Rectangle
+	frame                             core.WindowFrame
+	frameChanged                      []func(core.WindowFrame)
 	closeHandlers                     []func(*CloseEvent)
 	closed, show, hide, focus, resize []func()
 	drop                              []func(*FileDropEvent)
 }
 
 func NewWindow(opts WindowOptions) *Window {
-	w := &Window{title: opts.Title, frame: Rectangle{opts.X, opts.Y, opts.Width, opts.Height}}
+	frame := opts.Frame
+	if frame.Width <= 0 || frame.Height <= 0 {
+		frame = core.WindowFrame{X: core.Points(opts.X), Y: core.Points(opts.Y), Width: core.Points(opts.Width),
+			Height: core.Points(opts.Height), Move: opts.X != 0 || opts.Y != 0}
+	}
+	workspaces := desktop.WindowWorkspacesCurrent
+	if opts.AllWorkspaces {
+		workspaces = desktop.WindowWorkspacesAll
+	}
+	w := &Window{title: opts.Title, frame: frame}
 	content := func(scope *core.Scope) core.Node {
 		w.scope = scope
 		if opts.TitleBarStyle == TitleBarHidden || opts.Frameless {
@@ -97,12 +108,9 @@ func NewWindow(opts WindowOptions) *Window {
 		return w.surface.Node()
 	}
 	w.window = desktop.OpenWindow(appScope, desktop.WindowOptions{
-		Title: opts.Title, Width: core.Points(opts.Width), Height: core.Points(opts.Height),
-		Frame: core.WindowFrame{
-			X: core.Points(opts.X), Y: core.Points(opts.Y), Width: core.Points(opts.Width),
-			Height: core.Points(opts.Height), Move: opts.X != 0 || opts.Y != 0,
-		},
+		Title: opts.Title, Width: frame.Width, Height: frame.Height, Frame: frame,
 		Hidden: opts.Hidden, SkipTaskbar: opts.SkipTaskbar, Material: opts.Vibrancy,
+		NoShadow: opts.NoShadow, Workspaces: workspaces,
 		Transparent: opts.Frameless || opts.Panel,
 		Constraints: core.WindowConstraints{
 			MinWidth: core.Points(opts.MinWidth), MinHeight: core.Points(opts.MinHeight),
@@ -128,10 +136,18 @@ func (w *Window) observe() {
 	var seen bool
 	var active bool
 	var last core.Size
+	var lastFrame core.WindowFrame
 	w.scope.Effect(func() {
 		env := w.scope.Env()
 		windowSize := env.Window()
 		focused := env.Lifecycle() == core.LifecycleActive
+		frame := env.WindowFrame()
+		if frame.Width > 0 && frame.Height > 0 && frame != lastFrame {
+			lastFrame = frame
+			for _, f := range w.frameChanged {
+				f(frame)
+			}
+		}
 		if seen && windowSize != last {
 			for _, f := range w.resize {
 				f()
@@ -192,12 +208,37 @@ func (w *Window) Bounds() Rectangle {
 	if w == nil || w.scope == nil {
 		return Rectangle{}
 	}
-	f := w.scope.Env().WindowFrame()
-	if f.Width <= 0 || f.Height <= 0 {
-		return w.frame
-	}
+	f := w.Frame()
 	return Rectangle{int(f.X), int(f.Y), int(f.Width), int(f.Height)}
 }
+
+func (w *Window) Frame() core.WindowFrame {
+	if w == nil {
+		return core.WindowFrame{}
+	}
+	if w.scope != nil {
+		if f := w.scope.Env().WindowFrame(); f.Width > 0 && f.Height > 0 {
+			return f
+		}
+	}
+	return w.frame
+}
+
+func (w *Window) OnFrameChanged(fn func(core.WindowFrame)) {
+	w.frameChanged = append(w.frameChanged, fn)
+}
+
+func (w *Window) SetFrame(f core.WindowFrame) { w.scope.SetWindowFrame(f) }
+
+func (w *Window) SetFloating(pinned bool) {
+	level, workspaces := desktop.WindowLevelNormal, desktop.WindowWorkspacesCurrent
+	if pinned {
+		level, workspaces = desktop.WindowLevelFloating, desktop.WindowWorkspacesAll
+	}
+	desktop.SetWindowLevel(w.scope, level)
+	desktop.SetWindowWorkspaces(w.scope, workspaces)
+}
+
 func (w *Window) SetPosition(x, y int) {
 	w.scope.SetWindowFrame(core.WindowFrame{X: core.Points(x), Y: core.Points(y), Move: true})
 }

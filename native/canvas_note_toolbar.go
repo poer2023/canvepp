@@ -2,7 +2,11 @@ package main
 
 import ui "canvepp/native/internal/nsview"
 
-const canvasNoteToolbarButtons = 3
+const canvasNoteToolbarButtons = 4
+
+func init() {
+	icons["note-pin"], icons["note-unpin"] = noteWindowPinGlyph, noteWindowUnpinGlyph
+}
 
 // Labels are in noteColors order.
 var canvasNoteColorLabels = [...]string{"奶油黄", "玫瑰粉", "薄荷绿", "天空蓝", "薰衣草紫", "浅沙色", "石墨灰"}
@@ -50,6 +54,7 @@ func (a *desktop) noteHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r 
 		}
 		buttons := [...]ui.Element{
 			picker,
+			a.canvasNotePinButton(c, e, n.ID),
 			disable(layoutLockButton(c, locked, label, func() { e.toggleNodeLock(n.ID) }), e.Project.LayoutLocked),
 			iconButton(c, "trash", "删除便签", func() {
 				clear(e.Selection)
@@ -125,4 +130,15 @@ func (a *desktop) changeCanvasNoteColor(n *Node, color string) {
 			a.message("便签颜色偏好未保存：" + err.Error())
 		}
 	}
+}
+
+func (a *desktop) canvasNotePinButton(c *ui.Context, e *Editor, id string) ui.Element {
+	if a.IsNoteWindowOpen(id) {
+		return choiceIcon(c, "note-unpin", "取消钉到桌面", true, func() { a.CloseNoteWindow(id) })
+	}
+	return iconButton(c, "note-pin", "钉到桌面", func() {
+		if err := a.OpenNoteWindow(e, id); err != nil {
+			a.message(err.Error())
+		}
+	})
 }

@@ -159,20 +159,15 @@ func main() {
 		win := nsdesk.NewWindow(nsdesk.WindowOptions{Title: title, Width: max(1000, width), Height: max(680, height), MinWidth: 1000, MinHeight: 680, TitleBarStyle: nsdesk.TitleBarHidden, Vibrancy: nsdesk.VibrancyPopover, Content: ui.View(a.view)})
 		a.attach(win)
 		a.applyWindowMaterial()
-		tray, trayErr := newWorkspaceTray(name, title, revealWorkspace, func() {
+		requestQuit := func() {
 			a.exitFromTray = true
 			win.Close()
-		})
+		}
+		tray, trayErr := newWorkspaceTray(name, title, revealWorkspace, requestQuit)
 		if trayErr != nil {
 			log.Printf("启动托盘图标：%v", trayErr)
 		}
-		nsdesk.OnQuit(func() {
-			if tray == nil {
-				win.Close()
-				return
-			}
-			revealWorkspace()
-		})
+		nsdesk.OnQuit(requestQuit)
 		if restoredLibrary != "true" {
 			a.registerAdobeShortcut()
 		}
@@ -196,17 +191,22 @@ func main() {
 			if a.closing {
 				return
 			}
-			if tray != nil && !a.exitFromTray {
+			if (tray != nil || len(a.noteWindows.open) > 0) && !a.exitFromTray {
 				a.closing = true
 				a.commitCanvasText()
 				a.afterCanvasNoteCommits(func(err error) {
 					a.closing = false
 					if err != nil {
+						a.exitFromTray = false
 						a.message("保存失败，窗口保持打开：" + err.Error())
 						return
 					}
 					a.saveLayout()
-					win.Hide()
+					if a.exitFromTray {
+						win.Close()
+					} else {
+						win.Hide()
+					}
 				})
 				return
 			}
@@ -231,13 +231,21 @@ func main() {
 				return
 			}
 			a.closing = true
+			exitFailed := func(err error) {
+				a.closing = false
+				a.exitFromTray = false
+				a.lockNoteWindows(false)
+				revealWorkspace()
+				a.message("保存失败，窗口保持打开：" + err.Error())
+			}
 			a.commitCanvasText()
+			a.lockNoteWindows(true)
 			a.afterCanvasNoteCommits(func(noteErr error) {
+				if noteErr == nil {
+					noteErr = a.flushNoteWindowFrames()
+				}
 				if noteErr != nil {
-					a.closing = false
-					a.exitFromTray = false
-					revealWorkspace()
-					a.message("保存失败，窗口保持打开：" + noteErr.Error())
+					exitFailed(noteErr)
 					return
 				}
 				a.saveLayout()
@@ -263,11 +271,11 @@ func main() {
 						_, err = store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES('pinterest_dock_open',?)", reopenPinterestDock)
 					}
 					a.publish(func() {
+						if err == nil {
+							err = a.flushNoteWindowFrames()
+						}
 						if err != nil {
-							a.closing = false
-							a.exitFromTray = false
-							revealWorkspace()
-							a.message("保存失败，窗口保持打开：" + err.Error())
+							exitFailed(err)
 							return
 						}
 						a.closed = true
@@ -275,6 +283,9 @@ func main() {
 							tray.Remove()
 						}
 						a.stopExplorerPreview()
+						for _, w := range a.noteWindows.open {
+							a.removeNoteWindow(w)
+						}
 						if a.hotkey != nil {
 							a.hotkey.Stop()
 						}
@@ -294,6 +305,7 @@ func main() {
 				}()
 			})
 		})
+		a.restoreNoteWindows()
 	}, append(pinterestNativeOptions(), nsdesk.OpenLinkSchemes("canvepp", generationNoticeScheme(*dir))...)...)
 }
 

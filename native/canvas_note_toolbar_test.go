@@ -22,9 +22,12 @@ func TestNSGoCanvasNoteToolbar(t *testing.T) {
 	at := noteResizeFixturePoint(e, id, .5, .5)
 	app.HoverAt(canvasSelector, at)
 	toolbar := app.Find(noteToolbarSelector).Bounds()
-	if toolbar.Size.Width != 108 || toolbar.Size.Height != 40 ||
+	if toolbar.Size.Width != 142 || toolbar.Size.Height != 40 ||
 		len(app.Query("label:放大图片")) != 0 || len(app.Query("label:下载图片")) != 0 {
 		t.Fatal("note toolbar has the wrong size or picture actions", toolbar)
+	}
+	if len(app.Query("label:钉到桌面")) != 1 {
+		t.Fatal("note toolbar has no desktop pin action")
 	}
 	app.HoverAt(canvasSelector, core.Point{X: at.X, Y: at.Y - defaultNoteHeight/2 - 5})
 	app.Advance(2 * nodeToolbarDismissDelay)

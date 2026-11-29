@@ -71,7 +71,11 @@ func (e *Editor) key(key ui.TextKey, at time.Time, write func(string), windows b
 			if key.Mods == ui.Shift {
 				next = e.state.Outdent()
 			}
-			e.edit(next, notedoc.EditOther, at)
+			if e.options.OnTab != nil && sameEditorDocument(e.state.Doc, next.Doc) {
+				e.options.OnTab(key.Mods == ui.Shift)
+			} else {
+				e.edit(next, notedoc.EditOther, at)
+			}
 		case ui.KeyBackspace, ui.KeyDelete:
 			e.deleteKey(key, windows, at)
 		case ui.KeyEnter:

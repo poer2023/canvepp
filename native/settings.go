@@ -97,6 +97,15 @@ func (a *desktop) generalSettings(c *ui.Context) {
 			})
 		})
 	}
+	settingsGroup(c, "便签", func() {
+		settingsRow(c, "恢复桌面便签", "sticky-note", func() {
+			enabled := !a.noteWindows.skipRestore
+			sw := flatSwitch(c, &enabled, "恢复桌面便签")
+			if registerHint(c, sw, "启动时恢复上次打开的便签窗口", false, true).Changed() {
+				a.setRestoreNoteWindows(enabled)
+			}
+		})
+	})
 	settingsGroup(c, "账户与助手", func() {
 		a.accountSettings(c)
 		settingsRow(c, "助手输入条", "chat", func() {
@@ -506,6 +515,9 @@ func (a *desktop) setAppearance(mode string) {
 	}
 	if a.assistant != nil && a.assistant.win != nil {
 		a.assistant.win.Invalidate()
+	}
+	for id := range a.noteWindows.open {
+		a.invalidateNoteWindow(id)
 	}
 }
 

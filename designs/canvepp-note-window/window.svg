@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="524" height="224" viewBox="0 0 524 224">
+  <defs>
+    <g id="controls" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="138" cy="18" r="6"/>
+      <path d="m159 20 8-8 6 6-8 8z M161 24l-3 3"/>
+      <rect x="192" y="12" width="13" height="12" rx="1.5"/>
+      <path d="M192 16h13 M217 13l10 10m0-10-10 10"/>
+    </g>
+  </defs>
+  <g transform="translate(12 12)" color="#202020">
+    <rect width="240" height="200" rx="8" fill="#fff2a8" stroke="#85805a"/>
+    <use href="#controls"/>
+    <g fill="currentColor" font-family="sans-serif">
+      <text x="12" y="64" font-size="19" font-weight="600">周末采购</text>
+      <text x="33" y="91" font-size="14">茶叶</text>
+      <text x="33" y="114" font-size="14">鲜花</text>
+    </g>
+    <path d="M12 79h11v11H12z M12 102h11v11H12z" fill="none" stroke="currentColor"/>
+  </g>
+  <g transform="translate(272 12)" color="#f4f4f4">
+    <rect width="240" height="200" rx="8" fill="#454029" stroke="#77705a"/>
+    <use href="#controls"/>
+    <g fill="currentColor" font-family="sans-serif">
+      <text x="12" y="64" font-size="19" font-weight="600">周末采购</text>
+      <text x="33" y="91" font-size="14">茶叶</text>
+      <text x="33" y="114" font-size="14">鲜花</text>
+    </g>
+    <path d="M12 79h11v11H12z M12 102h11v11H12z" fill="none" stroke="currentColor"/>
+  </g>
+</svg>

@@ -224,7 +224,7 @@ func TestCanvasNoteCommitsBeforeCloseAndDiscardsAfterRemoval(t *testing.T) {
 	a, e := f.a, f.e
 	n := e.Project.Graph.Nodes[0]
 	a.beginCanvasNote(n, false, nil)
-	a.canvasNoteChanged(a.notes.active, "正文")
+	a.noteSessionChanged(a.notes.active, "正文")
 	var closed bool
 	var closeErr error
 	a.afterCanvasNoteCommits(func(err error) { closed, closeErr = true, err })
@@ -242,7 +242,7 @@ func TestCanvasNoteCommitsBeforeCloseAndDiscardsAfterRemoval(t *testing.T) {
 		t.Fatal("committed draft survived the canvas transaction", err)
 	}
 	a.beginCanvasNote(*e.Node(n.ID), false, nil)
-	a.canvasNoteChanged(a.notes.active, "应丢弃")
+	a.noteSessionChanged(a.notes.active, "应丢弃")
 	f.wait(t, nil, func() bool { return a.notes.active.draft.Body == "应丢弃" })
 	a.moveSelectionToTrash()
 	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
@@ -259,7 +259,7 @@ func TestCanvasNoteCommitsOnWorkspaceNavigation(t *testing.T) {
 	a, e := f.a, f.e
 	n := e.Project.Graph.Nodes[0]
 	a.beginCanvasNote(n, false, nil)
-	a.canvasNoteChanged(a.notes.active, "创建画布前")
+	a.noteSessionChanged(a.notes.active, "创建画布前")
 	a.createCanvas()
 	if a.editor == e || a.notes.active != nil {
 		t.Fatal("the old editor survived creation of another canvas")
@@ -271,7 +271,7 @@ func TestCanvasNoteCommitsOnWorkspaceNavigation(t *testing.T) {
 	}
 
 	a.beginCanvasNote(*e.Node(n.ID), false, nil)
-	a.canvasNoteChanged(a.notes.active, "打开页面前")
+	a.noteSessionChanged(a.notes.active, "打开页面前")
 	a.openWorkspace(allPictures)
 	if a.notes.active != nil {
 		t.Fatal("the editor survived leaving the canvas")
@@ -290,7 +290,7 @@ func TestCanvasNoteWaitsForNewNodeAndRetriesDraft(t *testing.T) {
 	}
 	a.insertCanvasNote(Point{80, 90})
 	edit := a.notes.active
-	a.canvasNoteChanged(edit, "新便签")
+	a.noteSessionChanged(edit, "新便签")
 	a.commitCanvasNote()
 	if edit.newRevision == 0 || edit.writing || len(e.undo) != 1 || e.undo[0].Label != "新建" {
 		t.Fatal("draft bypassed the first canvas save")
@@ -321,7 +321,7 @@ func TestCanvasNoteReopeningRetriesFailedNewNodeSave(t *testing.T) {
 	}
 	a.insertCanvasNote(Point{80, 90})
 	edit := a.notes.active
-	a.canvasNoteChanged(edit, "等候保存")
+	a.noteSessionChanged(edit, "等候保存")
 	a.commitCanvasNote()
 	f.wait(t, nil, func() bool { return edit.err != nil })
 	if edit.newRevision == 0 || edit.writing {

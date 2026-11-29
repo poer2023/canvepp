@@ -38,6 +38,10 @@ type EditorOptions struct {
 	OnChange func(markdown string)
 	// OnCommit runs once per focus session, even if the content did not change.
 	OnCommit func(reason CommitReason)
+	// KeepEditing keeps the caret focused after the commit shortcut.
+	KeepEditing bool
+	// OnTab moves focus when Tab cannot indent or outdent the current block.
+	OnTab func(backwards bool)
 	// OnEditLink asks the host to supply a destination. Applying "" removes
 	// the link. Apply on the UI thread while the session and selection match.
 	OnEditLink func(current string, apply func(destination string))
@@ -52,6 +56,7 @@ type Editor struct {
 	history       notedoc.History
 	sink          ui.TextSinkHandle
 	focused       bool
+	locked        bool
 	session       uint64
 	redraw        func()
 	markdown      string
@@ -131,14 +136,46 @@ func (e *Editor) MarkCommitted(markdown string) {
 }
 
 // Focus focuses the current view, or requests focus on its first mount.
-func (e *Editor) Focus() { e.sink.Focus() }
+func (e *Editor) Focus() {
+	if !e.locked {
+		e.sink.Focus()
+	}
+}
+
+// Blur ends the current focus session and releases the native text sink.
+func (e *Editor) Blur() {
+	e.sink.Blur()
+	e.finish(CommitBlur)
+}
+
+// SetLocked pauses input while the host is closing or waiting for a save.
+func (e *Editor) SetLocked(locked bool) {
+	e.locked = locked
+	if locked {
+		e.sink.Blur()
+	}
+}
+
+// Reload replaces the editor contents after a change in the owning canvas.
+func (e *Editor) Reload(markdown string) {
+	e.state = notedoc.NewState(notedoc.Parse(markdown)).Move(notedoc.DocumentEnd, false)
+	e.history = notedoc.History{}
+	e.marked, e.drag = "", nil
+	e.upstream, e.hasGoalX, e.reveal = false, false, true
+	e.markdownValid, e.plainValid, e.baselineValid = false, false, false
+	e.baseline = e.state.Doc
+	e.session++
+	if e.redraw != nil {
+		e.redraw()
+	}
+}
 
 // Undo and Redo consume the corresponding host editing-menu actions.
 func (e *Editor) Undo() { e.changeHistory(false) }
 func (e *Editor) Redo() { e.changeHistory(true) }
 
 func (e *Editor) changeHistory(redo bool) {
-	if e.marked == "" {
+	if !e.locked && e.marked == "" {
 		e.undo(redo)
 		if e.redraw != nil {
 			e.redraw()
@@ -223,10 +260,12 @@ func (e *Editor) finish(reason CommitReason) {
 	if !e.focused {
 		return
 	}
-	e.focused, e.marked, e.drag, e.hasGoalX = false, "", nil, false
 	e.history.BreakGroup()
-	if reason != CommitBlur {
-		e.sink.Blur()
+	if reason != CommitShortcut || !e.options.KeepEditing {
+		e.focused, e.marked, e.drag, e.hasGoalX = false, "", nil, false
+		if reason != CommitBlur {
+			e.sink.Blur()
+		}
 	}
 	if fn := e.options.OnCommit; fn != nil {
 		fn(reason)
