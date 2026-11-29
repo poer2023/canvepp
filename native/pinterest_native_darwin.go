@@ -34,6 +34,7 @@ type pinterestNative struct {
 	context *core.NativeContext
 	handle  cgo.Handle
 	host    C.uintptr_t
+	started bool
 }
 
 func newPinterestNative(context *core.NativeContext) core.NativeComponent {
@@ -51,7 +52,10 @@ func newPinterestNative(context *core.NativeContext) core.NativeComponent {
 
 func (v *pinterestNative) View() any { return uintptr(C.canveppPinterestView(v.host)) }
 func (v *pinterestNative) SetProp(name string, value any) {
-	if name == "start" {
+	// Subsequent start values are for the next mount. Loading them in the
+	// current view would interrupt WebKit's own redirects and form navigation.
+	if name == "start" && !v.started {
+		v.started = true
 		raw, _ := value.(string)
 		if !pinterestURL(raw) {
 			raw = pinterestHome
@@ -80,10 +84,13 @@ func canveppPinterestAllow(handle C.uintptr_t, source, destination *C.char, user
 	from, to := C.GoString(source), C.GoString(destination)
 	click := user != 0
 	if pinterestLoginNavigation(from, to, popup != 0) {
-		v.context.Emit("login", click)
+		v.context.Emit("login-blocked", nil)
 		return 0
 	}
 	if pinterestURL(to) {
+		if popup != 0 && !pinterestPopupInPlace(from, to, click) {
+			return 0
+		}
 		return 1
 	}
 	if _, ok := pinFromNavigation(from, to, click); ok {

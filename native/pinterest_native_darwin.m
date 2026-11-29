@@ -32,18 +32,23 @@ extern void canveppPinterestEvent(uintptr_t, const char *, const char *, int, in
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action
    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
-    if (action.targetFrame && !action.targetFrame.isMainFrame) {
+    if (!action.targetFrame) {
+        // The UI delegate handles new windows once, including script popups.
+        decide(WKNavigationActionPolicyAllow);
+        return;
+    }
+    if (!action.targetFrame.isMainFrame) {
         NSString *scheme = action.request.URL.scheme.lowercaseString;
         BOOL safe = [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"about"];
         decide(safe ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
         return;
     }
-    decide([self allow:action popup:!action.targetFrame] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+    decide([self allow:action popup:NO] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
 }
 
 - (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)config
     forNavigationAction:(WKNavigationAction *)action windowFeatures:(WKWindowFeatures *)features {
-    if ([self allow:action popup:YES] && action.navigationType == WKNavigationTypeLinkActivated)
+    if ([self allow:action popup:YES])
         [webView loadRequest:action.request];
     return nil;
 }
@@ -76,6 +81,8 @@ uintptr_t canveppNewPinterest(uintptr_t token, const char *script, int persisten
                 NSUUID *identifier = [[NSUUID alloc] initWithUUIDString:@"0daaea65-2747-8a4e-8a7c-3b820c5b0242"];
                 config.websiteDataStore = [WKWebsiteDataStore dataStoreForIdentifier:identifier];
                 [identifier release];
+            } else {
+                config.websiteDataStore = WKWebsiteDataStore.defaultDataStore;
             }
         }
         WKContentWorld *world = [WKContentWorld worldWithName:@"CanveppPinterestImport"];

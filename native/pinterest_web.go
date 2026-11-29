@@ -28,9 +28,10 @@ type pinterestWeb struct {
 	browser       *pinterestBrowser
 	native        core.Ref
 	back, forward bool
-	nextURL       string
+	startURL      string
 	currentURL    string
 	loadError     string
+	loginBlocked  bool
 	pending       *Editor
 	at            Point
 }
@@ -93,32 +94,45 @@ func pinterestLoginNavigation(current, target string, popup bool) bool {
 	}
 	if popup && (target == "" || target == "about:blank") {
 		u, _ := url.Parse(current)
-		return strings.Trim(u.Path, "/") == "login"
+		return u.Path == "" || u.Path == "/" || onPinterestLoginPage(current)
 	}
 	if !safeExternalPage(target) {
 		return false
 	}
 	u, _ := url.Parse(target)
-	if strings.EqualFold(u.Hostname(), "accounts.google.com") {
+	switch strings.ToLower(u.Hostname()) {
+	case "accounts.google.com", "access.line.me":
 		return true
 	}
 	if pinterestURL(target) {
-		path := strings.TrimRight(u.Path, "/")
-		return path == "/connect/google" || strings.HasPrefix(path, "/connect/google/")
+		if path, ok := strings.CutPrefix(u.Path, "/connect/"); ok {
+			provider, _, _ := strings.Cut(path, "/")
+			return provider == "google" || provider == "line"
+		}
 	}
 	return false
 }
 
-func (a *desktop) handlePinterestGoogleNavigation(userInitiated bool) {
-	if !userInitiated {
-		return
+func pinterestPopupInPlace(current, target string, link bool) bool {
+	return pinterestURL(current) && pinterestURL(target) &&
+		(link || onPinterestLoginPage(current) || onPinterestLoginPage(target))
+}
+
+func (b *pinterestWeb) beginLogin() {
+	b.loginBlocked = false
+	b.startURL = pinterestSavedLoginURL
+	b.native.Command("load", b.startURL)
+}
+
+func (b *pinterestWeb) navigated(state pinterestNavigation) {
+	if b.currentURL != state.url {
+		b.loginBlocked = false
 	}
-	a.publish(func() {
-		m := a.materials
-		if !a.closing && a.dockVisible() && a.dock.active == dockPinterest && m != nil && !m.showNativePins {
-			a.openPinterestInBrowser(pinterestSavedLoginURL)
-		}
-	})
+	b.currentURL, b.back, b.forward = state.url, state.back, state.forward
+	b.loadError = ""
+	if b.startURL == pinterestSavedLoginURL && pinterestURL(state.url) && !onPinterestLoginPage(state.url) {
+		b.startURL = pinterestSavedPage
+	}
 }
 
 func (a *desktop) openPinterestInBrowser(raw string) {
@@ -131,9 +145,7 @@ func (a *desktop) pinterestSiteLogin() {
 	a.setPinterestView(false)
 	a.initPinterestWeb()
 	if pinterestEmbeddedAvailable() {
-		b := a.materials.web
-		b.nextURL = pinterestSavedLoginURL
-		b.native.Command("load", b.nextURL)
+		a.materials.web.beginLogin()
 		a.invalidateMaterials()
 		return
 	}
@@ -187,31 +199,30 @@ func (a *desktop) embeddedPinterest(c *ui.Context) {
 		}), !validPinPage(b.currentURL) || b.pending != nil || a.editor == nil)
 		iconButton(c, "external", "在本机浏览器打开 Pinterest", func() {
 			raw := pinterestHome
-			if onPinterestLoginPage(b.currentURL) {
-				raw = pinterestSavedLoginURL
-			} else if pinterestURL(b.currentURL) {
+			if pinterestURL(b.currentURL) && !onPinterestLoginPage(b.currentURL) {
 				raw = b.currentURL
 			}
 			a.openPinterestInBrowser(raw)
-		})
+		}, "在本机浏览器打开 Pinterest · 素材栏需单独登录")
 	})
 	if b.loadError != "" {
 		ui.Text(c, b.loadError).FontSize(12).TextColor(c.Theme().TextMuted).Padding(6, 22)
+	} else if b.loginBlocked {
+		ui.Text(c, "请在素材栏使用 Pinterest 邮箱或二维码登录。").
+			FontSize(12).TextColor(c.Theme().TextMuted).Padding(6, 22).FillWidth()
 	}
 	ui.Native(c.Key("pinterest-web-content"), core.Native{
 		Component: pinterestComponent, Label: "Pinterest 网页内容", Ref: &b.native,
-		Props: map[string]any{"start": b.nextURL},
+		Props: map[string]any{"start": b.startURL},
 		OnEvent: func(name string, value any) {
 			switch name {
 			case "navigation":
-				state := value.(pinterestNavigation)
-				b.currentURL, b.back, b.forward = state.url, state.back, state.forward
-				b.loadError = ""
+				b.navigated(value.(pinterestNavigation))
 			case "load-error":
 				b.loadError = "Pinterest 暂时无法加载，请刷新重试"
 				b.pending = nil
-			case "login":
-				a.handlePinterestGoogleNavigation(value.(bool))
+			case "login-blocked":
+				b.loginBlocked = true
 			case "import":
 				link := value.(pinterestLink)
 				if pin, ok := pinFromNavigation(link.current, link.target, link.user); ok &&
