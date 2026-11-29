@@ -33,7 +33,11 @@ func (l *Layout) CompositionRect(offset int) (ui.Rect, bool) {
 }
 
 func (l *Layout) insertionRect(block placement, index, offset int) ui.Rect {
-	return ui.Rect{X: block.rows[index].xForOffset(offset), Y: block.rowY(index), W: l.caretWidth, H: block.lineHeight}
+	x := block.rows[index].xForOffset(offset)
+	if block.image && offset == 1 {
+		x = max(block.rows[0].stops[0].x, x-l.caretWidth)
+	}
+	return ui.Rect{X: x, Y: block.rowY(index), W: l.caretWidth, H: block.lineHeight}
 }
 
 func (l *Layout) locate(caret Caret) (placement, int, int) {
@@ -159,6 +163,12 @@ func (l *Layout) selectionRectsBetween(sel notedoc.Selection, first, endBlock in
 		if i == end.Block {
 			to = block.visibleOffset(end.Offset)
 		}
+		if block.image {
+			if from < to && block.rowY(1) > top && block.y < bottom {
+				draw(block.imageRect())
+			}
+			continue
+		}
 		firstRow, endRow := block.visibleRows(top, bottom)
 		for j := max(firstRow, block.rowFor(from, false)); j < endRow; j++ {
 			row := block.rows[j]
@@ -199,6 +209,54 @@ func (l *Layout) LinkAt(point ui.Point) string {
 		}
 	}
 	return ""
+}
+
+// FileLinkAt returns the stored file ID under point, including over the
+// file icon, or an empty string.
+func (l *Layout) FileLinkAt(point ui.Point) string {
+	return notedoc.FileRefID(l.LinkAt(point))
+}
+
+// ImageRect returns the picture bounds of the indexed block.
+func (l *Layout) ImageRect(block int) (ui.Rect, bool) {
+	if block < 0 || block >= len(l.blocks) || !l.blocks[block].image {
+		return ui.Rect{}, false
+	}
+	return l.blocks[block].imageRect(), true
+}
+
+func (b placement) imageRect() ui.Rect {
+	stops := b.rows[0].stops
+	return ui.Rect{X: stops[0].x, Y: b.y, W: stops[1].x - stops[0].x, H: b.lineHeight}
+}
+
+// ImageAt returns the picture block whose bounds contain point.
+func (l *Layout) ImageAt(point ui.Point) (int, bool) {
+	i, _ := l.rowAt(point.Y)
+	if rect, ok := l.ImageRect(i); ok && contains(rect, point) {
+		return i, true
+	}
+	return 0, false
+}
+
+// ImageResizeHandle returns the bottom-right hit region inside the picture.
+func (l *Layout) ImageResizeHandle(block int) (ui.Rect, bool) {
+	rect, ok := l.ImageRect(block)
+	if !ok || rect.W <= 0 {
+		return ui.Rect{}, false
+	}
+	const handleSize = 14
+	w, h := min(handleSize, rect.W), min(handleSize, rect.H)
+	return ui.Rect{X: rect.X + rect.W - w, Y: rect.Y + rect.H - h, W: w, H: h}, true
+}
+
+// ImageResizeAt returns the picture block whose resize region contains point.
+func (l *Layout) ImageResizeAt(point ui.Point) (int, bool) {
+	i, _ := l.rowAt(point.Y)
+	if rect, ok := l.ImageResizeHandle(i); ok && contains(rect, point) {
+		return i, true
+	}
+	return 0, false
 }
 
 func contains(rect ui.Rect, point ui.Point) bool {

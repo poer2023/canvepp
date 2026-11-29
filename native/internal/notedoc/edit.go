@@ -13,9 +13,10 @@ type State struct {
 }
 
 type typingStyle struct {
-	marks Marks
-	link  string
-	set   bool
+	marks     Marks
+	link      string
+	highlight Highlight
+	set       bool
 }
 
 // NewState starts at the beginning of a normalized copy of doc. The zero
@@ -50,7 +51,11 @@ func (s State) snap(pos Pos, forward bool) Pos {
 	}
 	blocks := s.Doc.Blocks
 	if pos.Block >= len(blocks) {
-		return Pos{len(blocks) - 1, blocks[len(blocks)-1].byteLen()}
+		return Pos{len(blocks) - 1, blocks[len(blocks)-1].positionLen()}
+	}
+	if blocks[pos.Block].Kind == Image {
+		pos.Offset = min(1, max(0, pos.Offset))
+		return pos
 	}
 	start, end := graphemeBounds(blocks[pos.Block].PlainText(), pos.Offset)
 	pos.Offset = start
@@ -95,7 +100,7 @@ func joinRuns(left Block, end int, content []Run, right Block, start int) []Run 
 	for _, run := range content {
 		runs = appendRun(runs, run)
 	}
-	return appendRange(runs, right, start, right.byteLen())
+	return appendRange(runs, right, start, right.positionLen())
 }
 
 // replace splices the fragment into the range and puts the caret directly
@@ -103,12 +108,15 @@ func joinRuns(left Block, end int, content []Run, right Block, start int) []Run 
 // of replace. Its Run slices are read-only.
 func (s State) replace(start, end Pos, fragment []Block, adoptKind bool) State {
 	left, right := s.Doc.Blocks[start.Block], s.Doc.Blocks[end.Block]
+	if left.Kind == Image || right.Kind == Image || fragment[0].Kind == Image || fragment[len(fragment)-1].Kind == Image {
+		return s.replaceImages(start, end, fragment, adoptKind)
+	}
 	first := left
 	if adoptKind && start.Offset == 0 && left.Kind == Paragraph && fragment[0].Kind != Paragraph {
 		first = fragment[0]
 	}
 	last := len(fragment) - 1
-	at := Pos{start.Block + last, fragment[last].byteLen()}
+	at := Pos{start.Block + last, fragment[last].positionLen()}
 	if last == 0 {
 		first.Runs = joinRuns(left, start.Offset, fragment[0].Runs, right, end.Offset)
 		at.Offset += start.Offset
@@ -125,12 +133,18 @@ func (s State) replace(start, end Pos, fragment []Block, adoptKind bool) State {
 // With a selection, the style is taken from its first selected character.
 func (s State) InlineStyle() (Marks, string) {
 	s = s.ready()
-	return s.inlineStyle()
+	style := s.inlineStyle()
+	return style.marks, style.link
 }
 
-func (s State) inlineStyle() (Marks, string) {
+// InlineHighlight is the background color that would apply to typed text.
+func (s State) InlineHighlight() Highlight {
+	return s.ready().inlineStyle().highlight
+}
+
+func (s State) inlineStyle() typingStyle {
 	if s.Sel.Collapsed() && s.pending.set {
-		return s.pending.marks, s.pending.link
+		return s.pending
 	}
 	block := s.Doc.Blocks[s.Sel.Head.Block]
 	offset := s.Sel.Head.Offset
@@ -140,11 +154,11 @@ func (s State) inlineStyle() (Marks, string) {
 	}
 	for _, run := range block.Runs {
 		if offset <= len(run.Text) {
-			return run.Marks, run.Link
+			return typingStyle{marks: run.Marks, link: run.Link, highlight: run.Highlight, set: true}
 		}
 		offset -= len(run.Text)
 	}
-	return 0, ""
+	return typingStyle{set: true}
 }
 
 // InsertText replaces the selection with typed text. Line breaks split
@@ -155,11 +169,11 @@ func (s State) InsertText(text string) State {
 		return s
 	}
 	lines := strings.Split(normalizeNewlines(text), "\n")
-	marks, link := s.inlineStyle()
+	style := s.inlineStyle()
 	blocks := make([]Block, len(lines))
 	for i, line := range lines {
 		if line != "" {
-			blocks[i].Runs = []Run{{Text: line, Marks: marks, Link: link}}
+			blocks[i].Runs = []Run{{Text: line, Marks: style.marks, Link: style.link, Highlight: style.highlight}}
 		}
 	}
 	start, end := s.Sel.Ordered()
@@ -197,7 +211,7 @@ func (s State) applyTypedPrefix() State {
 		return s
 	}
 	next := blockStyle(kind, level, false)
-	next.Runs = appendRange(nil, block, pos.Offset, block.byteLen())
+	next.Runs = appendRange(nil, block, pos.Offset, block.positionLen())
 	s.Doc = s.Doc.replaceBlocks(pos.Block, pos.Block+1, []Block{next})
 	return s.placeCaret(Pos{pos.Block, 0}, false)
 }
@@ -209,6 +223,9 @@ func (s State) DeleteSelection() State {
 		return s
 	}
 	start, end := s.Sel.Ordered()
+	if start.Block == end.Block && s.Doc.Blocks[start.Block].Kind == Image {
+		return s.DeleteImage(start.Block)
+	}
 	return s.replace(start, end, []Block{{}}, false)
 }
 
@@ -221,10 +238,16 @@ func (s State) DeleteBackward() State {
 	}
 	pos := s.Sel.Head
 	block := s.Doc.Blocks[pos.Block]
+	if block.Kind == Image {
+		return s.selectImage(pos.Block)
+	}
 	if pos.Offset == 0 && block.Kind != Paragraph {
 		return s.SetBlockKind(Paragraph, 0)
 	}
 	start := s.moveHead(pos, GraphemeLeft)
+	if s.Doc.Blocks[start.Block].Kind == Image {
+		return s.selectImage(start.Block)
+	}
 	if start == pos {
 		return s
 	}
@@ -239,7 +262,13 @@ func (s State) DeleteForward() State {
 		return s.DeleteSelection()
 	}
 	start := s.Sel.Head
+	if s.Doc.Blocks[start.Block].Kind == Image {
+		return s.selectImage(start.Block)
+	}
 	end := s.moveHead(start, GraphemeRight)
+	if s.Doc.Blocks[end.Block].Kind == Image {
+		return s.selectImage(end.Block)
+	}
 	if end == start {
 		return s
 	}
@@ -254,7 +283,10 @@ func (s State) MergeWithNext() State {
 	if i+1 == len(s.Doc.Blocks) {
 		return s
 	}
-	start := Pos{i, s.Doc.Blocks[i].byteLen()}
+	if s.Doc.Blocks[i].Kind == Image || s.Doc.Blocks[i+1].Kind == Image {
+		return s
+	}
+	start := Pos{i, s.Doc.Blocks[i].positionLen()}
 	return s.replace(start, Pos{i + 1, 0}, []Block{{}}, false)
 }
 
@@ -264,7 +296,12 @@ func (s State) Enter() State {
 	s = s.DeleteSelection()
 	pos := s.Sel.Head
 	block := s.Doc.Blocks[pos.Block]
-	size := block.byteLen()
+	size := block.positionLen()
+	if block.Kind == Image {
+		i := pos.Block + pos.Offset
+		s.Doc = s.Doc.replaceBlocks(i, i, []Block{{}})
+		return s.WithSelection(caret(Pos{Block: i}))
+	}
 	if size == 0 && block.Kind.isList() {
 		return s.SetBlockKind(Paragraph, 0)
 	}
@@ -287,9 +324,15 @@ func (s State) SelectedDoc() Doc {
 	if start.Block == end.Block {
 		blocks[0].Runs = appendRange(nil, blocks[0], start.Offset, end.Offset)
 	} else {
-		blocks[0].Runs = appendRange(nil, blocks[0], start.Offset, blocks[0].byteLen())
+		blocks[0].Runs = appendRange(nil, blocks[0], start.Offset, blocks[0].positionLen())
 		last := len(blocks) - 1
 		blocks[last].Runs = appendRange(nil, blocks[last], 0, end.Offset)
+		if blocks[0].Kind == Image && start.Offset == 1 {
+			blocks[0] = Block{}
+		}
+		if blocks[last].Kind == Image && end.Offset == 0 {
+			blocks[last] = Block{}
+		}
 	}
 	return Doc{Blocks: blocks}
 }

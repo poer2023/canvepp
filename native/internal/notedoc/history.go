@@ -69,7 +69,7 @@ func adjacentInsertion(before, after State) bool {
 	}
 	if len(before.Doc.Blocks) == 0 {
 		return start == (Pos{}) && len(after.Doc.Blocks) == 1 &&
-			after.Doc.Blocks[0].Kind == Paragraph && after.Doc.Blocks[0].byteLen() == end.Offset
+			after.Doc.Blocks[0].Kind == Paragraph && after.Doc.Blocks[0].positionLen() == end.Offset
 	}
 	if len(before.Doc.Blocks) != len(after.Doc.Blocks) ||
 		start.Block < 0 || start.Block >= len(before.Doc.Blocks) {
@@ -77,7 +77,7 @@ func adjacentInsertion(before, after State) bool {
 	}
 	old, next := before.Doc.Blocks[start.Block], after.Doc.Blocks[end.Block]
 	return old.Kind == next.Kind && old.Level == next.Level &&
-		next.byteLen()-old.byteLen() == end.Offset-start.Offset
+		next.positionLen()-old.positionLen() == end.Offset-start.Offset
 }
 
 func sameDocument(a, b Doc) bool {

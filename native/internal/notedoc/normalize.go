@@ -20,7 +20,7 @@ func blockStyle(kind BlockKind, level int, checked bool) Block {
 }
 
 func sameStyle(a, b Run) bool {
-	return a.Marks == b.Marks && a.Link == b.Link
+	return a.Marks == b.Marks && a.Link == b.Link && a.Highlight == b.Highlight
 }
 
 // appendRun owns dst. Text is immutable and shared with the original runs
@@ -81,6 +81,11 @@ func (b *runBuilder) take() []Run {
 func (d Doc) Normalize() Doc {
 	blocks := make([]Block, 0, max(1, len(d.Blocks)))
 	for _, src := range d.Blocks {
+		if src.Kind == Image && src.Image != nil && imageSource.MatchString(src.Image.Src) {
+			image := normalizeImage(*src.Image)
+			blocks = append(blocks, Block{Kind: Image, Image: &image})
+			continue
+		}
 		style := blockStyle(src.Kind, src.Level, src.Checked)
 		var runs runBuilder
 		afterCR := false
@@ -89,6 +94,8 @@ func (d Doc) Normalize() Doc {
 				continue
 			}
 			run.Marks &= allMarks
+			run.Highlight = normalizeHighlight(run.Highlight)
+			run.Link = normalizeLink(run.Link)
 			if afterCR && run.Text[0] == '\n' {
 				run.Text = run.Text[1:]
 			}
@@ -130,12 +137,20 @@ func (d Doc) Normalize() Doc {
 
 func (d Doc) isNormalized() bool {
 	for _, block := range d.Blocks {
+		if block.Kind == Image {
+			if block.Image == nil || block.Level != 0 || block.Checked || block.Runs != nil ||
+				!imageSource.MatchString(block.Image.Src) || normalizeImage(*block.Image) != *block.Image {
+				return false
+			}
+			continue
+		}
 		style := blockStyle(block.Kind, block.Level, block.Checked)
-		if block.Kind != style.Kind || block.Level != style.Level || block.Checked != style.Checked {
+		if block.Kind != style.Kind || block.Level != style.Level || block.Checked != style.Checked || block.Image != nil {
 			return false
 		}
 		for i, run := range block.Runs {
 			if run.Text == "" || run.Marks&^allMarks != 0 || strings.ContainsAny(run.Text, "\r\n") ||
+				normalizeHighlight(run.Highlight) != run.Highlight || normalizeLink(run.Link) != run.Link ||
 				i > 0 && sameStyle(block.Runs[i-1], run) {
 				return false
 			}
@@ -146,6 +161,9 @@ func (d Doc) isNormalized() bool {
 
 // PlainText returns the text of the block without markers.
 func (b Block) PlainText() string {
+	if b.Kind == Image && b.Image != nil {
+		return b.Image.Alt
+	}
 	switch len(b.Runs) {
 	case 0:
 		return ""
@@ -153,14 +171,17 @@ func (b Block) PlainText() string {
 		return b.Runs[0].Text
 	}
 	var text strings.Builder
-	text.Grow(b.byteLen())
+	text.Grow(b.positionLen())
 	for _, run := range b.Runs {
 		text.WriteString(run.Text)
 	}
 	return text.String()
 }
 
-func (b Block) byteLen() int {
+func (b Block) positionLen() int {
+	if b.Kind == Image {
+		return 1
+	}
 	n := 0
 	for _, run := range b.Runs {
 		n += len(run.Text)
@@ -174,6 +195,10 @@ func (d Doc) PlainText() string {
 	for i, block := range d.Blocks {
 		if i > 0 {
 			text.WriteByte('\n')
+		}
+		if block.Kind == Image && block.Image != nil {
+			text.WriteString(block.Image.Alt)
+			continue
 		}
 		for _, run := range block.Runs {
 			text.WriteString(run.Text)

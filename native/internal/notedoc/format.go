@@ -9,13 +9,12 @@ func (s State) ToggleMark(marks Marks) State {
 		return s
 	}
 	if s.Sel.Collapsed() {
-		active, link := s.inlineStyle()
-		if active&marks == marks {
-			active &^= marks
+		s.pending = s.inlineStyle()
+		if s.pending.marks&marks == marks {
+			s.pending.marks &^= marks
 		} else {
-			active |= marks
+			s.pending.marks |= marks
 		}
-		s.pending = typingStyle{marks: active, link: link, set: true}
 		return s
 	}
 
@@ -51,13 +50,14 @@ func (s State) ToggleMark(marks Marks) State {
 // adjacent link, if any, or sets the link for subsequent typing.
 func (s State) SetLink(link string) State {
 	s = s.ready()
+	link = normalizeLink(link)
 	start, end := s.Sel.Ordered()
 	if start == end {
 		var ok bool
 		start, end, ok = s.linkRange(start)
 		if !ok {
-			marks, _ := s.inlineStyle()
-			s.pending = typingStyle{marks: marks, link: link, set: true}
+			s.pending = s.inlineStyle()
+			s.pending.link = link
 			return s
 		}
 		if s.pending.set {
@@ -93,7 +93,7 @@ func (s State) linkRange(pos Pos) (start, end Pos, ok bool) {
 }
 
 func blockRange(block Block, i int, start, end Pos) (from, to int) {
-	to = block.byteLen()
+	to = block.positionLen()
 	if i == start.Block {
 		from = start.Offset
 	}
@@ -209,6 +209,9 @@ func (s State) changeBlockStyles(change func(Block) Block) State {
 	var blocks []Block
 	for i := start.Block; i <= end.Block; i++ {
 		block := s.Doc.Blocks[i]
+		if block.Kind == Image {
+			continue
+		}
 		next := change(block)
 		if block.Kind == next.Kind && block.Level == next.Level && block.Checked == next.Checked {
 			continue

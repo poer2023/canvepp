@@ -6,8 +6,8 @@ import (
 	"unicode/utf8"
 )
 
-const inlinePunctuation = "\\*`~[]"
-const externalPunctuation = inlinePunctuation + "_&<>!|#-+={}.)"
+const inlinePunctuation = "\\*`~[]=<"
+const externalPunctuation = inlinePunctuation + "_&>!|#-+{}.)"
 
 // Parse reads the note's line-oriented Markdown. Unrecognized syntax is kept
 // as text. Inline marks can overlap and link labels can contain marks.
@@ -15,8 +15,12 @@ func Parse(markdown string) Doc {
 	lines := strings.Split(normalizeNewlines(markdown), "\n")
 	blocks := make([]Block, len(lines))
 	for i, line := range lines {
+		if image := parseImage(line); image != nil {
+			blocks[i] = Block{Kind: Image, Image: image}
+			continue
+		}
 		block, prefix, _ := blockPrefix(line)
-		block.Runs = parseInline(line[prefix:], true)
+		block.Runs = parseInline(line[prefix:], true, false)
 		blocks[i] = block
 	}
 	return Doc{Blocks: blocks}
@@ -50,21 +54,28 @@ func blockPrefix(line string) (block Block, length, escape int) {
 }
 
 type inlinePart struct {
-	text   string
-	marks  Marks
-	paired Marks
-	runs   []Run
+	text             string
+	marks            Marks
+	paired           Marks
+	runs             []Run
+	highlight        Highlight
+	highlightClosing bool
+	highlightPaired  bool
 }
 
-func parseInline(line string, links bool) []Run {
+func parseInline(line string, links, fileLabel bool) []Run {
 	if line == "" {
 		return nil
 	}
 	if !strings.ContainsAny(line, inlinePunctuation) {
+		if fileLabel {
+			line = richTextEntities.Replace(line)
+		}
 		return []Run{{Text: line}}
 	}
 
 	var parts []inlinePart
+	var highlights []int
 	var parentheses map[int]int
 	for i := 0; i < len(line); {
 		n := strings.IndexAny(line[i:], inlinePunctuation)
@@ -98,6 +109,29 @@ func parseInline(line string, links bool) []Run {
 			parts = append(parts, inlinePart{text: line[i:end], marks: marks})
 			i = end
 			continue
+		case '=', '<':
+			if value, size, closing := highlightToken(line[i:]); size != 0 {
+				part := inlinePart{text: line[i : i+size], highlight: value, highlightClosing: closing}
+				// Balance the two delimiter forms independently. Adjacent
+				// equals signs alone remain literal.
+				if n := len(highlights); n > 0 {
+					open := highlights[n-1]
+					short := part.text == "==" && parts[open].text == "=="
+					if short || (closing && parts[open].text != "==") {
+						highlights = highlights[:n-1]
+						if !short || open+1 < len(parts) {
+							parts[open].highlightPaired = true
+							part.highlightClosing, part.highlightPaired = true, true
+						}
+					}
+				}
+				if !closing && !part.highlightPaired {
+					highlights = append(highlights, len(parts))
+				}
+				parts = append(parts, part)
+				i += size
+				continue
+			}
 		case '`':
 			if end := codeEnd(line, i+1); end >= 0 {
 				if end == i+1 {
@@ -117,8 +151,8 @@ func parseInline(line string, links bool) []Run {
 						parentheses = matchParentheses(line)
 					}
 					if end := parentheses[labelEnd+1]; end > labelEnd+2 {
-						link := unescapeInline(line[labelEnd+2:end], true)
-						runs := parseInline(line[i+1:labelEnd], false)
+						link := normalizeLink(unescapeInline(line[labelEnd+2:end], true))
+						runs := parseInline(line[i+1:labelEnd], false, FileRefID(link) != "")
 						for j := range runs {
 							runs[j].Link = link
 						}
@@ -153,10 +187,29 @@ func parseInline(line string, links bool) []Run {
 
 	var out runBuilder
 	var active Marks
+	var colors []Highlight
 	for _, part := range parts {
+		if part.highlightPaired {
+			if part.highlightClosing {
+				colors = colors[:len(colors)-1]
+			} else {
+				colors = append(colors, part.highlight)
+			}
+			continue
+		}
+		var highlight Highlight
+		if len(colors) > 0 {
+			highlight = colors[len(colors)-1]
+		}
 		if part.runs != nil {
 			for _, run := range part.runs {
 				run.Marks |= active
+				if run.Highlight == NoHighlight {
+					run.Highlight = highlight
+					if highlight != NoHighlight && run.Marks&Code == 0 && run.Link != "" && FileRefID(run.Link) == "" {
+						run.Text = richTextEntities.Replace(run.Text)
+					}
+				}
 				out.append(run)
 			}
 			continue
@@ -174,7 +227,10 @@ func parseInline(line string, links bool) []Run {
 				part.text = ""
 			}
 		}
-		out.append(Run{Text: part.text, Marks: active})
+		if fileLabel || highlight != NoHighlight {
+			part.text = richTextEntities.Replace(part.text)
+		}
+		out.append(Run{Text: part.text, Marks: active, Highlight: highlight})
 	}
 	return out.take()
 }
@@ -293,6 +349,10 @@ func (d Doc) markdown(external bool) string {
 			}
 		}
 		switch block.Kind {
+		case Image:
+			listIndent = "  "
+			writeImage(&out, *block.Image)
+			continue
 		case Heading:
 			listIndent = "  "
 			out.WriteString("###"[:block.Level])
@@ -326,14 +386,27 @@ func (d Doc) markdown(external bool) string {
 			for end < len(runs) && runs[end].Link == link {
 				end++
 			}
+			if external && FileRefID(link) != "" {
+				for _, run := range runs[:end] {
+					writeLiteral(&out, run.Text, externalPunctuation, -1)
+				}
+				runs = runs[end:]
+				continue
+			}
 			if link != "" {
 				out.WriteByte('[')
 			}
 			escape := -1
-			if block.Kind == Paragraph && len(runs) == len(block.Runs) && link == "" && runs[0].Marks == 0 {
+			if block.Kind == Paragraph && len(runs) == len(block.Runs) && link == "" &&
+				runs[0].Marks == 0 && runs[0].Highlight == NoHighlight {
 				_, _, escape = blockPrefix(runs[0].Text)
+				// A literal bang before a link can resemble a whole image block.
+				if first := strings.TrimLeftFunc(runs[0].Text, unicode.IsSpace); first == "!" &&
+					end == 1 && len(runs) > 1 && strings.HasPrefix(runs[1].Link, "note-asset:") {
+					escape = len(runs[0].Text) - len(first)
+				}
 			}
-			writeInline(&out, runs[:end], external, escape)
+			writeHighlighted(&out, runs[:end], external, escape)
 			if link != "" {
 				out.WriteString("](")
 				writeDestination(&out, link, external)
@@ -343,6 +416,33 @@ func (d Doc) markdown(external bool) string {
 		}
 	}
 	return out.String()
+}
+
+func writeHighlighted(out *strings.Builder, runs []Run, external bool, escape int) {
+	for len(runs) > 0 {
+		color := runs[0].Highlight
+		end := 1
+		for end < len(runs) && runs[end].Highlight == color {
+			end++
+		}
+		switch color {
+		case NoHighlight:
+		case HighlightYellow:
+			out.WriteString("==")
+		default:
+			out.WriteString(markPrefix + highlightNames[color] + markSuffix)
+		}
+		writeInline(out, runs[:end], external, escape)
+		switch color {
+		case NoHighlight:
+		case HighlightYellow:
+			out.WriteString("==")
+		default:
+			out.WriteString(markClose)
+		}
+		escape = -1
+		runs = runs[end:]
+	}
 }
 
 func writeInline(out *strings.Builder, runs []Run, external bool, escape int) {
@@ -367,11 +467,15 @@ func writeInline(out *strings.Builder, runs []Run, external bool, escape int) {
 			if i != 0 {
 				escape = -1
 			}
-			characters := inlinePunctuation
+			characters := "\\*`~[]="
 			if external {
 				characters = externalPunctuation
 			}
-			writeLiteral(out, run.Text, characters, escape)
+			text := run.Text
+			if !external && (run.Highlight != NoHighlight || FileRefID(run.Link) != "") {
+				text = richTextEscape.Replace(text)
+			}
+			writeLiteral(out, text, characters, escape)
 		}
 	}
 	writeMarkChange(out, active, 0)
@@ -463,7 +567,8 @@ func writeMarkChange(out *strings.Builder, old, next Marks) {
 func writeLiteral(out *strings.Builder, text, characters string, escape int) {
 	start := 0
 	for i := 0; i < len(text); i++ {
-		if i == escape || strings.IndexByte(characters, text[i]) >= 0 {
+		if i == escape || strings.IndexByte(characters, text[i]) >= 0 ||
+			text[i] == '<' && (strings.HasPrefix(text[i:], markPrefix) || strings.HasPrefix(text[i:], markClose)) {
 			out.WriteString(text[start:i])
 			out.WriteByte('\\')
 			start = i

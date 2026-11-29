@@ -130,10 +130,18 @@ var markdownSamples = []string{
 	"_", "\\", "  ", "\t", "\n", "\r", "\r\n", "\x00", "\x80\xff",
 }
 
-func randomMarkdownText(r *rand.Rand, maxParts int) string {
+var richMarkdownSamples = append(append([]string(nil), markdownSamples...),
+	"==", "==黄==", `<mark data-hl="rose">玫瑰</mark>`, "</mark>", "![图](note-asset:"+testImageHash+".png)",
+	"[文件](file-ref:file_a-Z_1)", "[坏链接](file-ref:../../secret)",
+	"====", "&amp; &lt; > \u2003",
+)
+
+const testImageHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func randomMarkdownText(r *rand.Rand, maxParts int, samples []string) string {
 	var text strings.Builder
 	for range r.IntN(maxParts + 1) {
-		text.WriteString(markdownSamples[r.IntN(len(markdownSamples))])
+		text.WriteString(samples[r.IntN(len(samples))])
 	}
 	return text.String()
 }
@@ -143,7 +151,7 @@ func randomDoc(r *rand.Rand, extra string) Doc {
 	for range r.IntN(7) {
 		block := Block{Kind: BlockKind(r.IntN(7)), Level: r.IntN(6) - 1, Checked: r.IntN(2) == 0}
 		for range r.IntN(9) {
-			run := Run{Text: randomMarkdownText(r, 10), Marks: Marks(r.IntN(32))}
+			run := Run{Text: randomMarkdownText(r, 10, markdownSamples), Marks: Marks(r.IntN(32))}
 			if r.IntN(4) == 0 {
 				run.Text += extra
 			}
@@ -151,7 +159,7 @@ func randomDoc(r *rand.Rand, extra string) Doc {
 			case 0:
 				run.Link = "https://example.test/a(b)\\c[d]`e"
 			case 1:
-				run.Link = randomMarkdownText(r, 4) + extra
+				run.Link = randomMarkdownText(r, 4, markdownSamples) + extra
 			}
 			block.Runs = append(block.Runs, run)
 		}
@@ -160,26 +168,60 @@ func randomDoc(r *rand.Rand, extra string) Doc {
 	return doc
 }
 
+func randomRichDoc(r *rand.Rand, extra string) Doc {
+	doc := randomDoc(r, extra)
+	for i := range doc.Blocks {
+		block := &doc.Blocks[i]
+		if block.Kind == Image {
+			block.Image = &ImageAttrs{
+				Src: testImageSource, Alt: randomMarkdownText(r, 10, richMarkdownSamples) + extra,
+				Width: r.IntN(2000) - 10, Align: ImageAlign(r.IntN(6)),
+			}
+		}
+		for j := range block.Runs {
+			run := &block.Runs[j]
+			run.Highlight = Highlight(r.IntN(9))
+			if r.IntN(3) == 0 {
+				run.Text += randomMarkdownText(r, 4, richMarkdownSamples)
+			}
+			switch r.IntN(6) {
+			case 0:
+				run.Link = "file-ref:file_a-Z_1"
+			case 1:
+				run.Link = "file-ref:" + extra
+			}
+		}
+	}
+	return doc
+}
+
 func TestMarkdownRoundTrip10000(t *testing.T) {
 	r := rand.New(rand.NewPCG(52, 229))
 	for i := range 10_000 {
-		doc := randomDoc(r, "")
-		src := randomMarkdownText(r, 60)
-		wantDoc := doc.Normalize()
-		if got := Parse(doc.Markdown()); !reflect.DeepEqual(got, wantDoc) {
-			t.Fatalf("sample %d, generated document %#v, Markdown %q: got %#v, want %#v",
-				i, doc, doc.Markdown(), got, wantDoc)
-		}
-		parsed := Parse(src)
-		if got := Parse(parsed.Markdown()); !reflect.DeepEqual(got, parsed) {
-			t.Fatalf("sample %d, source %q, Markdown %q: got %#v, want %#v",
-				i, src, parsed.Markdown(), got, parsed)
-		}
+		assertRoundTrip(t, i, randomDoc(r, ""), randomMarkdownText(r, 60, markdownSamples))
+	}
+	r = rand.New(rand.NewPCG(52, 229))
+	for i := range 10_000 {
+		assertRoundTrip(t, i, randomRichDoc(r, ""), randomMarkdownText(r, 60, richMarkdownSamples))
+	}
+}
+
+func assertRoundTrip(t *testing.T, i int, doc Doc, src string) {
+	t.Helper()
+	wantDoc := doc.Normalize()
+	if got := Parse(doc.Markdown()); !reflect.DeepEqual(got, wantDoc) {
+		t.Fatalf("sample %d, generated document %#v, Markdown %q: got %#v, want %#v",
+			i, doc, doc.Markdown(), got, wantDoc)
+	}
+	parsed := Parse(src)
+	if got := Parse(parsed.Markdown()); !reflect.DeepEqual(got, parsed) {
+		t.Fatalf("sample %d, source %q, Markdown %q: got %#v, want %#v",
+			i, src, parsed.Markdown(), got, parsed)
 	}
 }
 
 func FuzzMarkdownSource(f *testing.F) {
-	for _, seed := range append([]string{"", "before **bold *italic*** after", "- [x] [`x]y`](a(b)c)"}, markdownSamples...) {
+	for _, seed := range append([]string{"", "before **bold *italic*** after", "- [x] [`x]y`](a(b)c)"}, richMarkdownSamples...) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, src string) {
@@ -189,7 +231,7 @@ func FuzzMarkdownSource(f *testing.F) {
 }
 
 func FuzzMarkdownDocument(f *testing.F) {
-	for _, seed := range append([]string{"", "[]() `**` **a*~~x***~~ ", "` ends in `"}, markdownSamples...) {
+	for _, seed := range append([]string{"", "[]() `**` **a*~~x***~~ ", "` ends in `"}, richMarkdownSamples...) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, text string) {
@@ -198,7 +240,7 @@ func FuzzMarkdownDocument(f *testing.F) {
 		}
 		seed := sha256.Sum256([]byte(text))
 		r := rand.New(rand.NewPCG(52, binary.LittleEndian.Uint64(seed[:])))
-		doc := randomDoc(r, text)
+		doc := randomRichDoc(r, text)
 		assertDoc(t, Parse(doc.Markdown()), doc.Normalize())
 	})
 }
