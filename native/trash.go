@@ -219,11 +219,6 @@ func (s *Store) PurgeCard(project, nodeID string) (purgeResult, error) {
 	if _, err = tx.Exec("DELETE FROM canvas_trash WHERE project_id=? AND node_id=?", project, nodeID); err != nil {
 		return result, err
 	}
-	for _, table := range [...]string{"note_drafts", "note_windows"} {
-		if _, err = tx.Exec("DELETE FROM "+table+" WHERE node_id=?", nodeID); err != nil {
-			return result, err
-		}
-	}
 	if _, err = tx.Exec("INSERT INTO purged_nodes VALUES(?,?,?) ON CONFLICT(id) DO NOTHING", nodeID, project, string(encode(map[string]string{"deletedAt": timestamp()}))); err != nil {
 		return result, err
 	}

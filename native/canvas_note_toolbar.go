@@ -14,7 +14,7 @@ var canvasNoteColorLabels = [...]string{"奶油黄", "玫瑰粉", "薄荷绿", "
 func (a *desktop) selectedNoteToolbarNode() *Node {
 	if len(a.editor.Selection) == 1 {
 		for id := range a.editor.Selection {
-			if n := a.editor.Node(id); n != nil && n.isNote() && !a.isEditingCanvasNote(a.editor, id) {
+			if n := a.editor.Node(id); n != nil && n.isNote() && a.editor.visible(*n) && !a.isEditingCanvasNote(a.editor, id) {
 				return n
 			}
 		}
@@ -74,7 +74,7 @@ func (a *desktop) noteHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r 
 func (a *desktop) canvasNoteColorMenu(c *ui.Context, n *Node) (ui.Element, bool) {
 	const label = "便签颜色"
 	t := c.Theme()
-	before := noteSwatch(n.NoteColor).Name
+	before := noteSwatch(a.editor.resolvedNote(*n).NoteColor).Name
 	selected := before
 	sel := ui.SelectBase(c.Key(label), &selected)
 	if selected != before {
@@ -114,10 +114,14 @@ func (a *desktop) canvasNoteColorMenu(c *ui.Context, n *Node) (ui.Element, bool)
 }
 
 func (a *desktop) changeCanvasNoteColor(n *Node, color string) {
-	if !n.isNote() || a.isEditingCanvasNote(a.editor, n.ID) || n.NoteColor == color {
+	if !n.isNote() || !a.editor.visible(*n) || a.noteEditBusy(n.noteIdentity()) {
 		return
 	}
-	updated := *n
+	current := a.editor.resolvedNote(*n)
+	if current.NoteColor == color {
+		return
+	}
+	updated := current
 	updated.NoteColor = color
 	if err := a.editor.Edit(updated); err != nil {
 		a.message(err.Error())
@@ -133,8 +137,12 @@ func (a *desktop) changeCanvasNoteColor(n *Node, color string) {
 }
 
 func (a *desktop) canvasNotePinButton(c *ui.Context, e *Editor, id string) ui.Element {
-	if a.IsNoteWindowOpen(id) {
-		return choiceIcon(c, "note-unpin", "取消钉到桌面", true, func() { a.CloseNoteWindow(id) })
+	noteID := id
+	if n := e.Node(id); n != nil {
+		noteID = n.noteIdentity()
+	}
+	if a.IsNoteWindowOpen(noteID) {
+		return choiceIcon(c, "note-unpin", "取消钉到桌面", true, func() { a.CloseNoteWindow(noteID) })
 	}
 	return iconButton(c, "note-pin", "钉到桌面", func() {
 		if err := a.OpenNoteWindow(e, id); err != nil {

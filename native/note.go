@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -103,47 +102,5 @@ func (n *Node) setNoteBody(body string) error {
 		return err
 	}
 	n.Config.Text, n.Name = body, noteName(body)
-	return nil
-}
-
-// CommitNoteDraft takes the last persisted draft and the current node (or a new
-// note). The save queue deletes that draft only once the canvas commits.
-func (e *Editor) CommitNoteDraft(n Node, draft NoteDraft) error {
-	old := e.Node(n.ID)
-	if !n.isNote() || (old != nil && !old.isNote()) || e.Purged[n.ID] ||
-		e.Project.DeletedAt != "" || n.ID != draft.NodeID ||
-		e.Project.ID != draft.ProjectID || n.ProjectID != draft.ProjectID || draft.UpdatedAt == "" {
-		return errNoteMissing
-	}
-	if old == nil {
-		if slices.ContainsFunc(e.Trash, func(t Trash) bool { return t.Node.ID == n.ID }) {
-			return errNoteMissing
-		}
-		if len(e.Project.Graph.Nodes) >= canvasNodeLimit {
-			return errNoteCanvasFull
-		}
-	}
-	if err := n.setNoteBody(draft.Body); err != nil {
-		return err
-	}
-	c := &e.saveChanges
-	c.mu.Lock()
-	c.noteDrafts = append(c.noteDrafts, draft)
-	c.mu.Unlock()
-
-	if old == nil {
-		return e.Add([]Node{n}, nil)
-	}
-	revision := e.Project.Revision
-	if err := e.Edit(n); err != nil {
-		return err
-	}
-	if e.Project.Revision == revision {
-		// An unchanged body can still have a draft waiting to be retired.
-		e.dirty = true
-		if e.OnChange != nil {
-			e.OnChange()
-		}
-	}
 	return nil
 }

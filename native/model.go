@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -47,6 +48,7 @@ type Node struct {
 	Name           string          `json:"name"`
 	Position       Point           `json:"position"`
 	TextSize       Point           `json:"textSize,omitzero"`
+	NoteID         string          `json:"noteId,omitempty"`
 	NoteColor      string          `json:"noteColor,omitempty"`
 	NoteSize       Point           `json:"noteSize,omitzero"`
 	LegacyNoteID   string          `json:"legacyNoteId,omitempty"`
@@ -188,6 +190,7 @@ func nodeRect(n Node, assets map[string]Asset) Rect {
 
 type nodeDelta struct{ Before, After *Node }
 type command struct {
+	Note                     *NoteDelta
 	CanvasLock               *bool
 	Nodes                    []nodeDelta
 	AddedEdges, RemovedEdges []Edge
@@ -195,27 +198,30 @@ type command struct {
 	GenerationCount          int
 }
 type Editor struct {
-	Project      Project
-	Assets       map[string]Asset
-	Trash        []Trash
-	Selection    map[string]bool
-	View         Viewport
-	undo, redo   []command
-	nudgeKey     string
-	index        map[string]int
-	drag         map[string]Point
-	textLayouts  canvasTextLayouts
-	textSearch   canvasTextSearch
-	noteLayouts  map[string]*canvasNoteLayout
-	notePaintOps int
-	noteResize   canvasNoteResize
-	OnChange     func()
-	dirty        bool
-	saveError    string
-	retryingSave bool
-	Events       []Operation
-	Purged       map[string]bool
-	saveChanges  canvasSaveChanges
+	store            *Store
+	noteChanged      func(string)
+	noteHistoryError func(error)
+	Project          Project
+	Assets           map[string]Asset
+	Trash            []Trash
+	Selection        map[string]bool
+	View             Viewport
+	undo, redo       []command
+	nudgeKey         string
+	index            map[string]int
+	drag             map[string]Point
+	textLayouts      canvasTextLayouts
+	textSearch       canvasTextSearch
+	noteLayouts      map[string]*canvasNoteLayout
+	notePaintOps     int
+	noteResize       canvasNoteResize
+	OnChange         func()
+	dirty            bool
+	saveError        string
+	retryingSave     bool
+	Events           []Operation
+	Purged           map[string]bool
+	saveChanges      canvasSaveChanges
 }
 
 func newEditor(p Project, assets []Asset, trash []Trash) *Editor {
@@ -256,7 +262,7 @@ func (e *Editor) World(p Point) Point {
 func (e *Editor) Hit(p Point) string {
 	for i := len(e.Project.Graph.Nodes) - 1; i >= 0; i-- {
 		n := e.Project.Graph.Nodes[i]
-		if nodeRect(n, e.Assets).Contains(p) {
+		if e.visible(n) && nodeRect(n, e.Assets).Contains(p) {
 			return n.ID
 		}
 	}
@@ -281,11 +287,18 @@ func (e *Editor) Fit(w, h float64) {
 		l, t, r, b = 0, 0, board.Width, board.Height
 	}
 	for _, n := range e.Project.Graph.Nodes {
+		if !e.visible(n) {
+			continue
+		}
 		q := nodeRect(n, e.Assets)
 		l = math.Min(l, q.X)
 		t = math.Min(t, q.Y)
 		r = math.Max(r, q.X+q.W)
 		b = math.Max(b, q.Y+q.H)
+	}
+	if math.IsInf(l, 1) {
+		e.View = Viewport{X: 48, Y: 48, Zoom: 1}
+		return
 	}
 	z := math.Max(.05, math.Min(1, math.Min((w-96)/(r-l), (h-96)/(b-t))))
 	e.View = Viewport{(w-(r-l)*z)/2 - l*z, (h-(b-t)*z)/2 - t*z, z}
@@ -295,7 +308,7 @@ func (e *Editor) SelectRect(r Rect, add bool) {
 		clear(e.Selection)
 	}
 	for _, n := range e.Project.Graph.Nodes {
-		if r.Intersects(nodeRect(n, e.Assets)) {
+		if e.visible(n) && r.Intersects(nodeRect(n, e.Assets)) {
 			e.Selection[n.ID] = true
 		}
 	}
@@ -303,7 +316,7 @@ func (e *Editor) SelectRect(r Rect, add bool) {
 func (e *Editor) Selected() []Node {
 	out := make([]Node, 0, len(e.Selection))
 	for _, n := range e.Project.Graph.Nodes {
-		if e.Selection[n.ID] {
+		if e.Selection[n.ID] && e.visible(n) {
 			out = append(out, n)
 		}
 	}
@@ -397,10 +410,16 @@ func (e *Editor) Undo() {
 		return
 	}
 	c := e.undo[len(e.undo)-1]
+	applied, err := e.replayNoteDelta(c, false)
+	if err != nil && !errors.Is(err, errNoteConflict) {
+		return
+	}
 	e.undo[len(e.undo)-1] = command{}
 	e.undo = e.undo[:len(e.undo)-1]
 	e.apply(c, false)
-	e.recordCommand(c, "undo")
+	if applied {
+		e.recordCommand(c, "undo")
+	}
 	e.redo = append(e.redo, c)
 	e.changed()
 }
@@ -413,10 +432,16 @@ func (e *Editor) Redo() {
 		return
 	}
 	c := e.redo[len(e.redo)-1]
+	applied, err := e.replayNoteDelta(c, true)
+	if err != nil && !errors.Is(err, errNoteConflict) {
+		return
+	}
 	e.redo[len(e.redo)-1] = command{}
 	e.redo = e.redo[:len(e.redo)-1]
 	e.apply(c, true)
-	e.recordCommand(c, "redo")
+	if applied {
+		e.recordCommand(c, "redo")
+	}
 	e.pushUndo(c)
 	e.changed()
 }
@@ -461,7 +486,7 @@ func (e *Editor) apply(c command, forward bool) {
 	}
 	for _, d := range c.Nodes {
 		from, to := d.Before, d.After
-		if (from != nil && e.Purged[from.ID]) || (to != nil && e.Purged[to.ID]) {
+		if (from != nil && e.Purged[from.ID]) || (to != nil && (e.Purged[to.ID] || e.noteWasPurged(*to))) {
 			continue
 		}
 		if !forward {
@@ -553,12 +578,22 @@ func (e *Editor) AddNamed(nodes []Node, edges []Edge, label string) error {
 // replace the selection, so off-screen callers can leave the user's selection
 // alone.
 func (e *Editor) addNamed(nodes []Node, edges []Edge, label string, selectNew bool) error {
+	return e.addNoteCards(nodes, edges, label, selectNew, nil)
+}
+
+func (e *Editor) addNoteCards(nodes []Node, edges []Edge, label string, selectNew bool, copies map[string]NoteContent) error {
+	for _, n := range nodes {
+		if n.isNote() && len(e.Project.Graph.Nodes)+len(nodes) > canvasNodeLimit {
+			return errNoteCanvasFull
+		}
+	}
+	nodes, err := e.prepareNoteCards(nodes, copies)
+	if err != nil {
+		return err
+	}
 	c := command{Label: label, AddedEdges: edges}
 	for _, n := range nodes {
-		if n.isNote() {
-			if len(e.Project.Graph.Nodes)+len(nodes) > canvasNodeLimit {
-				return errNoteCanvasFull
-			}
+		if n.isNote() && n.NoteID == "" {
 			if err := n.setNoteBody(n.Config.Text); err != nil {
 				return err
 			}
@@ -602,6 +637,9 @@ func (e *Editor) Edit(n Node) error {
 	label := "修改图片"
 	switch {
 	case n.isNote():
+		if n.NoteID != "" && e.store != nil {
+			return e.editNoteCard(*old, n)
+		}
 		if err := n.setNoteBody(n.Config.Text); err != nil {
 			return err
 		}
@@ -732,16 +770,30 @@ func (e *Editor) Restore(id string) error {
 }
 
 type Clipboard struct {
-	Format    string `json:"format"`
-	ProjectID string `json:"projectId"`
-	Nodes     []Node `json:"nodes"`
-	Edges     []Edge `json:"edges"`
+	Format    string                 `json:"format"`
+	ProjectID string                 `json:"projectId"`
+	Nodes     []Node                 `json:"nodes"`
+	Edges     []Edge                 `json:"edges"`
+	Notes     map[string]NoteContent `json:"notes,omitempty"`
 }
 
 func (e *Editor) Copy() Clipboard {
 	clip := Clipboard{Format: "CANVEPP_NATIVE_V1", ProjectID: e.Project.ID, Nodes: e.Selected()}
+	selected := make(map[string]bool, len(clip.Nodes))
+	for i, n := range clip.Nodes {
+		selected[n.ID] = true
+		if n.isNote() && n.NoteID != "" && e.store != nil {
+			if note, err := e.store.Note(n.NoteID); err == nil {
+				if clip.Notes == nil {
+					clip.Notes = make(map[string]NoteContent)
+				}
+				clip.Notes[n.ID] = note.Content()
+				clip.Nodes[i] = e.resolvedNote(n)
+			}
+		}
+	}
 	for _, edge := range e.Project.Graph.Edges {
-		if e.Selection[edge.Source] && e.Selection[edge.Target] {
+		if selected[edge.Source] && selected[edge.Target] {
 			clip.Edges = append(clip.Edges, edge)
 		}
 	}
@@ -767,7 +819,18 @@ func (e *Editor) Paste(clip Clipboard, at Point) error {
 		top = math.Min(top, n.Position.Y)
 	}
 	nodes := slices.Clone(clip.Nodes)
+	copies := make(map[string]NoteContent, len(clip.Notes))
 	for i := range nodes {
+		if nodes[i].isNote() {
+			content, ok := clip.Notes[nodes[i].ID]
+			if !ok {
+				content = noteFromLegacyNode(nodes[i], "").Content()
+			}
+			copies[ids[nodes[i].ID]] = content
+			if err := validateNoteBody(content.Body); err != nil {
+				return err
+			}
+		}
 		nodes[i].ID = ids[nodes[i].ID]
 		nodes[i].ProjectID = e.Project.ID
 		nodes[i].Position = Point{at.X + nodes[i].Position.X - left, at.Y + nodes[i].Position.Y - top}
@@ -782,7 +845,7 @@ func (e *Editor) Paste(clip Clipboard, at Point) error {
 		edge.Target = ids[edge.Target]
 		edges = append(edges, edge)
 	}
-	return e.AddNamed(nodes, edges, "粘贴")
+	return e.addNoteCards(nodes, edges, "粘贴", true, copies)
 }
 func encode(v any) []byte {
 	b, err := json.Marshal(v)

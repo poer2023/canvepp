@@ -11,6 +11,7 @@ import (
 func noteStoreFixture(t *testing.T, s *Store) (*Editor, Node) {
 	t.Helper()
 	e := newEditor(Project{ID: "notes", Name: "便签画布"}, nil, nil)
+	e.store = s
 	n := newNoteNode(e.Project.ID, Point{40, 55}, "lavender")
 	n.NoteSize = Point{370, 260}
 	n.Config.Text = "# 原正文\n**保留格式**"
@@ -23,95 +24,69 @@ func noteStoreFixture(t *testing.T, s *Store) (*Editor, Node) {
 	return e, *e.Node(n.ID)
 }
 
-func TestNoteDraftCommitWaitsForSaveAndPreservesNewerDraft(t *testing.T) {
+func TestNoteDraftCommitIsAtomicAndPreservesNewerDraft(t *testing.T) {
 	s := testStore(t)
 	e, n := noteStoreFixture(t, s)
+	note := mustNote(t, s, n.NoteID)
 	saveTestSQL(t, s, `CREATE TRIGGER reject_canvas_before_note_commit BEFORE UPDATE ON projects
 		BEGIN SELECT RAISE(ABORT, 'draft changed canvas'); END`)
-	draft, err := s.SaveNoteDraft(n.ProjectID, n.ID, "# 第一次提交")
+	draft, err := s.SaveNoteDraft(n.NoteID, "# 第一次提交")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.NoteDraft(n.ProjectID, n.ID); err != nil || got != draft {
-		t.Fatalf("draft = %+v, %v", got, err)
+	if got, err := s.NoteDraft(n.NoteID); err != nil || got != draft {
+		t.Fatal(got, err)
 	}
-	assertSaved := func(want string) {
-		t.Helper()
-		projects, err := s.Projects()
-		if err != nil || len(projects) != 1 || projects[0].Graph.Nodes[0].Config.Text != want {
-			t.Fatalf("canvas has not reached the expected stored revision: %v", err)
-		}
-	}
-	assertSaved(n.Config.Text)
-	saveTestSQL(t, s, "DROP TRIGGER reject_canvas_before_note_commit")
-
-	if err := e.CommitNoteDraft(n, draft); err != nil {
-		t.Fatal(err)
-	}
-	if len(e.undo) != 2 || e.Node(n.ID).Config.Text != draft.Body {
-		t.Fatal("commit did not create one editor command")
+	if mustNote(t, s, n.NoteID) != note {
+		t.Fatal("draft modified committed content")
 	}
 	saveTestSQL(t, s, `CREATE TRIGGER reject_draft_retirement BEFORE DELETE ON note_drafts
 		BEGIN SELECT RAISE(ABORT, 'draft retirement failed'); END`)
-	snapshot := e.saveSnapshot(e.Project)
-	if err := snapshot.save(s); err == nil {
-		t.Fatal("canvas committed despite failed draft retirement")
+	if _, err := e.CommitNoteDraft(n.ID, note.Revision, draft); err == nil || mustNote(t, s, n.NoteID) != note || len(e.undo) != 1 {
+		t.Fatal("note or history changed despite failed draft retirement", err)
 	}
-	assertSaved(n.Config.Text)
-	if got, err := s.NoteDraft(n.ProjectID, n.ID); err != nil || got != draft {
-		t.Fatalf("failed save lost draft: %+v, %v", got, err)
+	if got, err := s.NoteDraft(n.NoteID); err != nil || got != draft {
+		t.Fatal("failed commit lost draft", got, err)
 	}
 	saveTestSQL(t, s, "DROP TRIGGER reject_draft_retirement")
-	newer, err := s.SaveNoteDraft(n.ProjectID, n.ID, "- [x] 第二次提交")
+	newer, err := s.SaveNoteDraft(n.NoteID, "- [x] 第二次提交")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := snapshot.save(s); err != nil {
+	next, err := e.CommitNoteDraft(n.ID, note.Revision, draft)
+	if err != nil || next.Body != draft.Body || len(e.undo) != 2 {
+		t.Fatal("older snapshot did not commit once", next, err)
+	}
+	if err = s.DeleteNoteDraft(draft); err != nil {
 		t.Fatal(err)
 	}
-	assertSaved(draft.Body)
-	if got, err := s.NoteDraft(n.ProjectID, n.ID); err != nil || got != newer {
-		t.Fatalf("older save removed the newer draft: %+v, %v", got, err)
+	if got, err := s.NoteDraft(n.NoteID); err != nil || got != newer {
+		t.Fatal("older commit or discard removed newer draft", got, err)
 	}
-	if err := s.DeleteNoteDraft(draft); err != nil {
-		t.Fatal(err)
+	next, err = e.CommitNoteDraft(n.ID, next.Revision, newer)
+	if err != nil || mustNote(t, s, n.NoteID).Body != newer.Body {
+		t.Fatal(next, err)
 	}
-	if got, err := s.NoteDraft(n.ProjectID, n.ID); err != nil || got != newer {
-		t.Fatalf("stale discard removed the newer draft: %+v, %v", got, err)
+	if _, err := s.NoteDraft(n.NoteID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("committed draft still exists", err)
 	}
-	if err := e.CommitNoteDraft(*e.Node(n.ID), newer); err != nil {
-		t.Fatal(err)
-	}
-	q := testSaveQueue(t, s, e)
-	q.Put(e)
-	if err := q.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	assertSaved(newer.Body)
-	if _, err := s.NoteDraft(n.ProjectID, n.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("committed draft still exists: %v", err)
-	}
-
-	unchanged, err := s.SaveNoteDraft(n.ProjectID, n.ID, newer.Body)
+	unchanged, err := s.SaveNoteDraft(n.NoteID, newer.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
 	revision, undo := e.Project.Revision, len(e.undo)
-	if err := e.CommitNoteDraft(*e.Node(n.ID), unchanged); err != nil {
-		t.Fatal(err)
-	}
-	if err := q.Flush(); err != nil {
+	if _, err := e.CommitNoteDraft(n.ID, next.Revision, unchanged); err != nil {
 		t.Fatal(err)
 	}
 	if e.Project.Revision != revision || len(e.undo) != undo {
 		t.Fatal("unchanged note commit added an editor command")
 	}
-	if _, err := s.NoteDraft(n.ProjectID, n.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("unchanged committed draft still exists: %v", err)
+	if _, err := s.NoteDraft(n.NoteID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("unchanged draft still exists", err)
 	}
 }
 
-func TestNoteDraftsRecoverAtOpenAndRemoveMissingNodes(t *testing.T) {
+func TestNoteDraftsRecoverAtOpenAndRejectMissingNotes(t *testing.T) {
 	s := testStore(t)
 	e, n := noteStoreFixture(t, s)
 	image := newNode(n.ProjectID, Point{})
@@ -121,101 +96,93 @@ func TestNoteDraftsRecoverAtOpenAndRemoveMissingNodes(t *testing.T) {
 	if err := e.saveSnapshot(e.Project).save(s); err != nil {
 		t.Fatal(err)
 	}
-	body := "  ## 恢复标题\r\n\n- [ ] 原样恢复"
-	for _, record := range []struct{ projectID, nodeID, body string }{
-		{n.ProjectID, n.ID, body},
-		{n.ProjectID, "missing", "孤立草稿"},
-		{n.ProjectID, image.ID, "图片的非法草稿"},
-		{"missing", "missing-project", "孤立画布草稿"},
-	} {
-		if _, err := s.SaveNoteDraft(record.projectID, record.nodeID, record.body); err != nil {
-			t.Fatal(err)
+	for _, id := range []string{"missing", image.ID, "missing-project"} {
+		if _, err := s.SaveNoteDraft(id, "非法草稿"); !errors.Is(err, errNoteMissing) {
+			t.Fatal(id, err)
 		}
+	}
+	body := "  ## 恢复标题\r\n\n- [ ] 原样恢复"
+	if _, err := s.SaveNoteDraft(n.NoteID, body); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := openStore(s.Dir)
+	r, err := openStore(s.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reopened.Close()
-	projects, err := reopened.Projects()
-	if err != nil || len(projects) != 1 {
-		t.Fatalf("reopened canvases = %d, %v", len(projects), err)
+	defer r.Close()
+	p, err := r.Projects()
+	if err != nil || len(p) != 1 || !slices.Equal(p[0].Graph.Nodes, []Node{n, image}) || p[0].Revision != e.Project.Revision {
+		t.Fatal("recovery changed card geometry or canvas revision", p, err)
 	}
-	want := n
-	want.Config.Text, want.Name = body, "恢复标题"
-	want.ConfigVersion++
-	if got := projects[0].Graph.Nodes; len(got) != 2 || got[0] != want || got[1] != image {
-		t.Fatalf("reopened canvas nodes = %+v", got)
+	if note := mustNote(t, r, n.NoteID); note.Body != body || note.Revision != 2 {
+		t.Fatal("recovery lost body or revision", note)
 	}
-	if projects[0].Revision != e.Project.Revision+1 {
-		t.Fatal("recovery did not advance the canvas revision once")
-	}
-	var drafts int
-	if err = reopened.DB.QueryRow("SELECT COUNT(*) FROM note_drafts").Scan(&drafts); err != nil || drafts != 0 {
-		t.Fatalf("drafts after recovery = %d, %v", drafts, err)
+	if _, err := r.NoteDraft(n.NoteID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("draft survived recovery", err)
 	}
 }
 
 func TestNotePurgeRemovesSideRecordsAndBlocksLateWrites(t *testing.T) {
 	s := testStore(t)
 	e, n := noteStoreFixture(t, s)
-	w := NoteWindow{NodeID: n.ID, X: -450.5, Y: 39, Width: 380, Height: 410, Pinned: true, Open: true}
+	w := NoteWindow{NoteID: n.NoteID, X: -450.5, Y: 39, Width: 380, Height: 410, Pinned: true, Open: true}
 	saveTestSQL(t, s, `CREATE TRIGGER reject_canvas_window_write BEFORE UPDATE ON projects
 		BEGIN SELECT RAISE(ABORT, 'window changed canvas'); END`)
-	if err := s.SaveNoteWindow(w); err != nil {
-		t.Fatal(err)
-	}
-	if rows, err := s.NoteWindows(); err != nil || !slices.Equal(rows, []NoteWindow{w}) {
-		t.Fatalf("windows = %+v, %v", rows, err)
-	}
-	w.X, w.Open = 38.25, false
-	if err := s.SaveNoteWindow(w); err != nil {
-		t.Fatal(err)
-	}
-	if rows, err := s.NoteWindows(); err != nil || !slices.Equal(rows, []NoteWindow{w}) {
-		t.Fatalf("updated windows = %+v, %v", rows, err)
+	for range 2 {
+		if err := s.SaveNoteWindow(w); err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := s.NoteWindows(); err != nil || !slices.Equal(rows, []NoteWindow{w}) {
+			t.Fatal(rows, err)
+		}
+		w.X, w.Open = 38.25, false
 	}
 	saveTestSQL(t, s, "DROP TRIGGER reject_canvas_window_write")
-	draft, err := s.SaveNoteDraft(n.ProjectID, n.ID, "未提交草稿")
-	if err != nil {
+	if _, err := s.SaveNoteDraft(n.NoteID, "未提交草稿"); err != nil {
 		t.Fatal(err)
 	}
 	e.Delete()
-	if err := e.CommitNoteDraft(n, draft); !errors.Is(err, errNoteMissing) {
-		t.Fatalf("draft resurrected a trashed note: %v", err)
-	}
 	if err := e.saveSnapshot(e.Project).save(s); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.NoteDraft(n.ProjectID, n.ID); err != nil {
-		t.Fatalf("moving to trash deleted the draft: %v", err)
-	}
-	saveTestSQL(t, s, `CREATE TRIGGER reject_note_window_deletion BEFORE DELETE ON note_windows
-		BEGIN SELECT RAISE(ABORT, 'window deletion failed'); END`)
-	if _, err := s.PurgeCard(n.ProjectID, n.ID); err == nil {
-		t.Fatal("permanent deletion committed despite window deletion failure")
-	}
-	if _, err := s.NoteDraft(n.ProjectID, n.ID); err != nil {
-		t.Fatalf("failed purge lost the draft: %v", err)
-	}
-	saveTestSQL(t, s, "DROP TRIGGER reject_note_window_deletion")
 	if _, err := s.PurgeCard(n.ProjectID, n.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.NoteDraft(n.ProjectID, n.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("purged note draft still exists: %v", err)
+	if _, err := s.NoteDraft(n.NoteID); err != nil {
+		t.Fatal("card purge touched the global draft", err)
+	}
+	if rows, err := s.NoteWindows(); err != nil || len(rows) != 1 {
+		t.Fatal("card purge removed the global window", rows, err)
+	}
+	if err := s.TrashNote(n.NoteID, 1); err != nil {
+		t.Fatal(err)
+	}
+	saveTestSQL(t, s, `CREATE TRIGGER reject_note_window_deletion BEFORE DELETE ON note_windows
+		BEGIN SELECT RAISE(ABORT, 'window deletion failed'); END`)
+	if err := s.PurgeNote(n.NoteID, 2); err == nil {
+		t.Fatal("purge committed despite window deletion failure")
+	}
+	if _, err := s.NoteDraft(n.NoteID); err != nil {
+		t.Fatal("failed purge lost draft", err)
+	}
+	saveTestSQL(t, s, "DROP TRIGGER reject_note_window_deletion")
+	if err := s.PurgeNote(n.NoteID, 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.NoteDraft(n.NoteID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("purged note still has draft", err)
 	}
 	if rows, err := s.NoteWindows(); err != nil || len(rows) != 0 {
-		t.Fatalf("purged note windows = %+v, %v", rows, err)
+		t.Fatal(rows, err)
 	}
-	if _, err := s.SaveNoteDraft(n.ProjectID, n.ID, "迟到的草稿"); !errors.Is(err, errNoteMissing) {
-		t.Fatalf("draft write after purge = %v", err)
+	if _, err := s.SaveNoteDraft(n.NoteID, "迟到的草稿"); !errors.Is(err, errNoteMissing) {
+		t.Fatal(err)
 	}
 	if err := s.SaveNoteWindow(w); !errors.Is(err, errNoteMissing) {
-		t.Fatalf("window write after purge = %v", err)
+		t.Fatal(err)
 	}
 }
 
@@ -231,12 +198,12 @@ func TestNoteBackupRestoresBodyStyleTrashAndWindow(t *testing.T) {
 	if err := e.saveSnapshot(e.Project).save(s); err != nil {
 		t.Fatal(err)
 	}
-	w := NoteWindow{NodeID: n.ID, X: -15.25, Y: 20, Width: 300, Height: 410, Pinned: true, Open: true}
+	w := NoteWindow{NoteID: n.NoteID, X: -15.25, Y: 20, Width: 300, Height: 410, Pinned: true, Open: true}
 	if err := s.SaveNoteWindow(w); err != nil {
 		t.Fatal(err)
 	}
 	const recoveredBody = "- [x] 备份草稿\n\n`原文`"
-	if _, err := s.SaveNoteDraft(n.ProjectID, n.ID, recoveredBody); err != nil {
+	if _, err := s.SaveNoteDraft(n.NoteID, recoveredBody); err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
@@ -253,20 +220,21 @@ func TestNoteBackupRestoresBodyStyleTrashAndWindow(t *testing.T) {
 	}
 	defer r.Close()
 	p, err := r.Projects()
-	n.Config.Text, n.Name = recoveredBody, "备份草稿"
-	n.ConfigVersion++
+	if note := mustNote(t, r, n.NoteID); note.Body != recoveredBody || note.DisplayName() != "备份草稿" || note.Color != "lavender" {
+		t.Fatal("restored note contents differ", note)
+	}
 	if err != nil || len(p) != 1 || !slices.Equal(p[0].Graph.Nodes, []Node{n}) {
 		t.Fatalf("restored backup projects = %+v, %v", p, err)
 	}
 	if trash, err := r.Trashed(n.ProjectID); err != nil || len(trash) != 1 ||
-		trash[0].Node.ID != throwaway.ID || trash[0].Node.NoteColor != throwaway.NoteColor ||
-		trash[0].Node.NoteSize != throwaway.NoteSize || trash[0].Node.Config.Text != throwaway.Config.Text {
+		trash[0].Node.ID != throwaway.ID || trash[0].Node.NoteSize != throwaway.NoteSize ||
+		mustNote(t, r, trash[0].Node.NoteID).Content() != (NoteContent{Body: throwaway.Config.Text, Color: throwaway.NoteColor}) {
 		t.Fatalf("restored backup trash = %+v, %v", trash, err)
 	}
 	if windows, err := r.NoteWindows(); err != nil || !slices.Equal(windows, []NoteWindow{w}) {
 		t.Fatalf("restored backup windows = %+v, %v", windows, err)
 	}
-	if _, err := s.NoteDraft(n.ProjectID, n.ID); err != nil {
+	if _, err := s.NoteDraft(n.NoteID); err != nil {
 		t.Fatalf("restoring backup changed the source draft: %v", err)
 	}
 }
@@ -312,7 +280,7 @@ func TestNoteTablesUpgradeV0613Library(t *testing.T) {
 	if windows, err := s.NoteWindows(); err != nil || len(windows) != 0 {
 		t.Fatalf("new table in old library = %+v, %v", windows, err)
 	}
-	if _, err := s.NoteDraft("old", "t"); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := s.NoteDraft("t"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("new draft table in old library = %v", err)
 	}
 }

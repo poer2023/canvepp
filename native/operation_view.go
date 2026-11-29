@@ -223,7 +223,7 @@ func (e *Editor) operationTargets(o Operation) []operationTarget {
 	var targets []operationTarget
 	for _, id := range o.Nodes {
 		if n := e.Node(id); n != nil {
-			targets = append(targets, operationTarget{id: id, name: n.Name, assetID: n.Asset, kind: operationNodeKind(*n)})
+			targets = append(targets, operationTarget{id: id, name: e.resolvedNote(*n).Name, assetID: n.Asset, kind: operationNodeKind(*n)})
 			continue
 		}
 		if e.Purged[id] {
@@ -232,7 +232,7 @@ func (e *Editor) operationTargets(o Operation) []operationTarget {
 		for i := len(e.Trash) - 1; i >= 0; i-- {
 			tr := &e.Trash[i]
 			if tr.Node.ID == id {
-				targets = append(targets, operationTarget{id: id, name: tr.Node.Name, trashID: tr.ID, assetID: tr.Display, kind: operationNodeKind(tr.Node)})
+				targets = append(targets, operationTarget{id: id, name: e.resolvedNote(tr.Node).Name, trashID: tr.ID, assetID: tr.Display, kind: operationNodeKind(tr.Node)})
 				break
 			}
 		}

@@ -74,7 +74,7 @@ func TestCanvasNoteClipboardPasteLiteralAtViewportCenter(t *testing.T) {
 	if len(e.Project.Graph.Nodes) != 1 || len(e.undo) != 1 {
 		t.Fatalf("paste created %d cards and %d undo steps", len(e.Project.Graph.Nodes), len(e.undo))
 	}
-	n := e.Project.Graph.Nodes[0]
+	n := e.resolvedNote(e.Project.Graph.Nodes[0])
 	if !n.isNote() || !e.Selection[n.ID] || n.NoteColor != "mint" || a.notes.active != nil {
 		t.Fatalf("pasted note was not selected and ready to view: %+v", n)
 	}

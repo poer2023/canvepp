@@ -35,6 +35,10 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 	ink := style.Colors.Text
 	width, height := c.Size()
 	errorText := w.errorText()
+	status := "便签未保存"
+	if errorText == "" && w.edit.historyError != nil {
+		errorText, status = w.edit.historyError.Error(), "便签撤销状态"
+	}
 	editorHeight := height - noteWindowHeaderHeight - 2*canvasNotePadding
 	if errorText != "" {
 		editorHeight -= noteWindowErrorHeight
@@ -42,7 +46,14 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 	ui.Column(c).Fill().Radius(8).Clip().Background(background).
 		Border(1, background.Mix(ink, .26)).Children(func() {
 		ui.Row(c).FillWidth().Height(noteWindowHeaderHeight).Shrink(0).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("drag")).Grow(1).FillHeight().DragWindow().Cursor(ui.CursorGrab).Label("拖动便签窗口")
+			ui.Box(c.Key("drag")).Grow(1).FillHeight().DragWindow().Cursor(ui.CursorGrab).Label("拖动便签窗口").ContextMenu(func(m *ui.Menu) {
+				if m.Item("撤销").Disabled(len(w.history.undo) == 0).Chosen() {
+					a.changeNoteSessionHistory(w.edit, false)
+				}
+				if m.Item("重做").Disabled(len(w.history.redo) == 0).Chosen() {
+					a.changeNoteSessionHistory(w.edit, true)
+				}
+			})
 			noteWindowButton(c, noteWindowColorGlyph, "便签颜色", ink).Bind(&w.colorButton).Menu(func(m *ui.Menu) {
 				a.noteWindowColorMenu(m, w)
 			})
@@ -51,8 +62,9 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 				pin, label = noteWindowUnpinGlyph, "取消置顶"
 			}
 			noteWindowButton(c, pin, label, ink).OnClick(func() { a.toggleNoteWindowPin(w) })
-			noteWindowButton(c, icons["canvas"], "回到画布", ink).OnClick(func() { a.revealNoteWindowCanvas(w) })
-			noteWindowButton(c, icons["close"], "关闭便签窗口", ink).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NodeID) })
+			e, _ := a.noteWindowCard(w.record.NoteID, w.edit.canvas, w.edit.node.ID)
+			disable(noteWindowButton(c, icons["canvas"], "回到画布", ink).OnClick(func() { a.revealNoteWindowCanvas(w) }), e == nil)
+			noteWindowButton(c, icons["close"], "关闭便签窗口", ink).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
 		})
 		w.edit.input.View(c.Key("editor"), width-2*canvasNotePadding, max(1, editorHeight), style).
 			Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)
@@ -60,10 +72,12 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 			a.noteWindowResizeGrip(c, w, width, height, ink)
 		}
 		if errorText != "" {
-			ui.Row(c.Key("save-error")).Role(ui.RoleStatus).Label("便签未保存").FillWidth().Height(noteWindowErrorHeight).
+			ui.Row(c.Key("save-error")).Role(ui.RoleStatus).Label(status).FillWidth().Height(noteWindowErrorHeight).
 				Padding(0, 6).Gap(4).AlignItems(ui.Center).Children(func() {
 				flatTip(c, ui.Text(c, errorText).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(ink), errorText)
-				noteWindowButton(c, icons["refresh"], "重试保存便签", ink).OnClick(func() { a.retryNoteWindow(w) })
+				if status == "便签未保存" {
+					noteWindowButton(c, icons["refresh"], "重试保存便签", ink).OnClick(func() { a.retryNoteWindow(w) })
+				}
 			})
 		}
 	})
@@ -105,7 +119,7 @@ func (w *floatingNote) errorText() string {
 		return "便签未保存：" + w.edit.err.Error()
 	case w.frameError != nil:
 		return "窗口状态未保存：" + w.frameError.Error()
-	case w.edit.canvas.saveError != "":
+	case w.edit.canvas != nil && w.edit.canvas.saveError != "":
 		return "画布未保存：" + w.edit.canvas.saveError
 	}
 	return ""
@@ -117,10 +131,10 @@ func (a *desktop) retryNoteWindow(w *floatingNote) {
 	}
 	a.saveNoteWindowFrame(w)
 	a.afterNoteSessionCommit(w.edit, func(err error) {
-		if err == nil && w.edit.canvas.saveError != "" {
+		if err == nil && w.edit.canvas != nil && w.edit.canvas.saveError != "" {
 			a.saves.Put(w.edit.canvas)
 		}
-		a.invalidateNoteWindow(w.record.NodeID)
+		a.invalidateNoteWindow(w.record.NoteID)
 	})
 }
 
@@ -144,18 +158,26 @@ func (a *desktop) noteWindowColorMenu(m *ui.Menu, w *floatingNote) {
 			if w.edit.placing {
 				w.color, w.edit.node.NoteColor = swatch.Name, swatch.Name
 				a.rememberNoteWindowColor(swatch.Name)
-			} else if n := w.edit.canvas.Node(w.record.NodeID); n != nil {
-				a.setNoteWindowColor(*n, w.edit.canvas, swatch.Name)
+			} else {
+				a.setFloatingNoteColor(w, swatch.Name)
 			}
 		}
 	}
 }
 
-func (a *desktop) setNoteWindowColor(node Node, canvas *Editor, color string) {
-	node.NoteColor = color
-	if err := canvas.Edit(node); err != nil {
+func (a *desktop) setFloatingNoteColor(w *floatingNote, color string) {
+	edit := w.edit
+	content := edit.note.Content()
+	content.Color = color
+	old, next, err := a.store.changeNote(edit.note.ID, content, edit.note.Revision, nil, nil)
+	if err != nil {
 		a.message(err.Error())
 		return
+	}
+	if old != next {
+		w.history.push(NoteDelta{NoteID: old.ID, Before: old.Content(), After: next.Content()})
+		edit.note = next
+		a.refreshGlobalNote(next.ID)
 	}
 	a.rememberNoteWindowColor(color)
 }
@@ -172,10 +194,11 @@ func (a *desktop) revealNoteWindowCanvas(w *floatingNote) {
 	if a.closing || a.win == nil {
 		return
 	}
-	e, id := w.edit.canvas, w.record.NodeID
-	if e.Project.DeletedAt != "" || e.Node(id) == nil {
+	e, n := a.noteWindowCard(w.record.NoteID, w.edit.canvas, w.edit.node.ID)
+	if e == nil {
 		return
 	}
+	id := n.ID
 	a.chooseSession(e)
 	clear(e.Selection)
 	e.Selection[id] = true
@@ -187,9 +210,13 @@ func (a *desktop) revealNoteWindowCanvas(w *floatingNote) {
 }
 
 func (a *desktop) noteWindowContextMenu(m *ui.Menu, e *Editor, id string) {
-	if a.IsNoteWindowOpen(id) {
+	noteID := id
+	if n := e.Node(id); n != nil {
+		noteID = n.noteIdentity()
+	}
+	if a.IsNoteWindowOpen(noteID) {
 		if m.Item("取消钉到桌面").Chosen() {
-			a.CloseNoteWindow(id)
+			a.CloseNoteWindow(noteID)
 		}
 	} else if m.Item("钉到桌面").Chosen() {
 		if err := a.OpenNoteWindow(e, id); err != nil {

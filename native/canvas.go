@@ -80,13 +80,13 @@ func (a *desktop) canvasView(c *ui.Context) {
 		case a.textPlacing:
 			box.Cursor(ui.CursorText)
 		case a.hover != "" && a.gesture == "":
-			if n := e.Node(a.hover); n != nil {
+			if n := e.Node(a.hover); n != nil && e.visible(*n) {
 				if e.positionLocked(n) {
 					box.Cursor(ui.CursorPointer)
-					hintAtPointer(c, box, n.Name+" · 位置已锁定")
+					hintAtPointer(c, box, e.resolvedNote(*n).Name+" · 位置已锁定")
 				} else {
 					box.Cursor(ui.CursorGrab)
-					hintAtPointer(c, box, n.Name+" · 拖动移动")
+					hintAtPointer(c, box, e.resolvedNote(*n).Name+" · 拖动移动")
 				}
 			}
 		default:
@@ -687,7 +687,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 		var points [257][2]float32
 		for _, edge := range e.Project.Graph.Edges {
 			source, target := e.Node(edge.Source), e.Node(edge.Target)
-			if source == nil || target == nil {
+			if source == nil || target == nil || !e.visible(*source) || !e.visible(*target) {
 				continue
 			}
 			sr, tr := nodeRect(*source, e.Assets), nodeRect(*target, e.Assets)
@@ -716,6 +716,9 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 		// clip forces MyGo to rasterize and upload a new CPU mask whenever a
 		// card moves. Screen-space clips stay in the GPU's rounded-rect shader.
 		for _, n := range e.Project.Graph.Nodes {
+			if !e.visible(n) {
+				continue
+			}
 			q := nodeRect(n, e.Assets)
 			if !view.Intersects(q) {
 				continue
@@ -730,11 +733,9 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			editing := a.textEdit != nil && a.textEdit.editor == e && a.textEdit.id == n.ID
 			if n.isNote() {
 				editing = a.isEditingCanvasNote(e, n.ID)
-				if len(a.notes.pending) != 0 {
-					n = a.canvasNoteForPaint(e, n)
-				}
+				n = a.canvasNoteForPaint(e, n)
 				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z, editing)
-				if a.IsNoteWindowOpen(n.ID) {
+				if a.IsNoteWindowOpen(n.noteIdentity()) {
 					paintNoteWindowPin(p, n, rect, r)
 				}
 			} else if n.isText() {

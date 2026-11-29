@@ -24,6 +24,7 @@ func canvasNoteBodyHeight(layout *noteview.Layout, height, zoom float32) float32
 }
 
 type canvasNoteLayout struct {
+	revision   int
 	body       string
 	doc        notedoc.Doc
 	title      string
@@ -54,7 +55,8 @@ func (e *Editor) canvasNoteLayout(n Node) *canvasNoteLayout {
 		entry = new(canvasNoteLayout)
 		e.noteLayouts[n.ID] = entry
 	}
-	if entry.body != n.Config.Text {
+	if entry.body != n.Config.Text || entry.revision != n.ConfigVersion {
+		entry.revision = n.ConfigVersion
 		entry.body, entry.doc, entry.layout = n.Config.Text, notedoc.Doc{}, nil
 		entry.title, entry.titleReady = "", false
 		entry.runs = noteview.TextRunCache{}

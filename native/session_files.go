@@ -18,7 +18,11 @@ type sessionImage struct {
 
 type sessionSnapshot struct {
 	Project
-	Images []sessionImage `json:"assets"`
+	Images        []sessionImage      `json:"assets"`
+	Notes         []Note              `json:"notes,omitempty"`
+	NoteAssets    []NoteAsset         `json:"noteAssets,omitempty"`
+	NoteAssetRefs map[string][]string `json:"noteAssetRefs,omitempty"`
+	NoteFiles     []NoteFile          `json:"noteFiles,omitempty"`
 }
 
 // Capture the editor on the UI thread, then materialize originals off-thread.
@@ -55,6 +59,11 @@ func snapshotSession(e *Editor) (sessionSnapshot, error) {
 		pending = append(pending, a.Parents...)
 	}
 	slices.SortFunc(s.Images, func(a, b sessionImage) int { return cmp.Compare(a.ID, b.ID) })
+	if e.store != nil {
+		if err := e.store.snapshotSessionNotes(&s); err != nil {
+			return s, err
+		}
+	}
 	return s, nil
 }
 
@@ -96,6 +105,11 @@ func (s *Store) sessionFile(snapshot sessionSnapshot) (string, error) {
 			return "", err
 		}
 	}
+	for _, a := range snapshot.NoteAssets {
+		if _, err := copyNoteAsset(s.Dir, dir, a.SHA, a.File); err != nil {
+			return "", err
+		}
+	}
 	data, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {
 		return "", err
@@ -117,5 +131,84 @@ func (s *Store) sessionFile(snapshot sessionSnapshot) (string, error) {
 			}
 		}
 	}
+	currentNotes := make(map[string]bool, len(snapshot.NoteAssets))
+	for _, a := range snapshot.NoteAssets {
+		currentNotes[a.SHA] = true
+	}
+	for _, a := range old.NoteAssets {
+		if hash, ok := noteAssetName(a.File); !ok || hash != a.SHA || currentNotes[a.SHA] {
+			continue
+		}
+		dst := filepath.Join(dir, noteAssetsDir, a.File)
+		if b, err := readBounded(dst, maxImageBytes); err == nil && digest(b) == a.SHA {
+			if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return "", err
+			}
+		}
+	}
 	return path, nil
+}
+
+func (s *Store) snapshotSessionNotes(snapshot *sessionSnapshot) error {
+	s.writes.Lock()
+	defer s.writes.Unlock()
+	seen, assets := map[string]bool{}, map[string]bool{}
+	for _, card := range snapshot.Graph.Nodes {
+		id := card.NoteID
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		n, err := s.Note(id)
+		if err != nil {
+			return err
+		}
+		snapshot.Notes = append(snapshot.Notes, n)
+		rows, err := s.DB.Query(`SELECT a.sha,file,mime,width,height,bytes,created_at FROM note_assets a
+			JOIN note_asset_refs r ON r.sha=a.sha WHERE r.note_id=? ORDER BY a.sha`, id)
+		if err != nil {
+			return err
+		}
+		err = func() error {
+			defer rows.Close()
+			for rows.Next() {
+				var a NoteAsset
+				if err := rows.Scan(&a.SHA, &a.File, &a.Mime, &a.Width, &a.Height, &a.Bytes, &a.CreatedAt); err != nil {
+					return err
+				}
+				if !assets[a.SHA] {
+					snapshot.NoteAssets = append(snapshot.NoteAssets, a)
+					assets[a.SHA] = true
+				}
+				if snapshot.NoteAssetRefs == nil {
+					snapshot.NoteAssetRefs = make(map[string][]string)
+				}
+				snapshot.NoteAssetRefs[id] = append(snapshot.NoteAssetRefs[id], a.SHA)
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			return err
+		}
+		rows, err = s.DB.Query("SELECT "+noteFileColumns+" FROM note_files WHERE note_id=? ORDER BY id", id)
+		if err != nil {
+			return err
+		}
+		err = func() error {
+			defer rows.Close()
+			for rows.Next() {
+				f, err := noteFileRow(rows)
+				if err != nil {
+					return err
+				}
+				f.Path = ""
+				snapshot.NoteFiles = append(snapshot.NoteFiles, f)
+			}
+			return rows.Err()
+		}()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -2,31 +2,27 @@ package main
 
 import (
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"math"
 )
 
 type NoteDraft struct {
-	NodeID, ProjectID, Body, UpdatedAt string
+	NoteID, Body, UpdatedAt string
 }
 
-// SaveNoteDraft only writes the draft row. The returned draft identifies the
-// exact version that a later canvas commit can retire.
-func (s *Store) SaveNoteDraft(projectID, nodeID, body string) (NoteDraft, error) {
+// SaveNoteDraft writes a separate recovery row. A commit retires only the
+// exact draft it consumes, allowing a newer snapshot to survive.
+func (s *Store) SaveNoteDraft(noteID, body string) (NoteDraft, error) {
 	if err := validateNoteBody(body); err != nil {
 		return NoteDraft{}, err
 	}
-	if projectID == "" || nodeID == "" {
-		return NoteDraft{}, errNoteMissing
-	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	draft := NoteDraft{NodeID: nodeID, ProjectID: projectID, Body: body, UpdatedAt: timestamp()}
-	result, err := s.DB.Exec(`INSERT INTO note_drafts(node_id, project_id, body, updated_at)
-		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM purged_nodes WHERE id=?)
-		ON CONFLICT(node_id) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at
-		WHERE note_drafts.project_id=excluded.project_id`, nodeID, projectID, body, draft.UpdatedAt, nodeID)
+	draft := NoteDraft{NoteID: noteID, Body: body, UpdatedAt: timestamp()}
+	result, err := s.DB.Exec(`INSERT INTO note_drafts(note_id, body, updated_at)
+		SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM notes WHERE id=? AND deleted_at IS NULL)
+		ON CONFLICT(note_id) DO UPDATE SET body=excluded.body, updated_at=excluded.updated_at`,
+		noteID, body, draft.UpdatedAt, noteID)
 	if err != nil {
 		return NoteDraft{}, err
 	}
@@ -38,9 +34,9 @@ func (s *Store) SaveNoteDraft(projectID, nodeID, body string) (NoteDraft, error)
 	return draft, nil
 }
 
-func (s *Store) NoteDraft(projectID, nodeID string) (NoteDraft, error) {
-	draft := NoteDraft{NodeID: nodeID, ProjectID: projectID}
-	err := s.DB.QueryRow("SELECT body, updated_at FROM note_drafts WHERE node_id=? AND project_id=?", nodeID, projectID).
+func (s *Store) NoteDraft(noteID string) (NoteDraft, error) {
+	draft := NoteDraft{NoteID: noteID}
+	err := s.DB.QueryRow("SELECT body, updated_at FROM note_drafts WHERE note_id=?", noteID).
 		Scan(&draft.Body, &draft.UpdatedAt)
 	if err != nil {
 		return NoteDraft{}, err
@@ -48,76 +44,31 @@ func (s *Store) NoteDraft(projectID, nodeID string) (NoteDraft, error) {
 	return draft, nil
 }
 
-const deleteNoteDraftSQL = "DELETE FROM note_drafts WHERE node_id=? AND project_id=? AND body=? AND updated_at=?"
+const deleteNoteDraftSQL = "DELETE FROM note_drafts WHERE note_id=? AND body=? AND updated_at=?"
 
 func (s *Store) DeleteNoteDraft(draft NoteDraft) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	_, err := s.DB.Exec(deleteNoteDraftSQL, draft.NodeID, draft.ProjectID, draft.Body, draft.UpdatedAt)
+	_, err := s.DB.Exec(deleteNoteDraftSQL, draft.NoteID, draft.Body, draft.UpdatedAt)
 	return err
 }
 
-// Recover drafts into the last committed canvases before any editor opens.
-// Each canvas update and the removal of its drafts commit together.
 func recoverNoteDrafts(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	drafts := map[string]map[string]string{}
-	rows, err := tx.Query("SELECT project_id, node_id, body FROM note_drafts")
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var projectID, nodeID, body string
-		if err = rows.Scan(&projectID, &nodeID, &body); err != nil {
-			rows.Close()
-			return err
-		}
-		if drafts[projectID] == nil {
-			drafts[projectID] = map[string]string{}
-		}
-		drafts[projectID][nodeID] = body
-	}
-	err = rows.Err()
-	rows.Close()
+	drafts, err := noteJSONRows(tx, "SELECT note_id,body FROM note_drafts")
 	if err != nil || len(drafts) == 0 {
 		return err
 	}
-	for projectID, notes := range drafts {
-		var raw string
-		err = tx.QueryRow("SELECT body FROM projects WHERE id=?", projectID).Scan(&raw)
-		if err == sql.ErrNoRows {
-			continue
-		}
-		if err != nil {
+	for _, d := range drafts {
+		if err = validateNoteBody(d.body); err != nil {
 			return err
 		}
-		var p Project
-		if err = json.Unmarshal([]byte(raw), &p); err != nil {
+		if _, err = tx.Exec("UPDATE notes SET body=?, updated_at=?, revision=revision+1 WHERE id=? AND body<>?", d.body, timestamp(), d.id, d.body); err != nil {
 			return err
-		}
-		changed := false
-		for i := range p.Graph.Nodes {
-			n := &p.Graph.Nodes[i]
-			body, exists := notes[n.ID]
-			if !exists || !n.isNote() || n.Config.Text == body {
-				continue
-			}
-			if err = n.setNoteBody(body); err != nil {
-				return err
-			}
-			n.ConfigVersion++
-			changed = true
-		}
-		if changed {
-			p.Revision++
-			p.UpdatedAt = timestamp()
-			if _, err = tx.Exec("UPDATE projects SET body=? WHERE id=?", string(encode(p)), projectID); err != nil {
-				return err
-			}
 		}
 	}
 	if _, err = tx.Exec("DELETE FROM note_drafts"); err != nil {
@@ -127,15 +78,12 @@ func recoverNoteDrafts(db *sql.DB) error {
 }
 
 type NoteWindow struct {
-	NodeID              string
+	NoteID              string
 	X, Y, Width, Height float64
 	Pinned, Open        bool
 }
 
 func (s *Store) SaveNoteWindow(w NoteWindow) error {
-	if w.NodeID == "" {
-		return errNoteMissing
-	}
 	for _, n := range [...]float64{w.X, w.Y, w.Width, w.Height} {
 		if math.IsNaN(n) || math.IsInf(n, 0) {
 			return errors.New("便签窗口位置或尺寸无效")
@@ -143,11 +91,11 @@ func (s *Store) SaveNoteWindow(w NoteWindow) error {
 	}
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	result, err := s.DB.Exec(`INSERT INTO note_windows(node_id, x, y, width, height, pinned, open)
-		SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM purged_nodes WHERE id=?)
-		ON CONFLICT(node_id) DO UPDATE SET x=excluded.x, y=excluded.y, width=excluded.width,
+	result, err := s.DB.Exec(`INSERT INTO note_windows(note_id, x, y, width, height, pinned, open)
+		SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM notes WHERE id=? AND (deleted_at IS NULL OR NOT ?))
+		ON CONFLICT(note_id) DO UPDATE SET x=excluded.x, y=excluded.y, width=excluded.width,
 		height=excluded.height, pinned=excluded.pinned, open=excluded.open`,
-		w.NodeID, w.X, w.Y, w.Width, w.Height, w.Pinned, w.Open, w.NodeID)
+		w.NoteID, w.X, w.Y, w.Width, w.Height, w.Pinned, w.Open, w.NoteID, w.Open)
 	if err != nil {
 		return err
 	}
@@ -160,7 +108,7 @@ func (s *Store) SaveNoteWindow(w NoteWindow) error {
 }
 
 func (s *Store) NoteWindows() ([]NoteWindow, error) {
-	rows, err := s.DB.Query("SELECT node_id, x, y, width, height, pinned, open FROM note_windows ORDER BY rowid")
+	rows, err := s.DB.Query("SELECT note_id, x, y, width, height, pinned, open FROM note_windows ORDER BY rowid")
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +116,7 @@ func (s *Store) NoteWindows() ([]NoteWindow, error) {
 	var windows []NoteWindow
 	for rows.Next() {
 		var w NoteWindow
-		if err = rows.Scan(&w.NodeID, &w.X, &w.Y, &w.Width, &w.Height, &w.Pinned, &w.Open); err != nil {
+		if err = rows.Scan(&w.NoteID, &w.X, &w.Y, &w.Width, &w.Height, &w.Pinned, &w.Open); err != nil {
 			return nil, err
 		}
 		windows = append(windows, w)

@@ -12,15 +12,16 @@ import (
 )
 
 type canvasTextSearchEntry struct {
-	raw, plain string
-	note       bool
+	raw, plain, title string
+	note              bool
 }
 
 type canvasTextSearch struct {
-	revision int
-	entries  map[string]canvasTextSearchEntry
-	query    libraryQuery
-	match    string
+	revision      int
+	notesRevision uint64
+	entries       map[string]canvasTextSearchEntry
+	query         libraryQuery
+	match         string
 }
 
 func (e *Editor) matchCanvas(query libraryQuery) (nodeID string, matched bool) {
@@ -31,23 +32,24 @@ func (e *Editor) matchCanvas(query libraryQuery) (nodeID string, matched bool) {
 		return "", true
 	}
 	cache := &e.textSearch
-	if cache.entries == nil || cache.revision != e.Project.Revision {
+	if cache.entries == nil || cache.revision != e.Project.Revision || cache.notesRevision != e.notesRevision() {
 		entries := make(map[string]canvasTextSearchEntry)
 		for _, n := range e.Project.Graph.Nodes {
-			if !n.holdsText() {
+			if !n.holdsText() || !e.visible(n) {
 				continue
 			}
+			n = e.resolvedNote(n)
 			entry, ok := cache.entries[n.ID]
-			if !ok || entry.raw != n.Config.Text || entry.note != n.isNote() {
+			if !ok || entry.raw != n.Config.Text || entry.title != n.Name || entry.note != n.isNote() {
 				plain := n.Config.Text
 				if n.isNote() {
-					plain = notedoc.Parse(plain).PlainText()
+					plain = n.Name + "\n" + notedoc.Parse(plain).PlainText()
 				}
-				entry = canvasTextSearchEntry{raw: n.Config.Text, plain: normalizeSearchText(plain), note: n.isNote()}
+				entry = canvasTextSearchEntry{raw: n.Config.Text, title: n.Name, plain: normalizeSearchText(plain), note: n.isNote()}
 			}
 			entries[n.ID] = entry
 		}
-		*cache = canvasTextSearch{revision: e.Project.Revision, entries: entries}
+		*cache = canvasTextSearch{revision: e.Project.Revision, notesRevision: e.notesRevision(), entries: entries}
 	}
 	if !slices.Equal(query, cache.query) {
 		cache.query, cache.match = query, ""
@@ -129,8 +131,8 @@ func collectAssistantCanvasText(e *Editor, selectedNotesOnly bool) []assistantCa
 			break
 		}
 		for _, n := range e.Project.Graph.Nodes {
-			if n.holdsText() && n.isNote() == wantNote && e.Selection[n.ID] {
-				if item := assistantNodeText(n, true); strings.TrimSpace(item.Markdown) != "" {
+			if n.holdsText() && n.isNote() == wantNote && e.Selection[n.ID] && e.visible(n) {
+				if item := assistantNodeText(e.resolvedNote(n), true); strings.TrimSpace(item.Markdown) != "" {
 					items = append(items, item)
 				}
 			}
@@ -174,8 +176,8 @@ func collectAssistantCanvasText(e *Editor, selectedNotesOnly bool) []assistantCa
 		if remaining == 0 {
 			break
 		}
-		if n.holdsText() && !e.Selection[n.ID] {
-			item := assistantNodeText(n, false)
+		if n.holdsText() && !e.Selection[n.ID] && e.visible(n) {
+			item := assistantNodeText(e.resolvedNote(n), false)
 			if strings.TrimSpace(item.Markdown) != "" {
 				item.Markdown = clipAssistantText(item.Markdown, remaining)
 				items = append(items, item)
@@ -204,6 +206,7 @@ func clipAssistantText(text string, limit int) string {
 type assistantTextContext struct {
 	target        *Editor
 	revision      int
+	notesRevision uint64
 	selection     map[string]bool
 	items         []assistantCanvasText
 	noteCount     int
@@ -211,7 +214,7 @@ type assistantTextContext struct {
 }
 
 func (s *assistantTextContext) matches(e *Editor) bool {
-	return s.target == e && (e == nil || s.revision == e.Project.Revision && maps.Equal(s.selection, e.Selection))
+	return s.target == e && (e == nil || s.revision == e.Project.Revision && s.notesRevision == e.notesRevision() && maps.Equal(s.selection, e.Selection))
 }
 
 func (b *assistantBar) canvasText(e *Editor) *assistantTextContext {
@@ -219,7 +222,7 @@ func (b *assistantBar) canvasText(e *Editor) *assistantTextContext {
 	if !s.matches(e) {
 		*s = assistantTextContext{target: e}
 		if e != nil {
-			s.revision, s.selection = e.Project.Revision, maps.Clone(e.Selection)
+			s.revision, s.notesRevision, s.selection = e.Project.Revision, e.notesRevision(), maps.Clone(e.Selection)
 			s.items = collectAssistantCanvasText(e, false)
 			for _, item := range s.items {
 				if item.Kind == "note" && item.Markdown != "" {

@@ -31,7 +31,18 @@ func init() {
 }
 
 func TestNativeNoteWindowSurvivesTriggerDisposal(t *testing.T) {
-	f := newCanvasNoteEditFixture(t, "F-1 native floating note")
+	f := newCanvasNoteEditFixture(t, "")
+	note, err := f.store.CreateNote(NoteContent{Body: "G-1 native floating note"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := f.e.PlaceNote(note.ID, Point{40, 50})
+	if err != nil || card.ID == card.NoteID {
+		t.Fatal("fixture requires two distinct identities", card, err)
+	}
+	if err := f.a.saves.Flush(); err != nil {
+		t.Fatal(err)
+	}
 	binary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +78,7 @@ func runNoteWindowAppKitTest(dir string) {
 			Content: ui.View(func(*ui.Context) {}),
 		})
 		node := a.editor.Project.Graph.Nodes[0]
-		frame := NoteWindow{NodeID: node.ID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true}
+		frame := NoteWindow{NoteID: node.NoteID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true}
 		if err := a.persistNoteWindow(frame); err != nil {
 			log.Fatal(err)
 		}
@@ -87,11 +98,11 @@ func runNoteWindowAppKitTest(dir string) {
 		deadline := scope.Now().Add(5 * time.Second)
 		var check func()
 		check = func() {
-			if w := a.noteWindows.open[node.ID]; w != nil {
+			if w := a.noteWindows.open[node.NoteID]; w != nil {
 				window := objc.ID(w.win.NativeHandle())
 				if window != 0 && objc.Send[bool](window, objc.RegisterName("isVisible")) &&
 					objc.Send[int](window, objc.RegisterName("windowNumber")) > 0 &&
-					objc.Send[int](window, objc.RegisterName("level")) > 0 && a.IsNoteWindowOpen(node.ID) {
+					objc.Send[int](window, objc.RegisterName("level")) > 0 && a.IsNoteWindowOpen(node.NoteID) {
 					records, err := store.NoteWindows()
 					if err != nil || len(records) != 1 || !records[0].Open {
 						log.Fatalf("visible AppKit window has no matching saved state: %v %v", records, err)
