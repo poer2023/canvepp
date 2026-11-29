@@ -19,14 +19,7 @@ func (a *desktop) cancelRun(id string) {
 			}
 			if readErr == nil {
 				if e := a.editors[r.ProjectID]; e != nil {
-					op := cancelOperation(r)
-					seen := false
-					for _, existing := range e.Events {
-						seen = seen || existing.ID == op.ID
-					}
-					if !seen {
-						e.Events = append(e.Events, op)
-					}
+					e.showRunOperation(cancelOperation(r), false)
 				}
 			}
 			a.runRevision++

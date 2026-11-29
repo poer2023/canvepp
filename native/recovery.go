@@ -111,14 +111,18 @@ func adoptGeneratedResult(e *Editor, nodeID, assetID string) bool {
 		if tr.Node.ID != nodeID {
 			continue
 		}
-		if !slices.Contains(tr.Assets, assetID) {
+		addAsset := !slices.Contains(tr.Assets, assetID)
+		if !addAsset && tr.Node.Asset != "" {
+			continue
+		}
+		if addAsset {
 			tr.Assets = append(tr.Assets, assetID)
-			changed = true
 		}
 		if tr.Node.Asset == "" {
 			tr.Node.Asset, tr.Display, tr.Node.Stale = assetID, assetID, false
-			changed = true
 		}
+		e.trackTrash(*tr)
+		changed = true
 	}
 	return changed
 }

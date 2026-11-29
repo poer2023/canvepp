@@ -272,6 +272,8 @@ type NativeRun struct {
 	Diagnostics     string        `json:"diagnostics,omitempty"`
 	Batch           string        `json:"batch,omitempty"`
 	Origin          string        `json:"origin,omitempty"`
+
+	operationPending bool // The notification has no committed SaveRun receipt.
 }
 
 func (s *Store) SaveRun(r NativeRun) error {
@@ -334,6 +336,7 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 		if err != nil {
 			r.Status = "failed"
 			r.Error = err.Error()
+			r.operationPending = true
 			notify(r, nil)
 			return
 		}
@@ -349,9 +352,11 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 		}
 		r.Status = status
 		r.Error = msg
+		r.operationPending = false
 		if err := s.SaveRun(r); err != nil {
 			r.Status = "unknown"
 			r.Error = "任务记录保存失败：" + err.Error()
+			r.operationPending = true
 		}
 		notify(r, a)
 	}
@@ -466,6 +471,7 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 		r.Status = "submitted"
 		if err = s.SaveRun(r); err != nil {
 			r.Status, r.Error = "failed", err.Error()
+			r.operationPending = true
 			notify(r, nil)
 			return
 		}
