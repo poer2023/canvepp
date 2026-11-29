@@ -1,0 +1,32 @@
+w1.log:3:  ✓ TestNativeNoteWindowEditingKeys (2.89s)
+w1.log:4:  ✓ TestNativeNoteWindowScreenshots (3.58s)
+w1.log:13:  2 passed, 0 failed, 0 skipped
+n6.log:3:  ✓ TestNativeCanvasNoteLinkScreenshots (10.88s)
+n6.log:16:  1 passed, 0 failed, 0 skipped
+n5.log:3:  ✓ TestNativeCanvasNoteToolbarScreenshots (7.1s)
+n5.log:12:  1 passed, 0 failed, 0 skipped
+n4.log:3:  ✓ TestNativeCanvasNoteResizeScreenshots (9.07s)
+n4.log:13:  1 passed, 0 failed, 0 skipped
+e3.log:3:  ✓ TestNativeTextSink (5.75s)
+e3.log:4:  ✓ TestNativeNoteSinkScreenshots (3.56s)
+e3.log:9:  2 passed, 0 failed, 0 skipped
+n2.log:3:  ✓ TestNativeCanvasNoteScreenshots (1.49s)
+n2.log:8:  ✓ TestNativeCanvasNoteDegradationScreenshots (590ms)
+n2.log:11:  2 passed, 0 failed, 0 skipped
+e4-editor.log:4:  ✓ TestNativeEditorSingleKeyCPU64KiB (10.79s)
+e4-editor.log:6:  ✓ TestNativeEditorSingleKeyCPU8KiB (8.5s)
+e4-editor.log:7:  ✓ TestNativeEditorInput (3.25s)
+e4-editor.log:8:  ✓ TestNativeEditorPointer (1.25s)
+e4-editor.log:9:  ✓ TestNativeEditorZoomCaret (1.44s)
+e4-editor.log:10:  5 passed, 0 failed, 0 skipped
+n3.log:3:  ✓ TestNativeCanvasNoteEditingAlignment (14.61s)
+n3.log:20:  ✓ TestNativeCanvasNoteEditingKeys (3s)
+n3.log:21:  2 passed, 0 failed, 0 skipped
+e4-screens.log:3:  ✓ TestNativeEditorScreenshots (2.37s)
+e4-screens.log:8:  1 passed, 0 failed, 0 skipped
+w2.log:3:  ✓ TestQuickNoteSettingsRecorder (1.68s)
+w2.log:4:  ✓ TestNativeQuickNoteSettingsScreenshots (1.56s)
+w2.log:9:  2 passed, 0 failed, 0 skipped
+e2.log:159:  ✓ TestNativeScreenshots (1.91s)
+e2.log:187:  ✓ TestNativeLayoutLatency (1.13s)
+e2.log:188:  2 passed, 0 failed, 0 skipped
