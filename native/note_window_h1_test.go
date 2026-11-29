@@ -243,18 +243,9 @@ func TestNoteTitleDragKeepsDoubleClickForRename(t *testing.T) {
 	}
 }
 
-func TestNoteToolsUseNotePalette(t *testing.T) {
+func TestNoteDesktopAndWindowPinUseDistinctIcons(t *testing.T) {
 	if icons["note-pin"] != noteDesktopGlyph || icons["note-unpin"] != noteDesktopGlyph || noteDesktopGlyph == noteWindowPinGlyph {
 		t.Fatal("pin to desktop and stay on top share an icon")
-	}
-	for _, dark := range []bool{false, true} {
-		for _, color := range noteColors {
-			bg, ink := notePalette(color.Name, dark)
-			surface := tintedNoteToolSurface(ui.Hex(bg), ui.Hex(ink))
-			if surface.Background == ui.Hex(bg) || surface.Ink != ui.Hex(ink) {
-				t.Fatal("toolbar did not use the note palette", color.Name, dark, surface)
-			}
-		}
 	}
 }
 

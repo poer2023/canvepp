@@ -198,7 +198,13 @@ func (e Element) Lines(minimum, maximum int) Element {
 	return e.MaxLines(maximum)
 }
 func (e Element) Opacity(n float32) Element { e.style.Opacity = core.Alpha(n); return e }
-func (e Element) Clip() Element             { e.style.Overflow = core.Hidden; return e }
+
+// DisabledOpacity overrides the standard dimming when the control is disabled.
+func (e Element) DisabledOpacity(n float32) Element {
+	e.disabledOpacity = core.Alpha(n)
+	return e
+}
+func (e Element) Clip() Element { e.style.Overflow = core.Hidden; return e }
 func (e Element) Radius(r ...float32) Element {
 	e.style.CornerRadius = core.Points(r[0])
 	if len(r) == 4 {

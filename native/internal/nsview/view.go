@@ -293,6 +293,7 @@ type element struct {
 	state                                                              *frameState
 	parent                                                             Element
 	style                                                              core.Style
+	disabledOpacity                                                    core.Opacity
 	transition                                                         *ElementTransition
 	children                                                           []Element
 	label, description, text, placeholder, accessibilityText           string
@@ -582,7 +583,11 @@ func (e Element) nativeStyle() core.Style {
 		style.Display = core.DisplayNone
 	}
 	if e.disabled && !e.leaving {
-		style.Opacity = core.Alpha(style.Opacity.Value() * .5)
+		opacity := float32(.5)
+		if e.disabledOpacity != (core.Opacity{}) {
+			opacity = e.disabledOpacity.Value()
+		}
+		style.Opacity = core.Alpha(style.Opacity.Value() * opacity)
 	}
 	if e.parent != nil && e.parent.kind == kindScroll {
 		// Lay out vertical scroll content at its own height. Shrinking it to

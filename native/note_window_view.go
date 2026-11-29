@@ -23,28 +23,9 @@ var (
 func noteToolButton(c *ui.Context, icon *ui.SVG, label string, surface noteToolSurface, selected, disabled bool) ui.Element {
 	button := ui.ButtonBase(c.Key(label)).Label(label).Selected(selected).Size(30, 30).
 		Center().Padding(0).Radius(6).Border(0, ui.Transparent)
-	ink := surface.Ink
-	if surface == (noteToolSurface{}) {
-		base := ui.Transparent
-		if selected {
-			base = c.Theme().SurfacePressed
-		}
-		feedback(c, button, base, c.Theme().Text)
-	} else {
-		base := ui.Transparent
-		switch {
-		case disabled:
-			ink = surface.Background.Mix(ink, .48)
-		case button.Pressed():
-			base = surface.Background.Mix(ink, .26)
-		case selected:
-			base = surface.Background.Mix(ink, .19)
-		case button.Hovered() || button.FocusVisible():
-			base = surface.Background.Mix(ink, .12)
-		}
-		button.Background(base).TextColor(ink).Cursor(ui.CursorPointer)
-	}
-	disable(button, disabled).Children(func() { ui.Icon(c, icon).Size(16, 16) })
+	disable(button, disabled)
+	noteToolFeedback(button, surface, selected)
+	button.Children(func() { ui.Icon(c, icon).Size(16, 16) })
 	return commandHint(c, button, label)
 }
 
@@ -137,8 +118,8 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 			noteToolButton(c, icons["close"], "关闭便签窗口", header, false, false).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
 		})
 		ui.Column(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			a.NoteToolbar(c, edit, width-8, func(color string) { a.applyNoteWindowColor(w, color) },
-				tintedNoteToolSurface(background, ink)).Margin(0, 4, 0, 4)
+			a.NoteToolbar(c, edit, width-2*canvasNotePadding, func(color string) { a.applyNoteWindowColor(w, color) },
+				header).Margin(0, canvasNotePadding)
 			area := ui.Rect{X: canvasNotePadding, Y: noteToolHeight + canvasNotePadding, W: width - 2*canvasNotePadding, H: editorHeight}
 			a.NoteEditor(c.Key("editor"), edit, area.W, area.H, style).
 				Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)
