@@ -1,0 +1,137 @@
+package noteview
+
+import (
+	"strings"
+	"time"
+
+	ui "canvepp/native/internal/nsview"
+)
+
+const editorLabel = "便签正文"
+
+// View mounts the editor in the current parent. Width and height are the
+// visible content size in points, after scaling and excluding host padding.
+// Set Style.Scale to the zoom and keep the Context key stable between frames.
+func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Element {
+	if e.redraw == nil {
+		e.redraw = c.Invalidate
+	}
+	e.reflow(width, height, style, c.TextWidth)
+	if e.drag != nil && e.drag.outside(e.height) {
+		e.dragTo(e.drag.point)
+		if e.canDragScroll(e.drag.point.Y) {
+			c.After(time.Second / 60)
+		}
+	}
+	layout, scroll := e.layout, e.scrollY
+	selection, caret, marked := e.state.Sel, e.head(), len(e.marked)
+	var options PaintOptions
+	if e.focused {
+		if !selection.Collapsed() && marked == 0 {
+			options.Selection = &selection
+		} else {
+			options.Caret = &caret
+			if marked > 0 {
+				options.CompositionCaret = &marked
+			}
+		}
+	}
+	caretFrame := e.caretInViewport()
+	// A private input element must remain mounted and focused while the user
+	// scrolls. Park it at the nearest edge when the real caret is offscreen.
+	caretFrame.X = min(max(0, width-caretFrame.W), max(0, caretFrame.X))
+	caretFrame.Y = min(max(0, height-caretFrame.H), max(0, caretFrame.Y))
+
+	return ui.Box(c).Size(width, height).Shrink(0).Clip().
+		Cursor(ui.CursorPointer).HandleInput(func(event ui.InputEvent) bool {
+		return e.pointer(event)
+	}).Draw(func(p *ui.Painter, bounds ui.Rect) {
+		layout.paint(p, ui.Point{Y: -scroll}, options, scroll, scroll+bounds.H,
+			func(x, y float32, text string, font ui.Font, color ui.Color) {
+				e.paintText(p, x, y, text, font, color)
+			})
+	}).Children(func() {
+		ui.TextSink(c.Key("input"), &e.sink, caretFrame, ui.TextSinkCallbacks{
+			OnCommit:      func(text string, fromIME bool) { e.typeText(text, fromIME, time.Now()) },
+			OnComposition: e.compose,
+			OnPaste:       func(text string) { e.pasteText(text, time.Now()) },
+			OnKey:         func(key ui.TextKey) bool { return e.key(key, time.Now(), c.WriteClipboard, isWindowsEditor()) },
+			OnFocus:       e.onFocus,
+			OnBlur:        func() { e.finish(CommitBlur) },
+		}).Label(editorLabel).Description("富文本便签的正文").
+			AccessibilityText(e.plain())
+	})
+}
+
+func (e *Editor) paintText(p *ui.Painter, x, y float32, text string, font ui.Font, color ui.Color) {
+	key := measureKey{text, font}
+	ascent, found := e.ascent[key]
+	if !found {
+		ascent = p.TextAscent(text, font)
+		if e.ascent == nil {
+			e.ascent = make(map[measureKey]float32)
+		}
+		if len(e.ascent) >= 512 {
+			clear(e.ascent)
+		}
+		// A visible line can be a slice of a large paragraph.
+		key.text = strings.Clone(text)
+		e.ascent[key] = ascent
+	}
+	p.TextFontBaseline(x, y+ascent, text, font, color)
+}
+
+func (e *Editor) reflow(width, height float32, style Style, measure MeasureFunc) {
+	width, height = max(0, width), max(0, height)
+	if height != e.height {
+		e.reveal = true
+	}
+	e.height = height
+	mark := Composition{Text: e.marked}
+	if e.marked != "" {
+		mark.At, _ = e.state.Sel.Ordered()
+	}
+	if e.layout == nil || width != e.width || style != e.style ||
+		!sameEditorDocument(e.layoutDoc, e.state.Doc) || mark != e.layoutMark {
+		visible := e.state.Doc
+		if mark.Text != "" && !e.state.Sel.Collapsed() {
+			visible = e.state.DeleteSelection().Doc
+		}
+		e.layout = e.cache.Layout(visible, width, style, &mark, measure)
+		e.layoutDoc, e.layoutMark, e.width, e.style = e.state.Doc, mark, width, style
+		e.reveal = true
+	}
+	if e.reveal {
+		e.revealCaret()
+		e.reveal = false
+	}
+}
+
+func (e *Editor) contentCaret() ui.Rect {
+	if rect, ok := e.layout.CompositionRect(len(e.marked)); ok {
+		return rect
+	}
+	return e.layout.CaretRect(e.head())
+}
+
+func (e *Editor) caretInViewport() ui.Rect {
+	rect := e.contentCaret()
+	rect.Y -= e.scrollY
+	return rect
+}
+
+func (e *Editor) maxScroll() float32 { return max(0, e.layout.Height()-e.height) }
+
+func (e *Editor) revealCaret() {
+	rect := e.contentCaret()
+	if rect.Y < e.scrollY || rect.H > e.height {
+		e.scrollY = rect.Y
+	} else if rect.Y+rect.H > e.scrollY+e.height {
+		e.scrollY = rect.Y + rect.H - e.height
+	}
+	e.scrollY = min(e.maxScroll(), max(0, e.scrollY))
+}
+
+func (e *Editor) scrollBy(delta float32) {
+	e.scrollY = min(e.maxScroll(), max(0, e.scrollY+delta))
+}

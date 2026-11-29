@@ -1,6 +1,7 @@
 package noteview
 
 import (
+	"math"
 	"sort"
 
 	"canvepp/native/internal/notedoc"
@@ -140,12 +141,16 @@ func (l *Layout) SelectionRects(sel notedoc.Selection) []ui.Rect {
 }
 
 func (l *Layout) selectionRects(sel notedoc.Selection, draw func(ui.Rect)) {
+	l.selectionRectsBetween(sel, 0, len(l.blocks), 0, float32(math.Inf(1)), draw)
+}
+
+func (l *Layout) selectionRectsBetween(sel notedoc.Selection, first, endBlock int, top, bottom float32, draw func(ui.Rect)) {
 	start, end := sel.Anchor, sel.Head
 	if start.Block > end.Block || (start.Block == end.Block && start.Offset > end.Offset) {
 		start, end = end, start
 	}
 	start.Block, end.Block = l.clampBlock(start.Block), l.clampBlock(end.Block)
-	for i := start.Block; i <= end.Block; i++ {
+	for i := max(start.Block, first); i < min(endBlock, end.Block+1); i++ {
 		block := l.blocks[i]
 		from, to := 0, block.end(len(block.rows)-1)
 		if i == start.Block {
@@ -154,7 +159,8 @@ func (l *Layout) selectionRects(sel notedoc.Selection, draw func(ui.Rect)) {
 		if i == end.Block {
 			to = block.visibleOffset(end.Offset)
 		}
-		for j := block.rowFor(from, false); j < len(block.rows); j++ {
+		firstRow, endRow := block.visibleRows(top, bottom)
+		for j := max(firstRow, block.rowFor(from, false)); j < endRow; j++ {
 			row := block.rows[j]
 			if row.stops[0].offset > to {
 				break

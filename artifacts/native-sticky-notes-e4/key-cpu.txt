@@ -1,0 +1,17 @@
+Run 1
+  building the tests for macos…
+  ✓ built the tests for macos (1.7s)
+  perf mark 64KiB-600-blocks keys=30 startup=3.255149708s cpu-p95=5.39ms elapsed-p95=116.814583ms
+  ✓ TestNativeEditorSingleKeyCPU64KiB (11.04s)
+  perf mark 8KiB-single-block keys=30 startup=259.346458ms cpu-p95=5.26ms elapsed-p95=116.504167ms
+  ✓ TestNativeEditorSingleKeyCPU8KiB (8.04s)
+  2 passed, 0 failed, 0 skipped
+
+Run 2
+  building the tests for macos…
+  ✓ built the tests for macos (732ms)
+  perf mark 64KiB-600-blocks keys=30 startup=3.200198s cpu-p95=5.584ms elapsed-p95=116.564667ms
+  ✓ TestNativeEditorSingleKeyCPU64KiB (10.96s)
+  perf mark 8KiB-single-block keys=30 startup=245.0825ms cpu-p95=4.439ms elapsed-p95=116.327708ms
+  ✓ TestNativeEditorSingleKeyCPU8KiB (7.99s)
+  2 passed, 0 failed, 0 skipped

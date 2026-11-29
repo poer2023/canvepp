@@ -27,46 +27,52 @@ type RowRange struct{ Top, Bottom float32 }
 // Use its zero value when replacing the layout or changing the measuring backend.
 type TextRunCache struct{ runs map[measureKey]ui.TextRun }
 
-func (c *TextRunCache) paint(p *ui.Painter, x, y float32, part fragment, color ui.Color) {
+func (c *TextRunCache) text(p *ui.Painter) paintTextFunc {
 	if c == nil {
-		p.TextFont(x, y, part.text, part.font, color)
-		return
+		return p.TextFont
 	}
-	key := measureKey{part.text, part.font}
-	run, ok := c.runs[key]
-	if !ok {
-		run = p.PrepareTextRun(part.text, part.font)
-		if c.runs == nil {
-			c.runs = make(map[measureKey]ui.TextRun)
+	return func(x, y float32, text string, font ui.Font, color ui.Color) {
+		key := measureKey{text, font}
+		run, ok := c.runs[key]
+		if !ok {
+			run = p.PrepareTextRun(text, font)
+			if c.runs == nil {
+				c.runs = make(map[measureKey]ui.TextRun)
+			}
+			c.runs[key] = run
 		}
-		c.runs[key] = run
+		p.DrawTextRun(x, y, run, color)
 	}
-	p.DrawTextRun(x, y, run, color)
 }
 
 // Paint draws the note at origin using its cached geometry. The host owns
 // the note background, clip and caret blink schedule.
 func (l *Layout) Paint(p *ui.Painter, origin ui.Point, options PaintOptions) {
-	blocks := l.blocks
+	top, bottom := float32(0), float32(math.Inf(1))
 	if visible := options.VisibleRows; visible != nil {
 		if visible.Top >= visible.Bottom {
 			return
 		}
-		first := sort.Search(len(blocks), func(i int) bool {
-			return blocks[i].rowY(len(blocks[i].rows)) > visible.Top
-		})
-		end := sort.Search(len(blocks), func(i int) bool {
-			return blocks[i].y >= visible.Bottom
-		})
-		blocks = blocks[first:end]
+		top, bottom = visible.Top, visible.Bottom
 	}
-	// Paint code backgrounds before selection so the highlight stays
-	// visible over code. Paint ink and the insertion bar above both.
-	for _, block := range blocks {
-		first, end := block.visibleRows(options.VisibleRows)
-		for j := first; j < end; j++ {
-			row := block.rows[j]
-			for _, part := range row.fragments {
+	l.paint(p, origin, options, top, bottom, options.TextRuns.text(p))
+}
+
+type paintTextFunc func(x, y float32, text string, font ui.Font, color ui.Color)
+
+func (l *Layout) paint(p *ui.Painter, origin ui.Point, options PaintOptions, top, bottom float32, text paintTextFunc) {
+	first := sort.Search(len(l.blocks), func(i int) bool {
+		block := l.blocks[i]
+		return block.rowY(len(block.rows)) > top
+	})
+	end := sort.Search(len(l.blocks), func(i int) bool { return l.blocks[i].y >= bottom })
+	// Paint code backgrounds before selection so the highlight stays visible.
+	// Only emit drawing commands for rows intersecting the viewport.
+	visible := l.blocks[first:max(first, end)]
+	for _, block := range visible {
+		from, to := block.visibleRows(top, bottom)
+		for j := from; j < to; j++ {
+			for _, part := range block.rows[j].fragments {
 				if part.marks&notedoc.Code != 0 {
 					p.Fill(ui.Rect{X: origin.X + part.x, Y: origin.Y + block.rowY(j),
 						W: part.width, H: block.lineHeight}, l.colors.CodeBackground, 0)
@@ -75,25 +81,24 @@ func (l *Layout) Paint(p *ui.Painter, origin ui.Point, options PaintOptions) {
 		}
 	}
 	if options.Selection != nil {
-		l.selectionRects(*options.Selection, func(rect ui.Rect) {
+		l.selectionRectsBetween(*options.Selection, first, end, top, bottom, func(rect ui.Rect) {
 			p.Fill(translated(rect, origin), l.colors.Selection, 0)
 		})
 	}
-	for _, block := range blocks {
-		first, end := block.visibleRows(options.VisibleRows)
-		top := origin.Y + block.y
-		if first == 0 && block.marker.text != "" {
+	for _, block := range visible {
+		from, to := block.visibleRows(top, bottom)
+		blockTop := origin.Y + block.y
+		if from == 0 && block.marker.text != "" {
 			marker := block.marker
-			options.TextRuns.paint(p, origin.X+marker.x, textTop(top, block.lineHeight, marker.font.Size), marker, l.colors.Marker)
+			text(origin.X+marker.x, textTop(blockTop, block.lineHeight, marker.font.Size), marker.text, marker.font, l.colors.Marker)
 		}
-		if first == 0 && block.checkbox.W > 0 {
-			l.paintCheckbox(p, translated(block.checkbox, ui.Point{X: origin.X, Y: top}), block.checked)
+		if from == 0 && block.checkbox.W > 0 {
+			l.paintCheckbox(p, translated(block.checkbox, ui.Point{X: origin.X, Y: blockTop}), block.checked)
 		}
-		for j := first; j < end; j++ {
-			row := block.rows[j]
-			top := origin.Y + block.rowY(j)
-			for _, part := range row.fragments {
-				l.paintFragment(p, origin.X+part.x, textTop(top, block.lineHeight, part.font.Size), part, options.TextRuns)
+		for j := from; j < to; j++ {
+			y := origin.Y + block.rowY(j)
+			for _, part := range block.rows[j].fragments {
+				l.paintFragment(p, origin.X+part.x, textTop(y, block.lineHeight, part.font.Size), part, text)
 			}
 		}
 	}
@@ -104,29 +109,28 @@ func (l *Layout) Paint(p *ui.Painter, origin ui.Point, options PaintOptions) {
 				rect = composition
 			}
 		}
-		p.Fill(translated(rect, origin), l.colors.Caret, 0)
+		if rect.Y+rect.H > top && rect.Y < bottom {
+			p.Fill(translated(rect, origin), l.colors.Caret, 0)
+		}
 	}
 }
 
-func (b placement) visibleRows(visible *RowRange) (first, end int) {
-	if visible == nil {
-		return 0, len(b.rows)
-	}
-	first = max(0, int(math.Floor(float64((visible.Top-b.y)/b.lineHeight))))
-	end = min(len(b.rows), int(math.Ceil(float64((visible.Bottom-b.y)/b.lineHeight))))
-	return first, end
+func (b placement) visibleRows(top, bottom float32) (from, to int) {
+	from = sort.Search(len(b.rows), func(i int) bool { return b.rowY(i+1) > top })
+	to = sort.Search(len(b.rows), func(i int) bool { return b.rowY(i) >= bottom })
+	return from, to
 }
 
 func textTop(top, lineHeight, size float32) float32 {
 	return top + (lineHeight-size)/2
 }
 
-func (l *Layout) paintFragment(p *ui.Painter, x, y float32, part fragment, runs *TextRunCache) {
+func (l *Layout) paintFragment(p *ui.Painter, x, y float32, part fragment, text paintTextFunc) {
 	color := l.colors.Text
 	if part.link != "" {
 		color = l.colors.Link
 	}
-	runs.paint(p, x, y, part, color)
+	text(x, y, part.text, part.font, color)
 	if part.marks&notedoc.Strike != 0 {
 		strike := y + part.font.Size*.55
 		p.Line(x, strike, x+part.width, strike, l.caretWidth, color)

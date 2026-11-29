@@ -183,10 +183,17 @@ func (c *Context) Key(key any) *Context {
 	return &copy
 }
 
-func (c *Context) Root() Element     { return c.root }
+func (c *Context) Root() Element { return c.root }
+
+// WriteClipboard replaces the desktop clipboard with text from this surface.
+func (c *Context) WriteClipboard(text string) { c.surface.scope.SetClipboard(text) }
+
 func (c *Context) Theme() *Theme     { return c.theme }
 func (c *Context) SetTheme(t *Theme) { *c.theme = *t }
 func (c *Context) InListRow() bool   { return *c.deferred }
+
+// Invalidate schedules a new frame for this surface.
+func (c *Context) Invalidate() { c.surface.Invalidate() }
 
 func (c *Context) InvalidateAfterLayout(needed func() bool) {
 	c.surface.scope.Post(func() {
@@ -288,7 +295,7 @@ type element struct {
 	style                                                              core.Style
 	transition                                                         *ElementTransition
 	children                                                           []Element
-	label, description, text, placeholder                              string
+	label, description, text, placeholder, accessibilityText           string
 	role                                                               Role
 	level                                                              int
 	focus, autofocus, disabled, hidden, dragWindow, noInput, passInput bool
@@ -501,6 +508,11 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 		r := Rect{float32(b.Origin.X), float32(b.Origin.Y), float32(b.Size.Width), float32(b.Size.Height)}
 		if first.state.bounds != r {
 			first.state.bounds = r
+			// A TextSink follows a caret that its parent already laid out.
+			// Moving only this absolute input needs no second surface frame.
+			if first.kind == kindTextSink {
+				return
+			}
 			if !s.layoutQueued {
 				s.layoutQueued = true
 				s.scope.Post(func() { s.layoutQueued = false; s.Invalidate() })

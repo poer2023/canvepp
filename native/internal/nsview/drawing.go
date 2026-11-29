@@ -189,10 +189,15 @@ type TextBreak struct {
 // TextBreaks returns the boundaries used to wrap a single line, including
 // the leading offset. seg is caller-owned scratch. Invalid UTF-8 returns nil.
 func TextBreaks(line string, seg *segmenter.Segmenter) []TextBreak {
+	return AppendTextBreaks(nil, line, seg)
+}
+
+// AppendTextBreaks appends the same boundaries to a caller-owned buffer.
+func AppendTextBreaks(dst []TextBreak, line string, seg *segmenter.Segmenter) []TextBreak {
 	if seg.InitWithString(line) != nil {
 		return nil
 	}
-	breaks := make([]TextBreak, 1, len(line)/2+1)
+	breaks := append(slices.Grow(dst, len(line)/2+1), TextBreak{})
 	words, clusters := seg.LineIterator(), seg.GraphemeIterator()
 	legal := 0
 	for clusters.Next() {
@@ -358,6 +363,16 @@ func (p *Painter) DrawTextRun(x, y float32, run TextRun, color Color) {
 	run.op.X, run.op.Y = x, y
 	p.drawing.SetFillColor(color.native())
 	p.drawing.Ops = append(p.drawing.Ops, run.op)
+}
+
+// TextAscent measures the distance from the top of a run to its baseline.
+func (p *Painter) TextAscent(text string, font Font) float32 {
+	return p.drawing.TextMetrics(text, font.native()).Ascent
+}
+
+// TextFontBaseline draws a run at a baseline the caller already measured.
+func (p *Painter) TextFontBaseline(x, y float32, text string, font Font, color Color) {
+	p.drawing.SetTextBaseline(core.BaselineAlphabetic).SetFillColor(color.native()).FillText(text, x, y, font.native())
 }
 
 func (p *Painter) TextLayout(layout *TextLayout, x, y float32, color Color) {
