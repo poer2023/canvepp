@@ -30,7 +30,6 @@ type noteEditorTools struct {
 	linkValue   string
 	linkError   string
 	title       *string
-	titleBusy   bool
 }
 
 type noteTool struct {
@@ -141,69 +140,72 @@ func (a *desktop) noteToolCommands(edit *noteEditSession, color func(string)) []
 
 func noteToolbarWidth(count int) float32 { return float32(count*noteToolSize + 8) }
 
+type noteToolSurface struct {
+	Background, Ink ui.Color
+}
+
+func tintedNoteToolSurface(background, ink ui.Color) noteToolSurface {
+	return noteToolSurface{Background: background.Mix(ink, .07), Ink: ink}
+}
+
 // NoteToolbar renders the shared editor commands, collapsing to a native
 // menu when width is insufficient. A nil color callback omits note color.
-func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float32, color func(string)) ui.Element {
+func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float32, color func(string), surface noteToolSurface) ui.Element {
 	commands := a.noteToolCommands(edit, color)
 	w := noteToolbarWidth(len(commands))
 	if w > width {
 		w = noteToolbarWidth(1)
 	}
-	bar := a.chromeSurface(c, ui.Row(c.Key("note-tools")), 6).Label("便签编辑工具栏").
+	bar := ui.Row(c.Key("note-tools")).Label("便签编辑工具栏").
 		Size(w, noteToolHeight).Padding(4).AlignItems(ui.Center).Shrink(0)
-	available := func() bool { return a.noteSessionLive(edit) && !edit.tools.busy }
+	if surface == (noteToolSurface{}) {
+		a.chromeSurface(c, bar, 6)
+	} else {
+		bar.Background(surface.Background).Radius(6)
+	}
+	button := func(icon *ui.SVG, label string, selected bool) ui.Element {
+		return noteToolButton(c, icon, label, surface, selected, edit.tools.busy || edit.ending)
+	}
 	execute := func(fn func()) {
-		if !available() {
-			return
-		}
-		fn()
-		if !edit.tools.busy && edit.tools.linkEdit == nil {
-			edit.input.Focus()
+		a.useNoteEditor(edit, func() {
+			fn()
+			if !edit.tools.busy && edit.tools.linkEdit == nil {
+				edit.input.Focus()
+			}
+		})
+	}
+	menu := func(m *ui.Menu, build func()) {
+		if m.HasChoice() {
+			execute(build)
+		} else {
+			build()
 		}
 	}
 	return bar.Children(func() {
 		if w < noteToolbarWidth(len(commands)) {
-			disable(noteWindowButton(c, icons["more"], "更多编辑工具", c.Theme().Text), edit.tools.busy).
+			button(icons["more"], "更多编辑工具", false).
 				Bind(&edit.tools.first).OnBlur(func() { edit.input.CheckBlur(c) }).Menu(func(m *ui.Menu) {
-				if m.HasChoice() && !available() {
-					return
-				}
-				for _, tool := range commands {
-					if tool.menu != nil {
-						m.Submenu(tool.label, func(sub *ui.Menu) { tool.menu(sub) })
-					} else if m.Item(tool.label).Checked(tool.selected).Chosen() {
-						execute(tool.action)
+				menu(m, func() {
+					for _, tool := range a.noteToolCommands(edit, color) {
+						if tool.menu != nil {
+							m.Submenu(tool.label, tool.menu)
+						} else if m.Item(tool.label).Checked(tool.selected).Chosen() {
+							tool.action()
+						}
 					}
-				}
-				// Native menu actions replay the builder, so refocus only
-				// after a chosen command, including nested choices.
-				if m.HasChoice() && !edit.tools.busy && edit.tools.linkEdit == nil {
-					edit.input.Focus()
-				}
+				})
 			})
 			return
 		}
 		for i, tool := range commands {
-			b := noteWindowButton(c, tool.icon, tool.label, c.Theme().Text).Selected(tool.selected)
-			if tool.selected {
-				feedback(c, b, c.Theme().SurfacePressed, c.Theme().Text)
-			}
-			disable(b, edit.tools.busy).OnBlur(func() { edit.input.CheckBlur(c) })
+			b := button(tool.icon, tool.label, tool.selected).OnBlur(func() { edit.input.CheckBlur(c) })
 			if i == 0 {
 				b.Bind(&edit.tools.first)
 			}
 			if tool.menu == nil {
 				b.OnClick(func() { execute(tool.action) })
 			} else {
-				b.Menu(func(m *ui.Menu) {
-					if m.HasChoice() && !available() {
-						return
-					}
-					tool.menu(m)
-					if m.HasChoice() && !edit.tools.busy {
-						edit.input.Focus()
-					}
-				})
+				b.Menu(func(m *ui.Menu) { menu(m, func() { tool.menu(m) }) })
 			}
 		}
 	})

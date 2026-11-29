@@ -59,10 +59,10 @@ type notesLibrary struct {
 	title, savedTitle, titleID string
 	titleField                 ui.Handle
 	saving, switching          bool
-	saveAgain                  bool
-	next                       func(error)
 	saveErr, loadErr           error
 	editorErr                  error
+	preview                    *noteEditSession
+	titleFocus                 bool
 	readOnly                   *noteview.Editor
 	readOnlyNote               Note
 	readOnlyImages             noteImageView

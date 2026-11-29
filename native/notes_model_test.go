@@ -302,10 +302,6 @@ func TestGlobalNoteLibrarySessionReservesIDAcrossCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.beginCanvasNote(other, false, nil)
-	if a.notes.active != nil {
-		t.Fatal("canvas acquired the library's edit")
-	}
 	a.noteSessionChanged(edit, "库中编辑")
 	done := false
 	a.EndGlobalNoteEdit(func(err error) {

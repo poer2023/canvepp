@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strings"
 	"time"
 
 	"canvepp/native/internal/notedoc"
@@ -12,6 +13,7 @@ import (
 
 const (
 	canvasNoteDraftDelay = 500 * time.Millisecond
+	noteAutosaveDelay    = 800 * time.Millisecond
 	canvasNoteColorKey   = "last_note_color"
 )
 
@@ -37,30 +39,33 @@ type canvasNoteEditing struct {
 }
 
 type noteEditSession struct {
-	tools        noteEditorTools
-	note         Note
-	committed    *noteHistory
-	canvas       *Editor
-	node         Node
-	body         string
-	baseline     string
-	input        *noteview.Editor
-	draft        NoteDraft
-	timer        *time.Timer
-	generation   uint64
-	newRevision  int
-	newNote      bool
-	placing      bool
-	positioned   bool
-	writing      bool
-	ready        bool
-	discarded    bool
-	err          error
-	history      []bool
-	historyError error
-	commits      []string
-	wait         []func(error)
-	resetDraft   bool
+	tools           noteEditorTools
+	note            Note
+	committed       *noteHistory
+	canvas          *Editor
+	node            Node
+	body            string
+	baseline        string
+	input           *noteview.Editor
+	draft           NoteDraft
+	timer           *time.Timer
+	autosave        *time.Timer
+	passive, ending bool
+	historyDelta    *NoteDelta
+	generation      uint64
+	newRevision     int
+	newNote         bool
+	placing         bool
+	positioned      bool
+	writing         bool
+	ready           bool
+	discarded       bool
+	err             error
+	history         []bool
+	historyError    error
+	commits         []noteCommit
+	wait            []func(error)
+	resetDraft      bool
 }
 
 func (a *desktop) postNoteDraft(fn func()) {
@@ -93,13 +98,17 @@ func (a *desktop) beginCanvasNote(node Node, placing bool, point *Point) {
 		a.notes.active != nil && a.notes.active.node.noteIdentity() == node.noteIdentity() {
 		return
 	}
-	if other := a.notes.library; other != nil && other.node.noteIdentity() == node.noteIdentity() {
-		return
-	}
-	if w := a.noteWindows.open[node.noteIdentity()]; w != nil {
-		w.focus()
-		return
-	}
+	canvas := a.editor
+	a.claimNoteEdit(node.noteIdentity(), nil, func(err error) {
+		if err == nil && a.editor == canvas && !a.closing {
+			a.mountCanvasNote(node, placing, point)
+		} else if err != nil {
+			a.message(err.Error())
+		}
+	})
+}
+
+func (a *desktop) mountCanvasNote(node Node, placing bool, point *Point) {
 	var edit *noteEditSession
 	for _, pending := range a.notes.pending {
 		if pending.node.noteIdentity() != node.noteIdentity() || pending.discarded {
@@ -134,7 +143,7 @@ func (a *desktop) beginCanvasNote(node Node, placing bool, point *Point) {
 			InitialSelection: noteview.SelectStart,
 			OnTab:            func(bool) { edit.tools.first.Focus() },
 			OnCommit: func(reason noteview.CommitReason) {
-				if a.notes.active == edit {
+				if a.notes.active == edit && !edit.ending {
 					a.commitCanvasNote()
 					if reason != noteview.CommitBlur {
 						a.canvas.Focus()
@@ -200,7 +209,7 @@ func (a *desktop) newNoteEditSession(canvas *Editor, node Node, options noteview
 }
 
 func (a *desktop) noteSessionChanged(edit *noteEditSession, body string) {
-	if edit.discarded {
+	if edit.discarded || edit.passive || edit.ending {
 		return
 	}
 	if a.notes.active != edit && a.notes.library != edit {
@@ -229,11 +238,14 @@ func (a *desktop) noteSessionChanged(edit *noteEditSession, body string) {
 		body = edit.node.Config.Text
 	}
 	edit.body, edit.ready, edit.historyError = body, false, nil
-	edit.stopTimer()
+	edit.stopDraftTimer()
+	a.scheduleNoteAutosave(edit)
+	a.refreshNotePreview(edit)
 	generation := edit.generation
 	edit.timer = time.AfterFunc(canvasNoteDraftDelay, func() {
 		a.postNoteDraft(func() {
-			if edit.generation == generation {
+			if edit.generation == generation && edit.err == nil {
+				edit.timer = nil
 				edit.ready = true
 				a.writeCanvasNoteDraft(edit)
 			}
@@ -241,7 +253,42 @@ func (a *desktop) noteSessionChanged(edit *noteEditSession, body string) {
 	})
 }
 
+func (a *desktop) scheduleNoteAutosave(edit *noteEditSession) {
+	if edit.autosave != nil {
+		edit.autosave.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(noteAutosaveDelay, func() {
+		a.postNoteDraft(func() {
+			if edit.autosave != timer {
+				return
+			}
+			edit.autosave = nil
+			if w := a.noteWindows.open[edit.node.noteIdentity()]; w != nil && w.edit == edit && edit.placing {
+				if title := a.noteSessionTitle(edit); title != "" {
+					a.placeFloatingNote(w, "", title)
+				}
+			}
+			a.queueNoteSessionCommit(edit, false)
+			if edit.err != nil && slices.Contains(a.notes.pending, edit) {
+				a.retryCanvasNoteCommit(edit)
+			}
+			a.settleCanvasNoteCommits()
+			a.refreshNotePreview(edit)
+		})
+	})
+	edit.autosave = timer
+}
+
 func (edit *noteEditSession) stopTimer() {
+	if edit.autosave != nil {
+		edit.autosave.Stop()
+		edit.autosave = nil
+	}
+	edit.stopDraftTimer()
+}
+
+func (edit *noteEditSession) stopDraftTimer() {
 	edit.generation++
 	if edit.timer != nil {
 		edit.timer.Stop()
@@ -258,26 +305,64 @@ func (a *desktop) commitCanvasNote() {
 	}
 }
 
-// Both hosts take a snapshot immediately. Input after a commit shortcut can
+type noteCommit struct {
+	body, title string
+	boundary    bool
+}
+
+func (a *desktop) noteSessionTitle(edit *noteEditSession) string {
+	if edit.tools.title != nil {
+		return strings.TrimSpace(*edit.tools.title)
+	}
+	if l := &a.notesLibrary; a.notes.library == edit && l.titleID == edit.note.ID {
+		return strings.TrimSpace(l.title)
+	}
+	return edit.note.Title
+}
+
+// All hosts take a snapshot immediately. Input after a commit shortcut can
 // begin a fresh draft while the previous snapshot is still writing.
 func (a *desktop) commitNoteSession(edit *noteEditSession) {
+	a.queueNoteSessionCommit(edit, true)
+}
+
+func (a *desktop) queueNoteSessionCommit(edit *noteEditSession, boundary bool) {
 	edit.stopTimer()
-	if edit.placing || edit.discarded {
+	if edit.placing || edit.discarded || edit.passive {
 		return
 	}
+	snapshot := noteCommit{body: edit.body, title: a.noteSessionTitle(edit), boundary: boundary}
 	if len(edit.commits) != 0 {
-		if edit.commits[len(edit.commits)-1] != edit.body {
-			edit.commits = append(edit.commits, edit.body)
+		last := &edit.commits[len(edit.commits)-1]
+		if last.body == snapshot.body && last.title == snapshot.title {
+			last.boundary = last.boundary || boundary
+		} else {
+			edit.commits = append(edit.commits, snapshot)
 		}
 		return
 	}
-	if edit.body == edit.node.Config.Text && edit.draft.UpdatedAt == "" && !edit.writing && !edit.resetDraft {
+	if snapshot.body == edit.node.Config.Text && snapshot.title == edit.note.Title &&
+		edit.draft.UpdatedAt == "" && !edit.writing && !edit.resetDraft {
+		if boundary {
+			edit.endHistoryGroup()
+		}
 		return
 	}
-	edit.commits = append(edit.commits, edit.body)
+	edit.commits = append(edit.commits, snapshot)
 	if !slices.Contains(a.notes.pending, edit) {
 		a.notes.pending = append(a.notes.pending, edit)
 	}
+}
+
+func (edit *noteEditSession) endHistoryGroup() {
+	edit.historyDelta = nil
+	if h := edit.committed; h != nil && h.group == edit {
+		h.group = nil
+	}
+}
+
+func (edit *noteEditSession) saving() bool {
+	return !edit.passive && (edit.autosave != nil || edit.writing || len(edit.commits) != 0 && edit.err == nil)
 }
 
 func (a *desktop) afterNoteSessionCommit(edit *noteEditSession, done func(error)) {
@@ -330,7 +415,7 @@ func (a *desktop) writeCanvasNoteDraft(edit *noteEditSession) {
 	}
 	body := edit.body
 	if len(edit.commits) > 0 {
-		body = edit.commits[0]
+		body = edit.commits[0].body
 	} else if !edit.ready {
 		return
 	}
@@ -372,7 +457,7 @@ func (a *desktop) writeCanvasNoteDraft(edit *noteEditSession) {
 				}
 			}
 			a.settleCanvasNoteCommits()
-			a.invalidateNoteWindow(edit.node.noteIdentity())
+			a.refreshNotePreview(edit)
 		})
 	}()
 }
@@ -400,7 +485,7 @@ func (a *desktop) settleCanvasNoteCommits() {
 			return
 		}
 		if !edit.discarded && len(edit.commits) > 0 {
-			if edit.draft.UpdatedAt == "" || edit.draft.Body != edit.commits[0] || edit.resetDraft {
+			if edit.draft.UpdatedAt == "" || edit.draft.Body != edit.commits[0].body || edit.resetDraft {
 				a.writeCanvasNoteDraft(edit)
 				if edit.writing {
 					return
@@ -414,19 +499,29 @@ func (a *desktop) settleCanvasNoteCommits() {
 				continue
 			}
 			edit.note = next
+			if l := &a.notesLibrary; a.notes.library == edit && l.titleID == next.ID {
+				l.savedTitle = next.Title
+			}
 			edit.node.Config.Text, edit.node.NoteColor = next.Body, next.Color
-			edit.baseline = notedoc.Parse(edit.draft.Body).Markdown()
+			edit.baseline = notedoc.Parse(next.Body).Markdown()
 			edit.input.MarkCommitted(edit.baseline)
 			if edit.body == edit.draft.Body {
 				edit.ready = false
 			}
 			edit.draft = NoteDraft{}
+			if edit.commits[0].boundary {
+				edit.endHistoryGroup()
+			}
 			edit.commits = edit.commits[1:]
+			a.refreshGlobalNote(next.ID)
 			if len(edit.commits) > 0 {
 				continue
 			}
 		}
 		a.removePendingNoteEdit(edit)
+		if a.notes.library == edit {
+			a.notesLibrary.saveErr = nil
+		}
 		for _, redo := range edit.history {
 			if edit.committed != nil {
 				a.replaySessionHistory(edit, redo)
@@ -475,7 +570,7 @@ func (a *desktop) clearNoteSessionDraft(edit *noteEditSession) {
 				a.writeCanvasNoteDraft(edit)
 			}
 			a.settleCanvasNoteCommits()
-			a.invalidateNoteWindow(edit.node.noteIdentity())
+			a.refreshNotePreview(edit)
 		})
 	}()
 }
@@ -652,7 +747,7 @@ func (a *desktop) canvasNoteEditor(c *ui.Context) {
 	viewportW, viewportH := float32(a.canvasW), float32(a.canvasH)
 	ui.Box(c.Key(edit)).Absolute().Fill().PassThrough().Children(func() {
 		a.NoteEditor(c.Key("body"), edit, area.W, area.H, style).Absolute().Left(x).Top(y)
-		bar := a.NoteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) })
+		bar := a.NoteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) }, noteToolSurface{})
 		// Use the same above, then below positioning as nodeToolbar.
 		count := 13
 		if _, selected := edit.input.SelectedImage(); selected {
@@ -703,38 +798,46 @@ func (a *desktop) toggleCanvasNoteTask(n Node, point Point) bool {
 		return false
 	}
 	n = a.editor.resolvedNote(n)
-	if state.measure == nil || a.isEditingCanvasNote(a.editor, n.ID) || a.IsNoteWindowOpen(n.noteIdentity()) {
+	if state.measure == nil || a.isEditingCanvasNote(a.editor, n.ID) {
 		return false
 	}
-	for _, pending := range state.pending {
-		if pending.node.noteIdentity() == n.noteIdentity() && !pending.discarded {
-			return false
-		}
-	}
-	entry, layout, local := a.canvasNoteHitLayout(n, point)
+	n = a.canvasNoteForPaint(a.editor, n)
+	_, layout, local := a.canvasNoteHitLayout(n, point)
 	if layout == nil {
 		return false
 	}
-	block, hit := layout.TaskAt(local)
-	if !hit {
+	if _, hit := layout.TaskAt(local); !hit {
 		return false
 	}
-	n.Config.Text = notedoc.NewState(entry.doc).ToggleTask(block).Doc.Markdown()
-	if err := a.editor.Edit(n); err != nil {
-		a.message(err.Error())
-	}
+	canvas := a.editor
+	a.claimNoteEdit(n.noteIdentity(), nil, func(err error) {
+		if err != nil {
+			a.message(err.Error())
+			return
+		}
+		if a.editor != canvas || !canvas.visible(n) {
+			return
+		}
+		current := canvas.resolvedNote(n)
+		entry, layout, local := a.canvasNoteHitLayout(current, point)
+		if layout == nil {
+			return
+		}
+		if block, hit := layout.TaskAt(local); hit {
+			current.Config.Text = notedoc.NewState(entry.doc).ToggleTask(block).Doc.Markdown()
+			if err := canvas.Edit(current); err != nil {
+				a.message(err.Error())
+			}
+		}
+	})
 	return true
 }
 
 func (a *desktop) canvasNoteForPaint(e *Editor, n Node) Node {
 	n = e.resolvedNote(n)
-	if a.IsNoteWindowOpen(n.noteIdentity()) {
-		return n
-	}
-	for _, edit := range a.notes.pending {
-		if !edit.discarded && edit.canvas == e && edit.committed == nil && edit.node.ID == n.ID {
+	if !a.isEditingCanvasNote(e, n.ID) {
+		if edit := a.noteEditOwner(n.noteIdentity()); edit != nil && !edit.placing {
 			n.Config.Text = edit.body
-			break
 		}
 	}
 	return n
@@ -757,17 +860,23 @@ func (a *desktop) paintNewCanvasNote(p *ui.Painter, e *Editor, r ui.Rect, x, y, 
 }
 
 func (a *desktop) commitNoteDraft(edit *noteEditSession) (Note, error) {
-	if edit.committed == nil {
-		return edit.canvas.CommitNoteDraft(edit.node.ID, edit.note.Revision, edit.draft)
-	}
 	content := edit.note.Content()
-	content.Body = edit.draft.Body
+	content.Body, content.Title = edit.draft.Body, edit.commits[0].title
 	old, next, err := a.store.changeNote(edit.note.ID, content, edit.note.Revision, nil, &edit.draft)
 	if err == nil && old != next {
-		edit.committed.push(NoteDelta{NoteID: old.ID, Before: old.Content(), After: next.Content()})
-		// Refresh other hosts after this session adopts its own commit.
-		edit.note = next
-		a.refreshGlobalNote(next.ID)
+		delta := NoteDelta{NoteID: old.ID, CardID: edit.node.ID, Before: old.Content(), After: next.Content()}
+		if h := edit.committed; h != nil {
+			h.recordEdit(edit, delta)
+		} else {
+			e := edit.canvas
+			if len(e.undo) > 0 && edit.historyDelta != nil && e.undo[len(e.undo)-1].Note == edit.historyDelta &&
+				edit.historyDelta.After == delta.Before {
+				edit.historyDelta.After = delta.After
+			} else {
+				e.recordNoteDelta(delta, nil)
+				edit.historyDelta = e.undo[len(e.undo)-1].Note
+			}
+		}
 	}
 	return next, err
 }

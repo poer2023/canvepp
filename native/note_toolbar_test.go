@@ -282,16 +282,17 @@ func TestNativeNoteToolsTitleAndLink(t *testing.T) {
 	app.WaitFor("label:编辑便签标题", time.Second)
 	app.Type("label:编辑便签标题", "新标题")
 	app.Key("enter")
-	waitForG5(t, app, func() bool { return w.edit.tools.title == nil })
+	f.wait(t, app, func() bool { return w.edit.tools.title == nil })
 	if saved := mustNote(t, f.store, w.record.NoteID); saved.DisplayName() != "新标题" || len(w.history.undo) != 1 {
 		t.Fatal("title did not save into the floating window history", saved.Title, w.history.undo)
 	}
 	app.DoublePress("label:便签标题")
-	app.Type("label:编辑便签标题", "取消")
+	app.Type("label:编辑便签标题", "快捷保存")
 	app.Key("escape")
+	f.wait(t, app, func() bool { return w.edit.tools.title == nil })
 	app.WaitForGone("label:编辑便签标题", time.Second)
-	if saved := mustNote(t, f.store, w.record.NoteID); saved.DisplayName() != "新标题" {
-		t.Fatal("Escape changed the title", saved)
+	if saved := mustNote(t, f.store, w.record.NoteID); !strings.Contains(saved.DisplayName(), "快捷保存") {
+		t.Fatal("Escape did not save the title", saved)
 	}
 	app.Key("mod+k")
 	app.Type("label:网址", "file:///tmp/ignored")

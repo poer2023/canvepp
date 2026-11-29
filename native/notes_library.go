@@ -253,6 +253,9 @@ func (a *desktop) noteLibraryRowKey(ev ui.InputEvent, list *ui.ListState, item N
 func (a *desktop) noteLibraryDetail(c *ui.Context, item NoteListEntry) {
 	l := &a.notesLibrary
 	edit := a.startLibraryNote(item)
+	if edit != nil && edit.passive {
+		a.syncPassiveNote(edit, item.Note)
+	}
 	text, title := item.Body, item.Title
 	if edit != nil {
 		text, title = edit.body, edit.note.Title
@@ -268,7 +271,7 @@ func (a *desktop) noteLibraryDetail(c *ui.Context, item NoteListEntry) {
 	}
 	t := c.Theme()
 	ui.Row(c.Key("note-detail-title")).FillWidth().Height(36).AlignItems(ui.Center).Gap(5).Children(func() {
-		if edit != nil {
+		if edit != nil && !edit.passive {
 			placeholder := l.placeholder
 			if strings.TrimSpace(placeholder) == "" {
 				placeholder = "未命名便签"
@@ -292,6 +295,16 @@ func (a *desktop) noteLibraryDetail(c *ui.Context, item NoteListEntry) {
 				return true
 			}, "escape", "mod+enter")
 			disable(field, l.switching)
+			if l.titleFocus {
+				l.titleFocus = false
+				field.AutoFocus()
+			}
+		} else if edit != nil {
+			button := ui.ButtonBase(c.Key("preview-title")).Label("编辑便签标题").Grow(1).MinWidth(0).
+				Height(30).Padding(0, 5).Justify(ui.Start).Radius(5)
+			commandHint(c, feedback(c, button, ui.Transparent, t.Text), "编辑便签标题").Children(func() {
+				fittingLabel(c, a.noteWithLiveBody(item.Note).DisplayName(), 16, 500).Grow(1)
+			}).OnClick(func() { a.useNoteEditor(edit, func() { l.titleFocus = true }) })
 		} else {
 			fittingLabel(c, item.DisplayName(), 16, 500).TextColor(t.Text).Grow(1)
 		}
@@ -320,7 +333,9 @@ func (a *desktop) noteLibraryEditorToolbar(c *ui.Context, item NoteListEntry, ed
 	l.toolsWidth = row.Bounds().W
 	row.Children(func() {
 		if edit != nil && !l.switching && l.toolsWidth > 0 {
-			a.NoteToolbar(c, edit, l.toolsWidth, func(color string) { a.changeLibraryNoteColor(item.ID, color) })
+			bg, style := canvasNoteStyle(c.Theme(), item.Color)
+			a.NoteToolbar(c, edit, l.toolsWidth, func(color string) { a.changeLibraryNoteColor(item.ID, color) },
+				tintedNoteToolSurface(bg, style.Colors.Text))
 			return
 		}
 		button := ui.ButtonBase(c.Key("note-color")).Label("便签颜色").Size(30, 30).Center().Radius(5)
@@ -358,7 +373,11 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 		area := ui.Rect{X: pad, Y: pad, W: size.W - 2*pad, H: size.H - 2*pad}
 		if edit != nil {
 			a.NoteEditor(c.Key(edit), edit, area.W, area.H, style).Absolute().Left(pad).Top(pad)
-			a.NoteEditorOverlays(c, edit, size.W, size.H, area)
+			if edit.passive {
+				a.noteBodyTakeover(c, edit, area)
+			} else {
+				a.NoteEditorOverlays(c, edit, size.W, size.H, area)
+			}
 			return
 		}
 		a.prepareNoteImages(c)
@@ -374,25 +393,26 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 func (a *desktop) noteLibraryFooter(c *ui.Context, item NoteListEntry, edit *noteEditSession) {
 	l := &a.notesLibrary
 	status, errText := "已保存", ""
+	owner := a.noteEditOwner(item.ID)
 	switch {
 	case item.DeletedAt != "":
 		status = "已移入回收站"
-	case item.Pinned:
-		status = "已钉到桌面"
 	case l.saveErr != nil:
 		status, errText = "保存失败", l.saveErr.Error()
-	case edit != nil && edit.err != nil:
-		status, errText = "保存失败", edit.err.Error()
+	case owner != nil && owner.err != nil:
+		status, errText = "保存失败", owner.err.Error()
 	case l.editorErr != nil:
 		status, errText = "暂不可编辑", l.editorErr.Error()
-	case l.saving || edit != nil && (edit.writing || edit.body != edit.note.Body || l.title != l.savedTitle):
+	case l.saving || owner != nil && owner.saving():
 		status = "保存中"
 	}
 	ui.Row(c.Key("note-status")).FillWidth().Height(32).AlignItems(ui.Center).Gap(6).Children(func() {
 		a.noteLibraryStatus(c, status, errText)
 		if errText != "" {
 			iconButton(c, "refresh", "重试保存或打开便签", func() {
-				if edit != nil {
+				if edit != nil && edit.passive {
+					a.useNoteEditor(edit, edit.input.Focus)
+				} else if edit != nil {
 					a.saveLibraryNote()
 				} else {
 					a.startLibraryNote(item)
