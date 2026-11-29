@@ -1,0 +1,36 @@
+goos: darwin
+goarch: arm64
+pkg: canvepp/native/experiments/richtext
+cpu: Apple M4
+Benchmark64KiB/single-paragraph/transaction         	      60	     94709 ns/op	         0.1680 cpu-p95-ms/key	         0.1767 elapsed-p95-ms/key	   39836 B/op	      60 allocs/op
+Benchmark64KiB/single-paragraph/transaction         	      60	     86774 ns/op	         0.1230 cpu-p95-ms/key	         0.1333 elapsed-p95-ms/key	   39836 B/op	      60 allocs/op
+Benchmark64KiB/single-paragraph/transaction         	      60	     88284 ns/op	         0.1590 cpu-p95-ms/key	         0.1765 elapsed-p95-ms/key	   39836 B/op	      60 allocs/op
+Benchmark64KiB/single-paragraph/headless-key        	      60	  39457775 ns/op	        40.60 cpu-p95-ms/key	        41.45 elapsed-p95-ms/key	 7329388 B/op	   87991 allocs/op
+Benchmark64KiB/single-paragraph/headless-key        	      60	  44344381 ns/op	        45.55 cpu-p95-ms/key	        60.07 elapsed-p95-ms/key	 7329114 B/op	   87988 allocs/op
+Benchmark64KiB/single-paragraph/headless-key        	      60	  43985628 ns/op	        46.21 cpu-p95-ms/key	        54.06 elapsed-p95-ms/key	 7329110 B/op	   87988 allocs/op
+Benchmark64KiB/many-paragraphs/transaction          	      60	     20524 ns/op	         0.03500 cpu-p95-ms/key	         0.03475 elapsed-p95-ms/key	    7892 B/op	      60 allocs/op
+Benchmark64KiB/many-paragraphs/transaction          	      60	     18296 ns/op	         0.02800 cpu-p95-ms/key	         0.03350 elapsed-p95-ms/key	    7892 B/op	      60 allocs/op
+Benchmark64KiB/many-paragraphs/transaction          	      60	     37570 ns/op	         0.04300 cpu-p95-ms/key	         0.05804 elapsed-p95-ms/key	    7892 B/op	      60 allocs/op
+Benchmark64KiB/many-paragraphs/headless-key         	      60	  12525528 ns/op	        17.57 cpu-p95-ms/key	        23.32 elapsed-p95-ms/key	  362613 B/op	    1621 allocs/op
+Benchmark64KiB/many-paragraphs/headless-key         	      60	   8141651 ns/op	        12.19 cpu-p95-ms/key	        12.88 elapsed-p95-ms/key	  357402 B/op	    1621 allocs/op
+Benchmark64KiB/many-paragraphs/headless-key         	      60	   6869346 ns/op	         8.558 cpu-p95-ms/key	         8.858 elapsed-p95-ms/key	  357407 B/op	    1621 allocs/op
+PASS
+ok  	canvepp/native/experiments/richtext	19.807s
+
+Additional CPU profile, 80 samples per headless fixture in one process:
+File: canvepp-r1-bench.test
+Type: cpu
+Time: 2026-11-29 17:02:43 CST
+Duration: 6.77s, Total samples = 6.10s (90.10%)
+Showing nodes accounting for 5.10s, 83.61% of 6.10s total
+Dropped 128 nodes (cum <= 0.03s)
+Showing top 8 nodes out of 129
+      flat  flat%   sum%        cum   cum%
+     2.69s 44.10% 44.10%      4.33s 70.98%  github.com/nsgo-dev/nsgo/internal/driver.UTF16Len (inline)
+     1.18s 19.34% 63.44%      1.19s 19.51%  unicode/utf16.RuneLen (inline)
+     0.50s  8.20% 71.64%      0.50s  8.20%  runtime.madvise
+     0.44s  7.21% 78.85%      0.44s  7.21%  runtime.decoderune
+     0.09s  1.48% 80.33%      0.09s  1.48%  syscall.rawsyscalln
+     0.08s  1.31% 81.64%      0.08s  1.31%  runtime.kevent
+     0.06s  0.98% 82.62%      4.62s 75.74%  github.com/nsgo-dev/nsgo/core.approxText.carets
+     0.06s  0.98% 83.61%      0.06s  0.98%  runtime.memclrNoHeapPointers
