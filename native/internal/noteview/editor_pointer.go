@@ -41,11 +41,8 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 		}
 		e.drag, e.hasGoalX = nil, false
 		local := e.contentPoint(point)
-		if (event.Mods&ui.Cmd != 0 || e.options.KeepEditing && !e.focused) && e.options.OnOpenLink != nil {
-			if link := e.layout.LinkAt(local); link != "" {
-				e.options.OnOpenLink(link)
-				return true
-			}
+		if (event.Mods&ui.Cmd != 0 || e.options.KeepEditing && !e.focused) && e.openLinkAt(local, false) {
+			return true
 		}
 		e.Focus()
 		if block, ok := e.layout.TaskAt(local); ok && event.Clicks < 2 {

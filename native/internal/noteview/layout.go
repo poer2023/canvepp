@@ -414,7 +414,11 @@ func blockText(runs []notedoc.Run, key blockKey, codeFamily string, font ui.Font
 	if !inserted {
 		appendPiece(key.composing, appearance{composing: true})
 	}
-	return visible.String(), pieces
+	text := visible.String()
+	if key.composing == "" {
+		pieces = referencePieces(text, pieces)
+	}
+	return text, pieces
 }
 
 func (b *blockBuilder) boundaries(text string) []ui.TextBreak {

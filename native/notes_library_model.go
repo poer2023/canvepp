@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"canvepp/native/internal/notedoc"
+	"canvepp/native/internal/notegraph"
 	"canvepp/native/internal/noteview"
 	ui "canvepp/native/internal/nsview"
 	"golang.org/x/text/collate"
@@ -35,6 +36,10 @@ const (
 
 type notesLibrary struct {
 	mode       noteLibraryMode
+	modeLoaded bool
+	dates      noteLibraryDates
+	calendar   noteLibraryCalendarState
+	graph      noteLibraryGraphState
 	filter     int
 	sort       int
 	query      string
@@ -144,11 +149,21 @@ func (a *desktop) noteLibraryCanvasRefs(trashed bool) map[string][]NoteCanvasRef
 
 func filterLibraryNotes(items []NoteListEntry, filter noteLibraryFilter, order int, rawQuery string) []NoteListEntry {
 	query := parseLibraryQuery(rawQuery)
+	tag := libraryTagQuery(rawQuery)
 	items = slices.DeleteFunc(items, func(item NoteListEntry) bool {
 		if filter == noteLibraryUnplaced && len(item.Canvases) > 0 || filter == noteLibraryPinned && !item.Pinned {
 			return true
 		}
-		return len(query) != 0 && !query.matches(item.DisplayName()+"\n"+notedoc.Parse(item.Body).PlainText())
+		if len(query) == 0 && tag == "" {
+			return false
+		}
+		doc := notedoc.Parse(item.Body)
+		if tag != "" {
+			return !slices.ContainsFunc(notegraph.ExtractRelationRefs(doc), func(ref notegraph.RelationRef) bool {
+				return ref.Kind == notegraph.RelationTag && ref.Key == tag
+			})
+		}
+		return !query.matches(item.DisplayName() + "\n" + doc.PlainText())
 	})
 	type sortKey struct {
 		name string

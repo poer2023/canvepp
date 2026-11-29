@@ -9,21 +9,27 @@ import (
 
 func (a *desktop) createLibraryNote() {
 	a.leaveNotesLibrary(func() {
-		note, err := a.store.CreateNote(NoteContent{Color: a.notes.color})
-		if err != nil {
-			a.message("无法新建便签：" + err.Error())
-			return
-		}
-		l := &a.notesLibrary
-		l.mode, l.filter, l.query, l.selected = noteLibraryList, int(noteLibraryAll), "", note.ID
-		a.refreshNotesLibrary()
+		a.insertLibraryNote(NoteContent{Color: a.notes.color})
+	})
+}
+
+func (a *desktop) insertLibraryNote(content NoteContent) {
+	note, err := a.store.CreateNote(content)
+	if err != nil {
+		a.message("无法新建便签：" + err.Error())
+		return
+	}
+	l := &a.notesLibrary
+	l.filter, l.query, l.selected = int(noteLibraryAll), "", note.ID
+	a.refreshNotesLibrary()
+	if l.mode == noteLibraryList {
 		if index := l.rowIndex(note.ID); index >= 0 {
 			l.list[l.filter].ScrollTo(index, ui.Center)
 		}
-		if edit := a.startLibraryNote(NoteListEntry{Note: note}); edit != nil {
-			edit.input.Focus()
-		}
-	})
+	}
+	if edit := a.startLibraryNote(NoteListEntry{Note: note}); edit != nil {
+		edit.input.Focus()
+	}
 }
 
 func (a *desktop) noteLibraryActiveTools(c *ui.Context, item NoteListEntry) {

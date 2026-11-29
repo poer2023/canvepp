@@ -10,11 +10,14 @@ import (
 	ui "canvepp/native/internal/nsview"
 )
 
+var noteLibraryModeLabels = [...]string{"列表", "日历", "关系图"}
+
 var noteLibrarySortLabels = []string{"最近更新", "创建时间", "标题"}
 var noteLibraryFilterLabels = []string{"全部", "未放到画布", "已钉到桌面", "回收站"}
 
 func (a *desktop) notesLibraryPage(c *ui.Context) {
 	l := &a.notesLibrary
+	a.loadNoteLibraryMode()
 	a.refreshNotesLibrary()
 	ui.Column(c.Key(allNotes)).Fill().Radius(10).Clip().Background(c.Theme().Background).Label(allNotes).Children(func() {
 		pageHeader(c, allNotes, "返回当前画布", func() { a.openWorkspace("画布") }, func() {
@@ -27,12 +30,13 @@ func (a *desktop) notesLibraryPage(c *ui.Context) {
 				l.list[l.filter].ScrollTo(0, ui.Start)
 			}
 			disable(iconButton(c, "plus", "新建便签", a.createLibraryNote), l.switching)
-			iconButton(c, "board", "便签视图", nil, "视图：列表").Menu(func(m *ui.Menu) {
-				if m.Item("列表").Radio(l.mode == noteLibraryList).Chosen() {
-					a.changeNoteLibraryMode(noteLibraryList)
+			disable(iconButton(c, "board", "便签视图", nil, "视图："+noteLibraryModeLabels[l.mode]), l.switching).Menu(func(m *ui.Menu) {
+				for i, title := range noteLibraryModeLabels {
+					mode := noteLibraryMode(i)
+					if m.Item(title).Radio(l.mode == mode).Chosen() {
+						a.changeNoteLibraryMode(mode)
+					}
 				}
-				m.Item("日历").Radio(l.mode == noteLibraryCalendar).Disabled(true)
-				m.Item("关系图").Radio(l.mode == noteLibraryGraph).Disabled(true)
 				m.Separator()
 				if m.Item("导出便签为 Markdown…").Disabled(l.export.busy || l.switching).Chosen() {
 					a.exportLibraryNotes()
@@ -44,38 +48,63 @@ func (a *desktop) notesLibraryPage(c *ui.Context) {
 		} else if l.export.failed {
 			a.noteLibraryStatus(c, "导出失败", l.export.message)
 		}
-		// Other views can render into this region while sharing the header and drafts.
+		if l.loadErr != nil {
+			ui.Column(c).Fill().Center().Gap(8).Children(func() {
+				a.noteLibraryStatus(c, "无法读取便签", l.loadErr.Error())
+				iconButton(c, "refresh", "重试读取便签", func() { l.cache.init = false })
+			})
+			return
+		}
 		switch l.mode {
+		case noteLibraryCalendar:
+			a.noteLibraryAlternateView(c, a.noteLibraryCalendarView)
+		case noteLibraryGraph:
+			a.noteLibraryAlternateView(c, a.noteLibraryGraphView)
 		default:
 			a.noteLibraryListView(c)
 		}
 	})
 }
 
-func (a *desktop) changeNoteLibraryMode(mode noteLibraryMode) {
-	if mode != a.notesLibrary.mode {
-		a.leaveNotesLibrary(func() { a.notesLibrary.mode = mode })
-	}
-}
-
 func (a *desktop) noteLibraryListView(c *ui.Context) {
 	l := &a.notesLibrary
-	if l.loadErr != nil {
-		ui.Column(c).Fill().Center().Gap(8).Children(func() {
-			a.noteLibraryStatus(c, "无法读取便签", l.loadErr.Error())
-			iconButton(c, "refresh", "重试读取便签", func() { l.cache.init = false })
-		})
-		return
-	}
 	if l.selected == "" && len(l.entries) > 0 && !l.switching {
 		l.selected = l.entries[0].ID
 	}
 	w, _ := c.Size()
 	width := min(float32(310), max(float32(198), (w-a.sidebarWidth()-contentInset)*.35))
+	a.noteLibraryPanes(c, width, func() { a.noteLibraryRows(c) })
+}
+
+func (a *desktop) noteLibraryAlternateView(c *ui.Context, view func(*ui.Context)) {
+	w, _ := c.Size()
+	available := w - a.sidebarWidth() - contentInset - 2*pageInset
+	width := min(max(320, available*.60), max(320, available-232))
+	a.noteLibraryPanes(c, width, func() {
+		l := &a.notesLibrary
+		if l.filter == int(noteLibraryTrash) {
+			a.noteLibraryViewEmpty(c, "trash", "请切换到列表查看便签回收站")
+		} else if len(l.entries) == 0 && (strings.TrimSpace(l.query) != "" || l.filter != int(noteLibraryAll)) {
+			a.noteLibraryViewEmpty(c, "search-empty", "没有符合条件的便签")
+		} else {
+			view(c)
+		}
+	})
+}
+
+func (a *desktop) noteLibraryViewEmpty(c *ui.Context, icon, message string) {
+	ui.Column(c).Grow(1).FillWidth().Center().Gap(8).Children(func() {
+		emptyIcon(c, icon)
+		ui.Text(c, message).FontSize(12).TextColor(c.Theme().TextMuted)
+	})
+}
+
+func (a *desktop) noteLibraryPanes(c *ui.Context, width float32, content func()) {
+	l := &a.notesLibrary
 	ui.Row(c).Grow(1).MinHeight(0).FillWidth().Padding(6, pageInset, 14).Children(func() {
 		ui.Column(c.Key("notes-list-pane")).Width(width).Shrink(0).FillHeight().Clip().Padding(0, 8, 0, 0).Gap(5).Children(func() {
 			a.noteLibraryFilterButton(c)
-			a.noteLibraryRows(c)
+			content()
 		})
 		ui.Box(c).Width(1).Shrink(0).FillHeight().Background(c.Theme().Border)
 		ui.Column(c.Key("notes-edit-pane")).Grow(1).MinWidth(0).FillHeight().Clip().
@@ -312,7 +341,9 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 	l := &a.notesLibrary
 	view := l.readOnly
 	if edit == nil && (view == nil || item.Note != l.readOnlyNote) {
-		view = noteview.NewEditor(noteview.EditorOptions{Markdown: item.Body})
+		view = noteview.NewEditor(noteview.EditorOptions{Markdown: item.Body, ReadOnlyReferences: true, OnOpenLink: func(link string) {
+			a.openNoteReference(link, func(err error) { a.message(err.Error()) })
+		}})
 		view.SetLocked(true)
 		l.readOnly, l.readOnlyNote = view, item.Note
 	}

@@ -250,6 +250,15 @@ func (a *desktop) configureNoteTools(edit *noteEditSession, opts *noteview.Edito
 	}
 	if opts.OnOpenLink == nil {
 		opts.OnOpenLink = func(link string) {
+			if _, _, reference := noteview.ParseReferenceDestination(link); reference {
+				if window := a.noteWindows.open[edit.node.noteIdentity()]; window != nil && window.edit == edit {
+					if err := a.placePendingNoteWindow(window); err != nil {
+						a.noteToolError(edit, "链接未打开", err)
+						return
+					}
+					a.commitNoteSession(edit)
+				}
+			}
 			a.openNoteLink(edit.tools.scope, edit.node.noteIdentity(), link, func(err error) { a.noteToolError(edit, "链接未打开", err) })
 		}
 	}

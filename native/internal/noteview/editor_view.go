@@ -46,7 +46,11 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 	handle, showHandle := e.selectedImageHandle()
 	box := ui.Box(c).Size(width, height).Shrink(0).Clip().
 		Cursor(ui.CursorPointer).HandleInput(func(event ui.InputEvent) bool {
-		return !e.locked && e.pointer(event)
+		if !e.locked {
+			return e.pointer(event)
+		}
+		return e.options.ReadOnlyReferences && event.Kind == ui.InputPointerDown && event.Button == 0 &&
+			e.openLinkAt(e.contentPoint(ui.Point{X: event.X / zoom, Y: event.Y / zoom}), true)
 	}).Draw(func(p *ui.Painter, bounds ui.Rect) {
 		p.ClipScale(bounds, zoom, func() {
 			layout.paint(p, ui.Point{Y: -scroll}, options, scroll, scroll+bounds.H/zoom,

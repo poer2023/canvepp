@@ -46,6 +46,8 @@ type EditorOptions struct {
 	// the link. Apply on the UI thread while the session and selection match.
 	OnEditLink func(current string, apply func(destination string))
 	OnOpenLink func(destination string)
+	// ReadOnlyReferences lets a permanently locked preview follow references.
+	ReadOnlyReferences bool
 	// OnPasteImage enables clipboard images in addition to text.
 	OnPasteImage func([]byte)
 	// InsertLinkText inserts an address as linked text at an empty caret.
