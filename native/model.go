@@ -171,6 +171,7 @@ type Editor struct {
 	Selection    map[string]bool
 	View         Viewport
 	undo, redo   []command
+	nudgeKey     string
 	index        map[string]int
 	drag         map[string]Point
 	OnChange     func()
@@ -299,14 +300,25 @@ func (e *Editor) changed() {
 func (e *Editor) Do(c command) {
 	e.apply(c, true)
 	e.recordCommand(c, "")
-	e.undo = append(e.undo, c)
-	if len(e.undo) > 100 {
-		e.undo = e.undo[1:]
-	}
+	e.pushUndo(c)
 	e.redo = nil
 	e.changed()
 }
+
+const undoLimit = 100
+
+func (e *Editor) pushUndo(c command) {
+	e.nudgeKey = ""
+	if len(e.undo) == undoLimit {
+		copy(e.undo, e.undo[1:])
+		e.undo[len(e.undo)-1] = c
+		return
+	}
+	e.undo = append(e.undo, c)
+}
+
 func (e *Editor) Undo() {
+	e.nudgeKey = ""
 	if len(e.drag) > 0 {
 		e.EndDrag()
 	}
@@ -314,6 +326,7 @@ func (e *Editor) Undo() {
 		return
 	}
 	c := e.undo[len(e.undo)-1]
+	e.undo[len(e.undo)-1] = command{}
 	e.undo = e.undo[:len(e.undo)-1]
 	e.apply(c, false)
 	e.recordCommand(c, "undo")
@@ -321,6 +334,7 @@ func (e *Editor) Undo() {
 	e.changed()
 }
 func (e *Editor) Redo() {
+	e.nudgeKey = ""
 	if len(e.drag) > 0 {
 		e.EndDrag()
 	}
@@ -328,10 +342,11 @@ func (e *Editor) Redo() {
 		return
 	}
 	c := e.redo[len(e.redo)-1]
+	e.redo[len(e.redo)-1] = command{}
 	e.redo = e.redo[:len(e.redo)-1]
 	e.apply(c, true)
 	e.recordCommand(c, "redo")
-	e.undo = append(e.undo, c)
+	e.pushUndo(c)
 	e.changed()
 }
 
@@ -514,20 +529,61 @@ func (e *Editor) MoveDrag(dx, dy float64) {
 	}
 }
 func (e *Editor) EndDrag() {
+	e.finishDrag("", false)
+}
+
+func (e *Editor) nudgeSelection(key string, repeat bool, dx, dy float64) {
+	if e.drag != nil {
+		return
+	}
+	e.BeginDrag()
+	e.MoveDrag(dx, dy)
+	e.finishDrag(key, repeat)
+}
+
+func (e *Editor) finishDrag(key string, repeat bool) {
+	positions := e.drag
+	e.drag = nil
+	previousKey := e.nudgeKey
+	e.nudgeKey = ""
+	if repeat && key == previousKey && e.extendNudge(positions) {
+		e.nudgeKey = key
+		e.changed()
+		return
+	}
 	c := command{Label: "移动"}
-	for id, p := range e.drag {
+	for id, p := range positions {
 		if n := e.Node(id); n != nil && n.Position != p {
 			before, after := *n, *n
 			before.Position = p
 			c.Nodes = append(c.Nodes, nodeDelta{&before, &after})
 		}
 	}
-	e.drag = nil
 	if len(c.Nodes) > 0 {
-		e.undo = append(e.undo, c)
+		e.pushUndo(c)
+		e.nudgeKey = key
 		e.redo = nil
 		e.changed()
 	}
+}
+
+func (e *Editor) extendNudge(positions map[string]Point) bool {
+	if len(e.undo) == 0 {
+		return false
+	}
+	last := &e.undo[len(e.undo)-1]
+	if len(last.Nodes) != len(positions) {
+		return false
+	}
+	for _, d := range last.Nodes {
+		if p, ok := positions[d.After.ID]; !ok || p != d.After.Position {
+			return false
+		}
+	}
+	for _, d := range last.Nodes {
+		d.After.Position = e.Node(d.After.ID).Position
+	}
+	return true
 }
 func (e *Editor) Restore(id string) {
 	var selected *Trash
