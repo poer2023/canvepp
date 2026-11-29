@@ -1,0 +1,7 @@
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · windows_x64
+
+  building windows_x64…
+  ✓ built windows_x64 (2.5s, 31.9 MB)
+    → /tmp/canvepp-nsgo-build.BaHSrm/Canvepp Native-0.6.13-windows_x64
+/Users/hao/.t3/worktrees/canvepp/t3-d5456b99-cae417e42d80fce4/native/build/runtime/win32-x64
