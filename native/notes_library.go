@@ -320,7 +320,7 @@ func (a *desktop) noteLibraryEditorToolbar(c *ui.Context, item NoteListEntry, ed
 	l.toolsWidth = row.Bounds().W
 	row.Children(func() {
 		if edit != nil && !l.switching && l.toolsWidth > 0 {
-			a.NoteToolbar(c, edit, l.toolsWidth, func(color string) { a.changeLibraryNoteColor(item.ID, color) })
+			a.NoteToolbar(c, edit, l.toolsWidth, func(color string) { a.changeLibraryNoteColor(item.ID, color) }, noteToolSurface{})
 			return
 		}
 		button := ui.ButtonBase(c.Key("note-color")).Label("便签颜色").Size(30, 30).Center().Radius(5)
@@ -363,7 +363,13 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 		}
 		a.prepareNoteImages(c)
 		style = a.noteImageStyle(&l.readOnlyImages, style, item.ID, area.W, 1, c.PixelRatio(), view.Images())
-		view.View(c.Key(view), area.W, area.H, style).Absolute().Left(pad).Top(pad)
+		scope := c.DesktopScope()
+		view.SetImageActions(func(attrs notedoc.ImageAttrs) {
+			a.openNoteImage(scope, item.ID, attrs, nil)
+		}, func(m *ui.Menu, attrs notedoc.ImageAttrs) {
+			a.noteImageMenu(m, scope, item.ID, attrs, nil)
+		})
+		view.View(c.Key(view), area.W, area.H, style).Label("便签预览区").Absolute().Left(pad).Top(pad)
 	})
 	c.InvalidateAfterLayout(func() bool {
 		now := box.Bounds()

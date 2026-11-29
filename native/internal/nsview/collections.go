@@ -280,6 +280,11 @@ func Overlay(c *Context, fn func()) {
 }
 
 func PopoverBase(c *Context, anchor Element, open *bool, fn func(Element)) Element {
+	return PopoverWithCancel(c, anchor, open, nil, fn)
+}
+
+// PopoverWithCancel lets an anchored command return Esc focus to its editor.
+func PopoverWithCancel(c *Context, anchor Element, open *bool, cancel func(), fn func(Element)) Element {
 	if !*open {
 		return nil
 	}
@@ -288,6 +293,7 @@ func PopoverBase(c *Context, anchor Element, open *bool, fn func(Element)) Eleme
 		panel = makeElement(c, kindOverlay).Key(anchor.path+"-popover").AttachTo(anchor, AnchorBottom, AnchorTop)
 		panel.anchorAlign = core.AlignStart
 		panel.dismiss = func() { *open = false }
+		panel.cancel = cancel
 		panel.Children(func() { fn(panel) })
 	})
 	return panel
@@ -363,7 +369,9 @@ func (s *Surface) overlay(get func() Element, layout func(core.Bounds), children
 		node.OnPressOutside = func(core.Point) { dismiss() }
 		node.OnCancel = func() {
 			dismiss()
-			if anchor != nil {
+			if cancel := get().cancel; cancel != nil {
+				cancel()
+			} else if anchor != nil {
 				anchor.Focus()
 			}
 		}

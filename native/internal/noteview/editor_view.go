@@ -46,11 +46,16 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 	handle, showHandle := e.selectedImageHandle()
 	box := ui.Box(c).Size(width, height).Shrink(0).Clip().
 		Cursor(ui.CursorPointer).HandleInput(func(event ui.InputEvent) bool {
+		local := e.contentPoint(ui.Point{X: event.X / zoom, Y: event.Y / zoom})
+		if event.Kind == ui.InputPointerDown && event.Button == 1 {
+			e.contextImage = e.imageAt(local)
+			return false
+		}
 		if !e.locked {
 			return e.pointer(event)
 		}
-		return e.options.ReadOnlyReferences && event.Kind == ui.InputPointerDown && event.Button == 0 &&
-			e.openLinkAt(e.contentPoint(ui.Point{X: event.X / zoom, Y: event.Y / zoom}), true)
+		return event.Kind == ui.InputPointerDown && event.Button == 0 &&
+			(e.openImageAt(local, event.Clicks) || e.options.ReadOnlyReferences && e.openLinkAt(local, true))
 	}).Draw(func(p *ui.Painter, bounds ui.Rect) {
 		p.ClipScale(bounds, zoom, func() {
 			layout.paint(p, ui.Point{Y: -scroll}, options, scroll, scroll+bounds.H/zoom,
@@ -64,6 +69,13 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 			}
 		})
 	})
+	if menu := e.options.ImageMenu; menu != nil {
+		box.ContextMenu(func(m *ui.Menu) {
+			if attrs := e.contextImage; attrs.Src != "" {
+				menu(m, attrs)
+			}
+		})
+	}
 	if x, y, over := box.PointerPosition(); e.resize != nil || showHandle && over && contains(handle, e.contentPoint(ui.Point{X: x / zoom, Y: y / zoom})) {
 		box.Cursor(ui.CursorNwseResize)
 	}
@@ -97,7 +109,10 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 				return e.locked || e.key(key, time.Now(), c.WriteClipboard, isWindowsEditor())
 			},
 			OnFocus: e.onFocus,
-			OnBlur:  func() { e.CheckBlur(c) },
+			OnBlur: func() {
+				e.bodyFocused = false
+				e.CheckBlur(c)
+			},
 		}).Label(editorLabel).Description("富文本便签的正文").
 			AccessibilityText(e.plain())
 	})

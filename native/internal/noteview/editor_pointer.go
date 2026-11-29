@@ -44,6 +44,9 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 		if (event.Mods&ui.Cmd != 0 || e.options.KeepEditing && !e.focused) && e.openLinkAt(local, false) {
 			return true
 		}
+		if e.openImageAt(local, event.Clicks) {
+			return true
+		}
 		e.Focus()
 		if block, ok := e.layout.TaskAt(local); ok && event.Clicks < 2 {
 			e.edit(e.state.ToggleTask(block), notedoc.EditOther, event.Time)

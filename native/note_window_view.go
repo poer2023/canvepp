@@ -69,7 +69,7 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 			noteWindowButton(c, icons["close"], "关闭便签窗口", ink).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
 		})
 		ui.Column(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			a.NoteToolbar(c, w.edit, width-8, func(color string) { a.applyNoteWindowColor(w, color) }).Margin(0, 4, 0, 4)
+			a.NoteToolbar(c, w.edit, width-8, func(color string) { a.applyNoteWindowColor(w, color) }, noteToolSurface{}).Margin(0, 4, 0, 4)
 			area := ui.Rect{X: canvasNotePadding, Y: noteToolHeight + canvasNotePadding, W: width - 2*canvasNotePadding, H: editorHeight}
 			a.NoteEditor(c.Key("editor"), w.edit, area.W, area.H, style).
 				Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)

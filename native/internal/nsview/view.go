@@ -325,7 +325,7 @@ type element struct {
 	anchor                                                             Element
 	anchorSide                                                         Anchor
 	anchorAlign                                                        core.Align
-	dismiss                                                            func()
+	dismiss, cancel                                                    func()
 	menu                                                               func(*Menu)
 	contextMenu                                                        func(*Menu)
 	drag                                                               any

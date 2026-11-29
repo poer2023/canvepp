@@ -652,9 +652,9 @@ func (a *desktop) canvasNoteEditor(c *ui.Context) {
 	viewportW, viewportH := float32(a.canvasW), float32(a.canvasH)
 	ui.Box(c.Key(edit)).Absolute().Fill().PassThrough().Children(func() {
 		a.NoteEditor(c.Key("body"), edit, area.W, area.H, style).Absolute().Left(x).Top(y)
-		bar := a.NoteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) })
+		bar := a.NoteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) }, noteToolSurface{})
 		// Use the same above, then below positioning as nodeToolbar.
-		count := 13
+		count := 14
 		if _, selected := edit.input.SelectedImage(); selected {
 			count += 2
 		}

@@ -17,6 +17,23 @@ type ImageContent struct {
 // Style holds a pointer to it so Style remains comparable.
 type ImageResolver func(src string) ImageContent
 
+// ImageThumbnailEdge caps the longest default image edge in logical points.
+const ImageThumbnailEdge = 240
+
+// ImageDisplayWidth is shared by layout and the bitmap tier selection.
+func ImageDisplayWidth(attrs notedoc.ImageAttrs, available float32, width, height int) float32 {
+	if attrs.Width > 0 {
+		if attrs.Align == notedoc.AlignFull {
+			return available
+		}
+		return min(available, float32(attrs.Width))
+	}
+	if width <= 0 || height <= 0 {
+		return min(available, ImageThumbnailEdge)
+	}
+	return min(available, float32(width)*ImageThumbnailEdge/float32(max(ImageThumbnailEdge, width, height)))
+}
+
 type imageKey struct {
 	width          int
 	align          notedoc.ImageAlign
@@ -45,23 +62,16 @@ func layoutImage(attrs notedoc.ImageAttrs, settings layoutSettings, resolve *Ima
 
 func buildImage(key imageKey, settings layoutSettings) *blockLayout {
 	ratio := float32(3.0 / 4)
-	natural := float32(240)
 	if key.pixelW > 0 && key.pixelH > 0 {
 		ratio = float32(key.pixelH) / float32(key.pixelW)
-		natural = float32(key.pixelW)
 	}
-	width := natural
-	if key.width > 0 {
-		width = float32(key.width)
-	}
-	width = min(settings.width, width*settings.style.Scale)
+	scale := settings.style.Scale
+	width := ImageDisplayWidth(notedoc.ImageAttrs{Width: key.width, Align: key.align}, settings.width/scale, key.pixelW, key.pixelH) * scale
 	var x float32
 	switch key.align {
 	case notedoc.AlignRight:
 		x = settings.width - width
-	case notedoc.AlignFull:
-		width = settings.width
-	case notedoc.AlignLeft:
+	case notedoc.AlignFull, notedoc.AlignLeft:
 	default:
 		x = (settings.width - width) / 2
 	}

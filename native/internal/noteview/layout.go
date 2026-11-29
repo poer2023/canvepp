@@ -3,6 +3,7 @@ package noteview
 
 import (
 	"hash/maphash"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -359,7 +360,28 @@ func (b *blockBuilder) layout(runs []notedoc.Run, key blockKey, settings layoutS
 	}
 	text, pieces := blockText(runs, key, s.CodeFamily, font, block)
 	block.rows = b.wrap(text, pieces, x, max(0, settings.width-x))
+	if key.kind == notedoc.Task {
+		block.alignTaskCheckbox()
+	}
 	return block
+}
+
+// Only the first wrapped row contributes. The box used by Paint and TaskAt
+// shares the union of the first row's visible glyphs, including fallback runs.
+func (b *blockLayout) alignTaskCheckbox() {
+	top, bottom := float32(math.Inf(1)), float32(math.Inf(-1))
+	for _, part := range b.rows[0].fragments {
+		if strings.TrimSpace(part.text) == "" {
+			continue
+		}
+		if a, z, ok := taskInkBounds(part.text, part.font); ok {
+			y := textTop(0, b.lineHeight, part.font.Size)
+			top, bottom = min(top, y+a), max(bottom, y+z)
+		}
+	}
+	if bottom > top {
+		b.checkbox.Y = (top + bottom - b.checkbox.H) / 2
+	}
 }
 
 func blockText(runs []notedoc.Run, key blockKey, codeFamily string, font ui.Font, block *blockLayout) (string, []piece) {
