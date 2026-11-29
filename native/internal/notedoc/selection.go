@@ -132,7 +132,21 @@ func graphemeBounds(text string, offset int) (start, end int) {
 	}
 
 	var seg segmenter.Segmenter
-	seg.Init([]rune(text))
+	if text[offset-1] < utf8.RuneSelf && utf8.RuneStart(text[offset]) {
+		// After ASCII, the contextual Unicode rules cannot join to the
+		// next rune. Check the pair for marks and other local rules before
+		// falling back to scanning the enclosing cluster.
+		_, size := utf8.DecodeRuneInString(text[offset:])
+		if seg.InitWithString(text[offset-1:offset+size]) == nil {
+			it := seg.GraphemeIterator()
+			if it.Next() && it.Grapheme().LengthInBytes == 1 {
+				return offset, offset
+			}
+		}
+	}
+	if seg.InitWithString(text) != nil {
+		seg.Init([]rune(text))
+	}
 	it := seg.GraphemeIterator()
 	for it.Next() {
 		end = advanceRunes(text, start, len(it.Grapheme().Text))

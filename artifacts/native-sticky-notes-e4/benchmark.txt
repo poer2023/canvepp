@@ -1,0 +1,12 @@
+goos: darwin
+goarch: arm64
+pkg: canvepp/native/internal/noteview
+cpu: Apple M4
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    3664	    335431 ns/op	         0.6032 p95-ms/key	  727463 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    3560	    328287 ns/op	         0.5618 p95-ms/key	  727465 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    3524	    328096 ns/op	         0.5761 p95-ms/key	  727466 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1713	    706917 ns/op	         1.022 p95-ms/key	  186158 B/op	     361 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1717	    696941 ns/op	         0.9860 p95-ms/key	  186157 B/op	     361 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1728	    704435 ns/op	         1.064 p95-ms/key	  186157 B/op	     361 allocs/op
+PASS
+ok  	canvepp/native/internal/noteview	14.588s

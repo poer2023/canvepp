@@ -1,6 +1,9 @@
 package noteview
 
 import (
+	"math"
+	"sort"
+
 	"canvepp/native/internal/notedoc"
 	ui "canvepp/native/internal/nsview"
 )
@@ -17,11 +20,24 @@ type PaintOptions struct {
 // Paint draws the note at origin using its cached geometry. The host owns
 // the note background, clip and caret blink schedule.
 func (l *Layout) Paint(p *ui.Painter, origin ui.Point, options PaintOptions) {
-	// Paint code backgrounds before selection so the highlight stays
-	// visible over code. Paint ink and the insertion bar above both.
-	for _, block := range l.blocks {
-		for j, row := range block.rows {
-			for _, part := range row.fragments {
+	l.paint(p, origin, options, 0, float32(math.Inf(1)), p.TextFont)
+}
+
+type paintTextFunc func(x, y float32, text string, font ui.Font, color ui.Color)
+
+func (l *Layout) paint(p *ui.Painter, origin ui.Point, options PaintOptions, top, bottom float32, text paintTextFunc) {
+	first := sort.Search(len(l.blocks), func(i int) bool {
+		block := l.blocks[i]
+		return block.rowY(len(block.rows)) > top
+	})
+	end := sort.Search(len(l.blocks), func(i int) bool { return l.blocks[i].y >= bottom })
+	// Paint code backgrounds before selection so the highlight stays visible.
+	// Only emit drawing commands for rows intersecting the viewport.
+	visible := l.blocks[first:max(first, end)]
+	for _, block := range visible {
+		from, to := block.visibleRows(top, bottom)
+		for j := from; j < to; j++ {
+			for _, part := range block.rows[j].fragments {
 				if part.marks&notedoc.Code != 0 {
 					p.Fill(ui.Rect{X: origin.X + part.x, Y: origin.Y + block.rowY(j),
 						W: part.width, H: block.lineHeight}, l.colors.CodeBackground, 0)
@@ -30,23 +46,24 @@ func (l *Layout) Paint(p *ui.Painter, origin ui.Point, options PaintOptions) {
 		}
 	}
 	if options.Selection != nil {
-		l.selectionRects(*options.Selection, func(rect ui.Rect) {
+		l.selectionRectsBetween(*options.Selection, first, end, top, bottom, func(rect ui.Rect) {
 			p.Fill(translated(rect, origin), l.colors.Selection, 0)
 		})
 	}
-	for _, block := range l.blocks {
-		top := origin.Y + block.y
-		if block.marker.text != "" {
+	for _, block := range visible {
+		from, to := block.visibleRows(top, bottom)
+		blockTop := origin.Y + block.y
+		if from == 0 && block.marker.text != "" {
 			marker := block.marker
-			p.TextFont(origin.X+marker.x, textTop(top, block.lineHeight, marker.font.Size), marker.text, marker.font, l.colors.Marker)
+			text(origin.X+marker.x, textTop(blockTop, block.lineHeight, marker.font.Size), marker.text, marker.font, l.colors.Marker)
 		}
-		if block.checkbox.W > 0 {
-			l.paintCheckbox(p, translated(block.checkbox, ui.Point{X: origin.X, Y: top}), block.checked)
+		if from == 0 && block.checkbox.W > 0 {
+			l.paintCheckbox(p, translated(block.checkbox, ui.Point{X: origin.X, Y: blockTop}), block.checked)
 		}
-		for j, row := range block.rows {
-			top := origin.Y + block.rowY(j)
-			for _, part := range row.fragments {
-				l.paintFragment(p, origin.X+part.x, textTop(top, block.lineHeight, part.font.Size), part)
+		for j := from; j < to; j++ {
+			y := origin.Y + block.rowY(j)
+			for _, part := range block.rows[j].fragments {
+				l.paintFragment(p, origin.X+part.x, textTop(y, block.lineHeight, part.font.Size), part, text)
 			}
 		}
 	}
@@ -57,20 +74,28 @@ func (l *Layout) Paint(p *ui.Painter, origin ui.Point, options PaintOptions) {
 				rect = composition
 			}
 		}
-		p.Fill(translated(rect, origin), l.colors.Caret, 0)
+		if rect.Y+rect.H > top && rect.Y < bottom {
+			p.Fill(translated(rect, origin), l.colors.Caret, 0)
+		}
 	}
+}
+
+func (b placement) visibleRows(top, bottom float32) (from, to int) {
+	from = sort.Search(len(b.rows), func(i int) bool { return b.rowY(i+1) > top })
+	to = sort.Search(len(b.rows), func(i int) bool { return b.rowY(i) >= bottom })
+	return from, to
 }
 
 func textTop(top, lineHeight, size float32) float32 {
 	return top + (lineHeight-size)/2
 }
 
-func (l *Layout) paintFragment(p *ui.Painter, x, y float32, part fragment) {
+func (l *Layout) paintFragment(p *ui.Painter, x, y float32, part fragment, text paintTextFunc) {
 	color := l.colors.Text
 	if part.link != "" {
 		color = l.colors.Link
 	}
-	p.TextFont(x, y, part.text, part.font, color)
+	text(x, y, part.text, part.font, color)
 	if part.marks&notedoc.Strike != 0 {
 		strike := y + part.font.Size*.55
 		p.Line(x, strike, x+part.width, strike, l.caretWidth, color)

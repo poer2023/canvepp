@@ -47,6 +47,12 @@ func TextSink(c *Context, handle *TextSinkHandle, caret Rect, callbacks TextSink
 	return e
 }
 
+// AccessibilityText exposes the document value of a self-drawn TextSink editor.
+func (e Element) AccessibilityText(text string) Element {
+	e.accessibilityText = text
+	return e
+}
+
 func (s *Surface) nativeTextSink(get func() Element, layout func(core.Bounds)) core.Node {
 	first := get()
 	notify := func(fn func(TextSinkCallbacks)) {
@@ -91,6 +97,8 @@ func (s *Surface) nativeTextSink(get func() Element, layout func(core.Bounds)) c
 		Ref: &first.state.ref, AutoFocus: first.autofocus, HideCaret: true, NoAutoCorrect: true,
 		PasteBehavior: core.PasteReport, SubmitBehavior: core.SubmitBehaviorSubmit,
 		LabelFunc: func() string { return get().label }, OnLayout: layout,
+		AccessibilityDescriptionFunc: func() string { return get().description },
+		AccessibilityValue:           func() core.AccessibilityValue { return core.AccessibilityValue{Text: get().accessibilityText} },
 		StyleFunc: func() core.Style {
 			style := get().nativeStyle()
 			style.SelectionColor = core.RGBA(0, 0)

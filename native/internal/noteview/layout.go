@@ -62,6 +62,7 @@ type Cache struct {
 	blocks   map[blockKey]cachedBlock
 	widths   map[measureKey]float32
 	result   *Layout
+	scratch  blockScratch
 }
 
 type layoutSettings struct {
@@ -174,7 +175,7 @@ func (c *Cache) Layout(doc notedoc.Doc, width float32, style Style, composition 
 		caretWidth: style.CaretWidth * style.Scale,
 	}
 	cache := make(map[blockKey]cachedBlock, len(blocks))
-	builder := blockBuilder{measure: measure, widths: c.widths}
+	builder := blockBuilder{measure: measure, widths: c.widths, scratch: &c.scratch}
 	var numbers [2]int
 	unchanged := old != nil && len(blocks) == len(c.result.blocks)
 	for i, block := range blocks {
@@ -230,7 +231,14 @@ func (l *Layout) Height() float32 { return l.height }
 type blockBuilder struct {
 	measure MeasureFunc
 	widths  map[measureKey]float32
-	seg     segmenter.Segmenter
+	scratch *blockScratch
+}
+
+// Only complete rows escape the builder; segmentation and line scanning
+// can reuse their scratch storage on consecutive edits of a long block.
+type blockScratch struct {
+	seg    segmenter.Segmenter
+	breaks []ui.TextBreak
 }
 
 type measureKey struct {
@@ -342,7 +350,8 @@ func blockText(runs []notedoc.Run, key blockKey, codeFamily string, font ui.Font
 }
 
 func (b *blockBuilder) boundaries(text string) []ui.TextBreak {
-	if breaks := ui.TextBreaks(text, &b.seg); breaks != nil {
+	if breaks := ui.AppendTextBreaks(b.scratch.breaks[:0], text, &b.scratch.seg); breaks != nil {
+		b.scratch.breaks = breaks
 		return breaks
 	}
 	// Preserve original byte offsets even if a caller constructs a block
@@ -369,7 +378,8 @@ func (b *blockBuilder) wrap(text string, pieces []piece, x, width float32) []row
 	// at the first overflow, even when shaping makes a later prefix fit.
 	checkWidth := total > width
 	var rows []row
-	stops := make([]stop, 0, len(breaks))
+	var scratch [64]stop
+	stops := scratch[:0]
 	for start, last := 0, len(breaks)-1; start < last; {
 		offset := breaks[start].ByteOffset
 		first := sort.Search(len(pieces), func(i int) bool { return pieces[i].end > offset })

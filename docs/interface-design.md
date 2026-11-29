@@ -58,6 +58,8 @@ Canvepp 全局采用扁平界面。这一约定适用于当前 NSGo 桌面端和
 | `sand` | `#f0e4c8` | `#202020` | `#463e33` | `#f4f4f4` |
 | `graphite` | `#31343a` | `#f4f4f4` | `#36383e` | `#f4f4f4` |
 
+便签正文编辑共用显示时的排版。编辑区在宿主提供的实色便签底上显示选区、光标和组字下划线。正文溢出时允许纵向滚动，键入和键盘移动会显示光标。失焦、Esc、Command／Ctrl + Enter 都提交当前编辑。独立示例提供 25%–400% 缩放、明暗主题、便签颜色和 Markdown 源文。 [E-4 验收记录](native-sticky-notes-e4-verification.md)
+
 ### 动效与生成反馈
 
 - 生图占位使用方格明暗交替，卡片与创作面板标出真实任务状态。结果可显示后，方格取图片颜色，合拢并淡出，让图片在原卡片内揭晓。按画幅调整格数，兼顾浅色与深色。[21st.dev Image loading](https://21st.dev/@tonyzebastian/components/image-loading)
