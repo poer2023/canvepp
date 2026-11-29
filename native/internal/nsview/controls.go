@@ -219,6 +219,7 @@ const (
 	Cmd Modifiers = 1 << iota
 	Ctrl
 	Shift
+	Alt
 )
 
 func modifiers(m core.Modifiers) Modifiers {

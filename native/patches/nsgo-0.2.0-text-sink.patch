@@ -1,0 +1,655 @@
+diff --git a/core/element.go b/core/element.go
+index b8e5aa5..ab62846 100644
+--- a/core/element.go
++++ b/core/element.go
+@@ -488,6 +488,16 @@ type Input struct {
+ 	// Expanded is a View's, for a field that opens a list.
+ 	Expanded func() bool
+ 	TestID   string
++
++	sinkKeyDown func(KeyEvent) bool
++	sinkCommit  func(text string, fromIME bool)
++}
++
++// SetTextSink makes Input a desktop text receiver for a custom editor.
++// The editor owns the document and receives commits instead of field edits.
++func (v *Input) SetTextSink(keyDown func(KeyEvent) bool, commit func(text string, fromIME bool)) {
++	v.sinkKeyDown, v.sinkCommit = keyDown, commit
++	v.Multiline = true // AppKit uses a dedicated NSTextView for this input.
+ }
+
+ // Render implements Node.
+diff --git a/core/ops.go b/core/ops.go
+index 0afca29..bc2f77a 100644
+--- a/core/ops.go
++++ b/core/ops.go
+@@ -353,7 +353,7 @@ func (t *Tree) setInput(n *node, v Input) {
+ 	n.base = base
+ 	t.setClasses(n, v.Class)
+ 	n.h = handlers{change: v.OnChange, submit: v.OnSubmit, focus: v.OnFocus, blur: v.OnBlur, layout: v.OnLayout,
+-		action: v.OnAccessibilityAction}
++		action: v.OnAccessibilityAction, keyDown: v.sinkKeyDown}
+ 	n.props = driver.ViewProps{Role: cmpOr(v.Role, RoleTextField), Label: v.Label, Description: v.AccessibilityDescription,
+ 		TestID: v.TestID, Invalid: read(v.Invalid)}
+ 	t.bindAccessibility(nil, n, a11y{actions: v.AccessibilityActions})
+@@ -392,7 +392,7 @@ func (t *Tree) setInput(n *node, v Input) {
+ 	}
+ 	in.noScale, in.maxScale = v.NoFontScaling, v.MaxFontSizeMultiplier
+ 	in.selection, in.keyPress, in.composition = v.OnSelectionChange, v.OnKeyPress, v.OnCompositionChange
+-	in.contentSize, in.caret, in.paste = v.OnContentSizeChange, v.OnCaretMove, v.OnPaste
++	in.contentSize, in.caret, in.paste, in.sinkCommit = v.OnContentSizeChange, v.OnCaretMove, v.OnPaste, v.sinkCommit
+ 	if in.suggest != nil {
+ 		if in.selection == nil {
+ 			in.selection = func(TextRange) {}
+@@ -419,7 +419,7 @@ func (t *Tree) setInput(n *node, v Input) {
+ 		KeyboardType: keyboardType, Multiline: v.Multiline, MaxLength: max(v.MaxLength, 0),
+ 		SubmitBehavior: v.SubmitBehavior, ReturnKey: v.ReturnKeyType, AutoCapitalize: v.AutoCapitalize,
+ 		NoAutoCorrect: v.NoAutoCorrect, AutoComplete: v.AutoComplete, KeyboardAppearance: v.IOS.KeyboardAppearance,
+-		HideCaret: v.HideCaret, PasteBehavior: v.PasteBehavior, Disabled: read(v.Disabled)}
++		HideCaret: v.HideCaret, PasteBehavior: v.PasteBehavior, Disabled: read(v.Disabled), TextSink: v.sinkCommit != nil}
+ 	in.valueFn = nil
+ 	if v.Value != nil {
+ 		value := v.Value()
+diff --git a/core/tree.go b/core/tree.go
+index 84ba713..ac73493 100644
+--- a/core/tree.go
++++ b/core/tree.go
+@@ -567,6 +567,7 @@ type inputNode struct {
+ 	contentSize func(Size)
+ 	caret       func(CaretEvent)
+ 	paste       func(PasteEvent)
++	sinkCommit  func(string, bool)
+ 	// measured is what a multiline field is measured with: its value, or
+ 	// its placeholder while empty; sized the value's text, for
+ 	// OnContentSizeChange.
+@@ -1972,7 +1973,7 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
+ 	t.setLabels(n, nil, v.LabelledBy)
+ 	t.setClasses(n, v.Class)
+ 	t.bindStyle(cx, n, v.Style, v.StyleFunc)
+-	n.h = handlers{change: v.OnChange, submit: v.OnSubmit, focus: v.OnFocus, blur: v.OnBlur, layout: v.OnLayout}
++	n.h = handlers{change: v.OnChange, submit: v.OnSubmit, focus: v.OnFocus, blur: v.OnBlur, layout: v.OnLayout, keyDown: v.sinkKeyDown}
+ 	n.props = driver.ViewProps{Role: cmpOr(v.Role, RoleTextField), Label: v.Label, Description: v.AccessibilityDescription, TestID: v.TestID}
+ 	t.bindBool(cx, n, v.Invalid, &n.props.Invalid)
+ 	n.h.action = v.OnAccessibilityAction
+@@ -1980,12 +1981,12 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
+ 	t.setRef(n, v.Ref)
+ 	in := &inputNode{valueFn: v.Value, value: v.DefaultValue, autoFocus: v.AutoFocus, accessory: v.InputAccessoryViewID,
+ 		selection: v.OnSelectionChange, keyPress: v.OnKeyPress, composition: v.OnCompositionChange,
+-		contentSize: v.OnContentSizeChange, caret: v.OnCaretMove, paste: v.OnPaste,
++		contentSize: v.OnContentSizeChange, caret: v.OnCaretMove, paste: v.OnPaste, sinkCommit: v.sinkCommit,
+ 		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier}
+ 	in.config = driver.InputConfig{Placeholder: v.Placeholder, Masked: v.Masked, Readonly: v.Readonly, KeyboardType: v.KeyboardType,
+ 		Multiline: v.Multiline, MaxLength: max(v.MaxLength, 0), SubmitBehavior: v.SubmitBehavior, ReturnKey: v.ReturnKeyType,
+ 		AutoCapitalize: v.AutoCapitalize, NoAutoCorrect: v.NoAutoCorrect, AutoComplete: v.AutoComplete,
+-		KeyboardAppearance: v.IOS.KeyboardAppearance, HideCaret: v.HideCaret, PasteBehavior: v.PasteBehavior}
++		KeyboardAppearance: v.IOS.KeyboardAppearance, HideCaret: v.HideCaret, PasteBehavior: v.PasteBehavior, TextSink: v.sinkCommit != nil}
+ 	n.input = in
+ 	in.suggest = v.Suggest
+ 	if in.suggest != nil {
+@@ -2393,6 +2394,10 @@ func (t *Tree) Dispatch(ev driver.Event) {
+ 		if in == nil {
+ 			return
+ 		}
++		if in.sinkCommit != nil {
++			t.within(n.owner, func() { in.sinkCommit(ev.Text, ev.Finished) })
++			return
++		}
+ 		if t.record != nil && ev.Text != in.value {
+ 			t.devFlushScrolls()
+ 			t.devRecordEdit(n, in.value, ev.Text)
+diff --git a/internal/driver/mount.go b/internal/driver/mount.go
+index 0a45c23..29ddffc 100644
+--- a/internal/driver/mount.go
++++ b/internal/driver/mount.go
+@@ -891,6 +891,8 @@ type InputConfig struct {
+ 	HideCaret   bool
+ 	// PasteBehavior says whether a paste inserts its text.
+ 	PasteBehavior PasteBehavior
++	// TextSink uses the field only to receive text and input methods.
++	TextSink bool
+ }
+
+ // KeyboardType picks a software keyboard.
+diff --git a/internal/platform/field/field.go b/internal/platform/field/field.go
+index 0b5aa76..683a10d 100644
+--- a/internal/platform/field/field.go
++++ b/internal/platform/field/field.go
+@@ -41,6 +41,24 @@ func (s *State) send(ev driver.Event) {
+ 	}
+ }
+
++// CommitSink reports text without changing the field's value.
++func (s *State) CommitSink(text string, fromIME bool) {
++	if text != "" && s.Dispatch != nil {
++		s.Dispatch(driver.Event{Kind: driver.EventChangeText, ID: s.ID, Text: text, Finished: fromIME})
++	}
++}
++
++// SinkKey reports which keys go to a custom editor before native editing.
++// A plain or Option-modified printable key can still enter text.
++func SinkKey(key string, mods driver.Modifiers) bool {
++	switch key {
++	case "left", "right", "up", "down", "home", "end", "pageup", "pagedown",
++		"backspace", "delete", "enter", "tab", "escape":
++		return true
++	}
++	return key != "" && (mods.Control || mods.Platform)
++}
++
+ // Known is the text the engine knows the field holds.
+ func (s *State) Known() string { return s.known }
+
+diff --git a/internal/platform/macos/input.go b/internal/platform/macos/input.go
+index 54bd05d..00f2630 100644
+--- a/internal/platform/macos/input.go
++++ b/internal/platform/macos/input.go
+@@ -44,6 +44,7 @@ type input struct {
+ 	applying, clipping, editing, focusing bool
+ 	keyMods                               uint // of the key a text view handles
+ 	pendingSelection                      *driver.TextRange
++	sinkUpdating                          bool
+ }
+
+ var (
+@@ -163,9 +164,14 @@ func registerInput() {
+ 				}
+ 				return ok
+ 			}},
+-			{Cmd: selUnmarkText, Fn: func(self objc.ID, cmd objc.SEL) {
+-				apple.Super(self, cmd)
+-				inputOf(self).compositionChanged()
++			{Cmd: selUnmarkText, Fn: unmarkText},
++			{Cmd: sel("insertText:replacementRange:"), Fn: insertText},
++			{Cmd: sel("setMarkedText:selectedRange:replacementRange:"), Fn: setMarkedText},
++			{Cmd: sel("firstRectForCharacterRange:actualRange:"), Fn: firstTextRect},
++			{Cmd: sel("drawRect:"), Fn: func(self objc.ID, cmd objc.SEL, dirty apple.CGRect) {
++				if in := inputOf(self); in == nil || !in.fs.Config.TextSink {
++					apple.Super(self, cmd, dirty)
++				}
+ 			}},
+ 			{Cmd: sel("acceptsFirstMouse:"), Fn: func(objc.ID, objc.SEL, objc.ID) bool { return true }},
+ 			{Cmd: sel("paste:"), Fn: func(self objc.ID, cmd objc.SEL, sender objc.ID) {
+@@ -182,6 +188,90 @@ func registerInput() {
+ 		}))
+ }
+
++// insertText and unmarkText are distinct NSTextInputClient ways to commit.
++// The sink's NSTextView only holds the IME's transient marked text.
++func insertText(self objc.ID, cmd objc.SEL, value objc.ID, replacement apple.NSRange) {
++	in := inputOf(self)
++	if in == nil || !in.fs.Config.TextSink || in.sinkUpdating {
++		apple.Super(self, cmd, value, replacement)
++		return
++	}
++	if objc.Send[bool](value, sel("isKindOfClass:"), apple.Class("NSAttributedString")) {
++		value = value.Send(selString)
++	}
++	text := apple.GoString(value)
++	_, marked := in.markedText()
++	fromIME := marked || in.fs.Composing()
++	if fromIME {
++		in.sinkUpdating = true
++		// Let AppKit finish replacing the marked range before clearing it.
++		apple.Super(self, cmd, value, replacement)
++		in.clearTextSink()
++		in.sinkUpdating = false
++		in.compose(false, "")
++	}
++	in.fs.CommitSink(text, fromIME)
++}
++
++func setMarkedText(self objc.ID, cmd objc.SEL, value objc.ID, selected, replacement apple.NSRange) {
++	in := inputOf(self)
++	if in == nil || !in.fs.Config.TextSink || in.sinkUpdating {
++		apple.Super(self, cmd, value, selected, replacement)
++		return
++	}
++	in.sinkUpdating = true
++	apple.Super(self, cmd, value, selected, replacement)
++	text, marked := in.markedText()
++	if !marked {
++		in.clearTextSink()
++	}
++	in.sinkUpdating = false
++	in.compose(marked, text)
++}
++
++func unmarkText(self objc.ID, cmd objc.SEL) {
++	in := inputOf(self)
++	if in == nil || !in.fs.Config.TextSink {
++		apple.Super(self, cmd)
++		in.compositionChanged()
++		return
++	}
++	if in.sinkUpdating {
++		apple.Super(self, cmd)
++		return
++	}
++	text, marked := in.markedText()
++	in.sinkUpdating = true
++	apple.Super(self, cmd)
++	in.clearTextSink()
++	in.sinkUpdating = false
++	in.compose(false, "")
++	if marked {
++		in.fs.CommitSink(text, true)
++	}
++}
++
++func (in *input) clearTextSink() {
++	in.field.Send(selSetStringText, apple.NSString(""))
++	in.field.Send(selSetSelRange, apple.NSRange{})
++}
++
++// firstTextRect anchors the IME to the custom editor's caret, even while
++// several marked characters occupy the native receiver.
++func firstTextRect(self objc.ID, cmd objc.SEL, requested apple.NSRange, actual *apple.NSRange) apple.CGRect {
++	in := inputOf(self)
++	w := self.Send(selWindow)
++	if in == nil || !in.fs.Config.TextSink || w == 0 {
++		return apple.SendSuper[apple.CGRect](self, cmd, requested, actual)
++	}
++	if actual != nil {
++		*actual = requested
++	}
++	bounds := objc.Send[apple.CGRect](in.host, selBounds)
++	frame := objc.Send[apple.CGRect](in.host, sel("convertRect:toView:"), bounds, objc.ID(0))
++	return objc.Send[apple.CGRect](w, sel("convertRectToScreen:"), frame)
++}
++
+ // editorCursor keeps a text view from setting the cursor, which is the
+ // surface's (updateCursor): AppKit sets the I-beam from the view's tracking
+ // area, its cursor rects and the moves a first responder hears, wherever
+@@ -443,7 +533,7 @@ func (in *input) updatePlaceholder() {
+ // is reported before the text holding it, one that ends after the text it
+ // committed, as browsers order them.
+ func (in *input) changed() {
+-	if in == nil {
++	if in == nil || in.fs.Config.TextSink {
+ 		return
+ 	}
+ 	in.updatePlaceholder()
+@@ -467,7 +557,7 @@ func (in *input) changed() {
+ // not report the change of the text, but moves the selection: a text an
+ // input method marks is reported from here.
+ func (in *input) selectionMoved() {
+-	if in == nil {
++	if in == nil || in.fs.Config.TextSink {
+ 		return
+ 	}
+ 	if _, ok := in.markedText(); ok && !in.applying && in.text() != in.fs.Known() {
+@@ -524,6 +614,9 @@ func (in *input) focusChanged(focused bool) {
+ 	} else {
+ 		// Leaving the input ends its composition.
+ 		in.editing = false
++		if in.fs.Config.TextSink && in.fs.Composing() {
++			in.field.Send(selUnmarkText)
++		}
+ 		in.compose(false, "")
+ 	}
+ 	if in.focused == focused {
+@@ -546,7 +639,7 @@ func (in *input) focusChanged(focused bool) {
+ // reports the key, keeps line breaks out of a single line and cuts the
+ // insertion to maxLength, making the cut edit itself.
+ func (in *input) shouldChange(tv objc.ID, r apple.NSRange, repl objc.ID) bool {
+-	if in == nil || in.applying || in.clipping || repl == 0 {
++	if in == nil || in.applying || in.clipping || in.fs.Config.TextSink || repl == 0 {
+ 		return true
+ 	}
+ 	in.editing = true
+@@ -573,6 +666,23 @@ func (in *input) command(tv objc.ID, cmd objc.SEL) bool {
+ 	if in == nil {
+ 		return false
+ 	}
++	if in.fs.Config.TextSink {
++		// The input context gets its chance before it calls the delegate.
++		// When it sends a command back, the native view must not edit.
++		if in.fs.Composing() {
++			switch cmd {
++			case selInsertNewline, selInsertNLIgnore, selInsertLineBreak:
++				tv.Send(selUnmarkText)
++			case selCancelOperation:
++				in.sinkUpdating = true
++				tv.Send(sel("inputContext")).Send(sel("discardMarkedText"))
++				in.clearTextSink()
++				in.sinkUpdating = false
++				in.compose(false, "")
++			}
++		}
++		return true
++	}
+ 	const shift = 1 << 17
+ 	switch cmd {
+ 	case selInsertNewline:
+@@ -761,6 +871,10 @@ func (v *view) configure(c *driver.InputConfig) {
+ 	in.field.Send(selSetEditable, !c.Readonly && !c.Disabled)
+ 	if in.multiline {
+ 		in.field.Send(sel("setSelectable:"), !c.Disabled)
++		if c.TextSink {
++			in.field.Send(sel("setAllowsUndo:"), false)
++			in.host.Send(sel("setHasVerticalScroller:"), false)
++		}
+ 		// The inset's halves sum each axis's padding; textContainerOrigin
+ 		// puts the text after the top and left padding.
+ 		p := c.Padding
+@@ -875,6 +989,9 @@ func inputLayout(self objc.ID, cmd objc.SEL) {
+ 	if in.multiline {
+ 		p := in.fs.Config.Padding
+ 		in.host.Send(selSetFrame, apple.Rect(x-float64(p.Left), float64(box.Origin.Y-p.Top), w+float64(p.Left+p.Right), float64(box.Size.Height+p.Top+p.Bottom)))
++		if in.fs.Config.TextSink && in.focused {
++			in.field.Send(sel("inputContext")).Send(sel("invalidateCharacterCoordinates"))
++		}
+ 		h := objc.Send[apple.CGSize](in.label, selIntrinsicContentSize).Height
+ 		in.label.Send(selSetFrame, apple.Rect(x, float64(box.Origin.Y), w, max(h, float64(box.Size.Height))))
+ 		return
+diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
+index c136d57..1618628 100644
+--- a/internal/platform/macos/macos.go
++++ b/internal/platform/macos/macos.go
+@@ -23,6 +23,7 @@ import (
+ 	"github.com/nsgo-dev/nsgo/internal/driver"
+ 	"github.com/nsgo-dev/nsgo/internal/engine"
+ 	"github.com/nsgo-dev/nsgo/internal/platform/apple"
++	"github.com/nsgo-dev/nsgo/internal/platform/field"
+ 	"github.com/nsgo-dev/nsgo/internal/platform/finger"
+ 	"github.com/nsgo-dev/nsgo/internal/platform/imageload"
+ 	"github.com/nsgo-dev/nsgo/internal/platform/loopback"
+@@ -1333,6 +1334,22 @@ func (s *surface) filterEvent(event objc.ID) objc.ID {
+ 			break
+ 		}
+ 		s.engine.InputModality(driver.ModalityKeyboard)
++		if in := inputOf(s.window.Send(selFirstResponder)); in != nil && in.fs.Config.TextSink {
++			if in.fs.Composing() {
++				return event
++			}
++			name := keyName(event)
++			mods := apple.Modifiers(objc.Send[uint](event, sel("modifierFlags")))
++			if field.SinkKey(name, mods) {
++				consumed := s.engine.DispatchKeyDown(driver.Event{Kind: driver.EventKeyDown, ID: in.fs.ID, Text: name,
++					Modifiers: mods, Repeat: objc.Send[bool](event, sel("isARepeat"))})
++				if !consumed && name == "v" && mods.Platform && !mods.Control && !mods.Shift && !mods.Alt {
++					pasteInto(in.field)
++				}
++				return 0
++			}
++			return event // The input context translates ordinary typing.
++		}
+ 		if name := keyName(event); name != "" && s.keyDown(name, event, objc.Send[bool](event, sel("isARepeat"))) {
+ 			return 0
+ 		}
+@@ -1386,7 +1403,7 @@ func (s *surface) filterEvent(event objc.ID) objc.ID {
+ // keyFocus returns the view of the surface's that has the keyboard focus itself and hears its keys go down (View.OnKeyDown), or nil.
+ func (s *surface) keyFocus() *view {
+ 	v := views[s.window.Send(sel("firstResponder"))]
+-	if v == nil || v.surface != s || !v.events.Has(driver.EventKeyDown) {
++	if v == nil || v.surface != s || !v.events.Has(driver.EventKeyDown) || v.input != nil && v.input.fs.Config.TextSink {
+ 		return nil
+ 	}
+ 	return v
+@@ -1881,6 +1898,10 @@ func (s *surface) apply(b *driver.MountBatch) {
+ 			s.appear(v, lb, it.Parent)
+ 		case driver.ItemFrame:
+ 			s.setFrame(v, it, lb)
++			if in := v.input; in != nil && in.fs.Config.TextSink && in.fs.Composing() {
++				// A caret move can change the frame's origin without laying out its editor.
++				in.field.Send(sel("inputContext")).Send(sel("invalidateCharacterCoordinates"))
++			}
+ 			s.repick = true
+ 		case driver.ItemMatch:
+ 			s.match(v, s.views[it.Before], lb)
+diff --git a/internal/platform/macos/testsurface.go b/internal/platform/macos/testsurface.go
+index cf4d8cb..dd2de34 100644
+--- a/internal/platform/macos/testsurface.go
++++ b/internal/platform/macos/testsurface.go
+@@ -531,13 +531,22 @@ func (t *testSurface) Key(key string) error {
+ 		return nil
+ 	}
+ 	chars := keyChars[name]
+-	if chars == "" {
++	if c := testFunctionChars[name]; c != 0 {
++		chars = string(c)
++	} else if chars == "" {
+ 		chars = name
+ 	}
+ 	t.key(code, flags, chars, chars)
+ 	return nil
+ }
+
++// A text input context reads AppKit's function characters, not the names
++// of these keys. Giving it e.g. "left" commits that literal string.
++var testFunctionChars = map[string]rune{
++	"up": 0xf700, "down": 0xf701, "left": 0xf702, "right": 0xf703,
++	"delete": 0xf728, "home": 0xf729, "end": 0xf72b, "pageup": 0xf72c, "pagedown": 0xf72d,
++}
++
+ // Back is Escape, twice in a field, whose first only leaves it.
+ func (t *testSurface) Back() error {
+ 	var editing bool
+diff --git a/internal/platform/windows/input.go b/internal/platform/windows/input.go
+index 098e20d..816ddab 100644
+--- a/internal/platform/windows/input.go
++++ b/internal/platform/windows/input.go
+@@ -460,6 +460,9 @@ func hitRects(layout *comObject, from, n uint32, ox, oy float32) []hitTestMetric
+ // draw paints the editor in its view, whose transform is set to world.
+ func (in *textInput) draw(p *painter, world matrix) {
+ 	in.world, in.drawn = world, true
++	if in.config.TextSink {
++		return
++	}
+ 	c := in.config.Content
+ 	in.setSize(float32(c.Size.Width), float32(c.Size.Height))
+ 	if in.width <= 0 || in.height <= 0 {
+@@ -883,18 +886,37 @@ func (w *window) placeIME() {
+ 	if in == nil || w.hwnd == 0 {
+ 		return
+ 	}
+-	x, y, h, ok := in.caretRect()
+-	if !ok {
+-		return
++	var x, y, h float32
++	if in.config.TextSink {
++		h = float32(in.config.Content.Size.Height)
++	} else {
++		var ok bool
++		x, y, h, ok = in.caretRect()
++		if !ok {
++			return
++		}
+ 	}
+ 	world := in.world
+-	if !in.drawn {
++	if !in.drawn && !in.config.TextSink {
+ 		b, _ := w.surfaceBounds(in.v)
+ 		world = translation(float64(b.Origin.X), float64(b.Origin.Y))
+ 	}
+ 	c := in.config.Content.Origin
+ 	px := func(lx, ly float32) point {
+-		gx, gy := world.apply(float64(lx)+float64(c.X), float64(ly)+float64(c.Y))
++		gx, gy := float64(lx)+float64(c.X), float64(ly)+float64(c.Y)
++		if in.config.TextSink {
++			// Layout can move the custom editor before the next paint.
++			for v := in.v; v != nil; v = v.parent {
++				gx, gy = v.pointerMatrix().Apply(gx, gy)
++				f := frameOf(v)
++				gx, gy = gx+float64(f.Origin.X), gy+float64(f.Origin.Y)
++				if v.parent != nil {
++					gx, gy = gx-float64(v.parent.offset.X), gy-float64(v.parent.offset.Y)
++				}
++			}
++		} else {
++			gx, gy = world.apply(gx, gy)
++		}
+ 		return point{int32(math.Round(gx * w.scale)), int32(math.Round(gy * w.scale))}
+ 	}
+ 	top, bottom := px(x, y), px(x, y+h)
+@@ -970,6 +992,12 @@ func (w *window) ime(message uint32, wParam, lParam uintptr) (uintptr, bool) {
+ 		r, _, _ := defWindowProcW.Call(w.hwnd, uintptr(message), wParam, lParam&^iscShowUIComposit)
+ 		return r, true
+ 	case wmImeStartComposition:
++		if in.config.TextSink {
++			in.model.composition = &imeText{}
++			in.fs.Compose(true, "", "")
++			w.placeIME()
++			return 0, true
++		}
+ 		// What is composed replaces the selection.
+ 		if in.editable() && in.model.hasSelection() {
+ 			in.afterEdit(in.model.delete(unitChar, false))
+@@ -988,6 +1016,19 @@ func (w *window) ime(message uint32, wParam, lParam uintptr) (uintptr, bool) {
+ 				comp = readComposition(himc)
+ 			}
+ 		})
++		if in.config.TextSink {
++			if lParam&gcsResultStr != 0 || lParam == 0 {
++				in.model.composition = nil
++				in.fs.Compose(false, "", "")
++				in.fs.CommitSink(result, true)
++			}
++			if comp != nil {
++				in.model.composition = comp
++				in.fs.Compose(true, comp.text, "")
++			}
++			w.placeIME()
++			return 0, true
++		}
+ 		if result != "" {
+ 			// A commit ends the composition it came from, even when the IME
+ 			// starts the next one in the same message.
+@@ -1191,7 +1232,7 @@ func (w *window) fieldAt(at driver.Point) *textInput {
+ 	if root == nil {
+ 		return nil
+ 	}
+-	if v := pick(root, at); v != nil && v.field != nil && v.field.focusable() {
++	if v := pick(root, at); v != nil && v.field != nil && !v.field.config.TextSink && v.field.focusable() {
+ 		return v.field
+ 	}
+ 	return nil
+@@ -1309,10 +1350,40 @@ func (w *window) fieldChar(unit uint16) {
+ 		}
+ 	}
+ 	if len(text) > 0 {
+-		in.insert(string(text))
++		if in.config.TextSink {
++			if in.model.composition == nil {
++				in.fs.CommitSink(string(text), false)
++			}
++		} else {
++			in.insert(string(text))
++		}
+ 	}
+ }
+
++// sinkKey routes the custom editor's keys before TranslateMessage,
++// accelerators and the window's own field commands.
++func (w *window) sinkKey(in *textInput, vk, lParam uintptr) bool {
++	// VK_PROCESSKEY belongs to IMM even before WM_IME_STARTCOMPOSITION.
++	const vkProcessKey, vkRightAlt = 0xe5, 0xa5
++	if in.model.composition != nil || vk == vkProcessKey {
++		return false
++	}
++	name, mods := keyName(vk), modifiers()
++	// AltGr appears as Right Alt plus Control and can produce text.
++	if mods.Control && mods.Alt && keyDown(vkRightAlt) {
++		return false
++	}
++	if !field.SinkKey(name, mods) {
++		return false
++	}
++	consumed := w.engine.DispatchKeyDown(driver.Event{Kind: driver.EventKeyDown, ID: in.v.id,
++		Text: name, Modifiers: mods, Repeat: repeated(lParam)})
++	if !consumed && name == "v" && mods.Control && !mods.Platform && !mods.Shift && !mods.Alt {
++		w.pasteEvent(in)
++	}
++	return true
++}
++
+ // fieldKey handles a key down for the focused field, reporting whether it
+ // did; the modifiers are read from the keyboard's state.
+ func (w *window) fieldKey(vk uintptr) bool {
+@@ -1326,6 +1397,13 @@ func (w *window) editKey(vk uintptr, ctrl, shift, alt bool) bool {
+ 	if in == nil {
+ 		return false
+ 	}
++	if in.config.TextSink {
++		// The Edit menu's paste item still reports through the field.
++		if vk == 'V' && ctrl && !shift && !alt && in.model.composition == nil {
++			w.pasteEvent(in)
++		}
++		return true
++	}
+ 	m := &in.model
+ 	unit := unitChar
+ 	if ctrl {
+@@ -1532,12 +1610,12 @@ func (w *window) fieldContextMenu(at *driver.Point) bool {
+ 				break
+ 			}
+ 		}
+-		if in == nil || !in.focusable() {
++		if in == nil || in.config.TextSink || !in.focusable() {
+ 			return false
+ 		}
+ 		x, y = w.px(at.X), w.px(at.Y)
+ 	} else {
+-		if in = w.focusedField(); in == nil {
++		if in = w.focusedField(); in == nil || in.config.TextSink {
+ 			return false
+ 		}
+ 		cx, cy, h, _ := in.caretRect()
+diff --git a/internal/platform/windows/windows.go b/internal/platform/windows/windows.go
+index ee8d4d3..312ebfd 100644
+--- a/internal/platform/windows/windows.go
++++ b/internal/platform/windows/windows.go
+@@ -740,7 +740,7 @@ func Run(app engine.App, opts Options) {
+ 		// Shortcuts take key presses before they become characters, in the window the keys go to: this one or a surface the app opened.
+ 		if t := windows[m.Hwnd]; t != nil && (t == w || t.hostWindow == w) {
+ 			t.reportModality(m.Message, m.WParam)
+-			if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && (t.keyDown(m.WParam, m.LParam) || t.shortcut(m.WParam, m.LParam)) {
++			if (m.Message == wmKeyDown || m.Message == wmSysKeyDown) && t.routeKey(m.WParam, m.LParam) {
+ 				continue
+ 			}
+ 		}
+@@ -749,6 +749,14 @@ func Run(app engine.App, opts Options) {
+ 	}
+ }
+
++// routeKey is shared by Run's message loop and embedded windows.
++func (w *window) routeKey(vk, lParam uintptr) bool {
++	if in := w.focusedField(); in != nil && in.config.TextSink {
++		return w.sinkKey(in, vk, lParam)
++	}
++	return w.keyDown(vk, lParam) || w.shortcut(vk, lParam)
++}
++
+ // placeNew sizes a new window so its client area is width by height in
+ // the DPI of its monitor, measuring what its frame takes rather than
+ // trusting AdjustWindowRect's system DPI, and centers it in the monitor's
+@@ -2536,7 +2544,13 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
+ 		}
+ 		// The host's loop translated the key before it came here; Run's
+ 		// loop asks the shortcuts first.
+-		if w.embedded && (w.keyDown(wParam, lParam) || w.shortcut(wParam, lParam)) {
++		if in := w.focusedField(); in != nil && in.config.TextSink {
++			if w.embedded && w.sinkKey(in, wParam, lParam) {
++				return 0
++			}
++			break // Let IMM receive the message, without editing a field.
++		}
++		if w.embedded && w.routeKey(wParam, lParam) {
+ 			w.skipChar = true
+ 			return 0
+ 		}
+@@ -2569,6 +2583,14 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
+ 		if !repeated(lParam) {
+ 			w.modifierKey(wParam)
+ 		}
++		if in := w.focusedField(); in != nil && in.config.TextSink {
++			if w.embedded && w.sinkKey(in, wParam, lParam) {
++				return 0
++			}
++			if in.model.composition != nil {
++				break
++			}
++		}
+ 		if w.menuBarKey(message, wParam, lParam) {
+ 			return 0
+ 		}

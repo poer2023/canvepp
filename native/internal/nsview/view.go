@@ -303,6 +303,7 @@ type element struct {
 	onClick, onChange, onSubmit                                        func()
 	handleInput                                                        func(InputEvent) bool
 	textKey                                                            func(TextKey) bool
+	textSink                                                           *TextSinkCallbacks
 	onFileDrop                                                         func([]string)
 	dataDrop                                                           func(ExternalDrop)
 	draw, drawOver                                                     func(*Painter, Rect)
@@ -520,6 +521,8 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 		}
 	case kindInput:
 		return s.nativeInput(get, layout)
+	case kindTextSink:
+		return s.nativeTextSink(get, layout)
 	case kindImage:
 		return core.Image{Ref: ref, StyleFunc: style, Label: first.label, SourceFunc: func() core.ImageSource { return get().image.source() }, ResizeMode: fitMode(first.fit), OnLayout: layout}
 	case kindIcon:
