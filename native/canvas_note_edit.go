@@ -7,6 +7,7 @@ import (
 	"canvepp/native/internal/notedoc"
 	"canvepp/native/internal/noteview"
 	ui "canvepp/native/internal/nsview"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 const (
@@ -29,9 +30,14 @@ type canvasNoteEditing struct {
 	post       func(func())
 
 	toolbarFocus string
+	highlight    notedoc.Highlight
+	images       *noteImages
+	fileHover    noteFileHover
+	scope        *core.Scope
 }
 
 type noteEditSession struct {
+	tools        noteEditorTools
 	note         Note
 	committed    *noteHistory
 	canvas       *Editor
@@ -126,6 +132,7 @@ func (a *desktop) beginCanvasNote(node Node, placing bool, point *Point) {
 		}
 		options := noteview.EditorOptions{
 			InitialSelection: noteview.SelectStart,
+			OnTab:            func(bool) { edit.tools.first.Focus() },
 			OnCommit: func(reason noteview.CommitReason) {
 				if a.notes.active == edit {
 					a.commitCanvasNote()
@@ -186,6 +193,7 @@ func (a *desktop) newNoteEditSession(canvas *Editor, node Node, options noteview
 			onChange(body)
 		}
 	}
+	a.configureNoteTools(edit, &options)
 	edit.input = noteview.NewEditor(options)
 	edit.baseline = edit.input.Markdown()
 	return edit
@@ -200,7 +208,7 @@ func (a *desktop) noteSessionChanged(edit *noteEditSession, body string) {
 		if w == nil || w.edit != edit {
 			return
 		}
-		if edit.placing && !a.placeFloatingNote(w, body) {
+		if edit.placing && !a.placeFloatingNote(w, body, "") {
 			return
 		}
 	}
@@ -245,6 +253,7 @@ func (a *desktop) commitCanvasNote() {
 	if edit := a.notes.active; edit != nil {
 		a.notes.active = nil
 		a.commitNoteSession(edit)
+		a.discardUnplacedNote(edit)
 		a.settleCanvasNoteCommits()
 	}
 }
@@ -639,8 +648,53 @@ func (a *desktop) canvasNoteEditor(c *ui.Context) {
 	style.Scale = z
 	x := float32(v.X) + float32(q.X)*z + canvasNotePadding*z
 	y := float32(v.Y) + float32(q.Y)*z + canvasNotePadding*z
-	edit.input.View(c.Key(edit), (float32(q.W)-2*canvasNotePadding)*z, (float32(q.H)-2*canvasNotePadding)*z, style).
-		Absolute().Left(x).Top(y)
+	area := ui.Rect{X: x, Y: y, W: (float32(q.W) - 2*canvasNotePadding) * z, H: (float32(q.H) - 2*canvasNotePadding) * z}
+	viewportW, viewportH := float32(a.canvasW), float32(a.canvasH)
+	ui.Box(c.Key(edit)).Absolute().Fill().PassThrough().Children(func() {
+		a.NoteEditor(c.Key("body"), edit, area.W, area.H, style).Absolute().Left(x).Top(y)
+		bar := a.NoteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) })
+		// Use the same above, then below positioning as nodeToolbar.
+		count := 13
+		if _, selected := edit.input.SelectedImage(); selected {
+			count += 2
+		}
+		w := noteToolbarWidth(count)
+		if w+16 > viewportW {
+			w = noteToolbarWidth(1)
+		}
+		at := canvasNoteToolsRect(area, canvasNotePadding*z, w, viewportW, viewportH)
+		bar.Absolute().Left(at.X).Top(at.Y)
+		a.NoteEditorOverlays(c, edit, viewportW, viewportH, area)
+	})
+}
+
+func canvasNoteToolsRect(body ui.Rect, padding, width, viewportW, viewportH float32) ui.Rect {
+	x := body.X + body.W/2 - width/2
+	y := body.Y - padding - noteToolHeight - 8
+	if y < 8 && body.Y+body.H+padding+8+noteToolHeight <= viewportH-8 {
+		y = body.Y + body.H + padding + 8
+	}
+	return ui.Rect{X: max(8, min(viewportW-width-8, x)), Y: max(8, min(viewportH-noteToolHeight-8, y)), W: width, H: noteToolHeight}
+}
+
+func (a *desktop) setEditingCanvasNoteColor(edit *noteEditSession, color string) {
+	if edit.placing && !edit.tools.provisional {
+		edit.node.NoteColor = color
+	} else {
+		content := edit.note.Content()
+		content.Color = color
+		old, next, err := a.store.changeNote(edit.note.ID, content, edit.note.Revision, nil, nil)
+		if err != nil {
+			a.noteToolError(edit, "便签颜色未保存", err)
+			return
+		}
+		edit.note = next
+		edit.node.NoteColor = next.Color
+		if old != next && !edit.placing {
+			edit.canvas.recordNoteDelta(NoteDelta{old.ID, edit.node.ID, old.Content(), next.Content()}, nil)
+		}
+	}
+	a.rememberNoteWindowColor(color)
 }
 
 func (a *desktop) toggleCanvasNoteTask(n Node, point Point) bool {
@@ -657,22 +711,11 @@ func (a *desktop) toggleCanvasNoteTask(n Node, point Point) bool {
 			return false
 		}
 	}
-	q := nodeRect(n, a.editor.Assets)
-	_, style := canvasNoteStyle(state.theme, n.NoteColor)
-	if style.Body.Size*float32(a.editor.View.Zoom)*state.pixelRatio < 4 {
+	entry, layout, local := a.canvasNoteHitLayout(n, point)
+	if layout == nil {
 		return false
 	}
-	x, y := float32(point.X-q.X)-canvasNotePadding, float32(point.Y-q.Y)-canvasNotePadding
-	width, height := float32(q.W)-2*canvasNotePadding, float32(q.H)-2*canvasNotePadding
-	if x < 0 || y < 0 || x >= width || y >= height {
-		return false
-	}
-	entry := a.editor.canvasNoteLayout(n)
-	layout := entry.bodyLayout(width, style, state.measure)
-	if y >= canvasNoteBodyHeight(layout, height, float32(a.editor.View.Zoom)) {
-		return false
-	}
-	block, hit := layout.TaskAt(ui.Point{X: x, Y: y})
+	block, hit := layout.TaskAt(local)
 	if !hit {
 		return false
 	}
@@ -710,7 +753,7 @@ func (a *desktop) paintNewCanvasNote(p *ui.Painter, e *Editor, r ui.Rect, x, y, 
 	q := nodeRect(edit.node, e.Assets)
 	rect := ui.Rect{X: r.X + x + float32(q.X)*zoom, Y: r.Y + y + float32(q.Y)*zoom,
 		W: float32(q.W) * zoom, H: float32(q.H) * zoom}
-	e.paintCanvasNote(p, edit.node, rect, r, float32(q.W), min(7*zoom, 4), zoom, true)
+	e.paintCanvasNote(p, edit.node, rect, r, float32(q.W), min(7*zoom, 4), zoom, true, a)
 }
 
 func (a *desktop) commitNoteDraft(edit *noteEditSession) (Note, error) {

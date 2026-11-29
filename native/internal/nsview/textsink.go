@@ -11,6 +11,7 @@ type TextSinkCallbacks struct {
 	OnCommit      func(text string, fromIME bool)
 	OnComposition func(text string)
 	OnPaste       func(text string)
+	OnPasteImage  func(data []byte)
 	// OnKey returns true if the editor handled the key. An unhandled
 	// Cmd/Ctrl+V reports the clipboard through OnPaste.
 	OnKey   func(TextKey) bool
@@ -105,13 +106,20 @@ func (s *Surface) nativeTextSink(get func() Element, layout func(core.Bounds)) c
 			return style
 		},
 		OnPaste: func(p core.PasteEvent) {
-			if p.Text != "" {
-				notify(func(c TextSinkCallbacks) {
-					if c.OnPaste != nil {
-						c.OnPaste(p.Text)
+			notify(func(c TextSinkCallbacks) {
+				if c.OnPasteImage != nil {
+					for _, file := range p.Files {
+						switch file.MIME {
+						case "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp":
+							c.OnPasteImage(file.Data)
+							return
+						}
 					}
-				})
-			}
+				}
+				if p.Text != "" && c.OnPaste != nil {
+					c.OnPaste(p.Text)
+				}
+			})
 		},
 		OnFocus: func() {
 			first.state.focused = true

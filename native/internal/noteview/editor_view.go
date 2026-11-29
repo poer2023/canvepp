@@ -43,7 +43,8 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 	caretFrame.X = min(max(0, width-caretFrame.W), max(0, caretFrame.X))
 	caretFrame.Y = min(max(0, height-caretFrame.H), max(0, caretFrame.Y))
 
-	return ui.Box(c).Size(width, height).Shrink(0).Clip().
+	handle, showHandle := e.selectedImageHandle()
+	box := ui.Box(c).Size(width, height).Shrink(0).Clip().
 		Cursor(ui.CursorPointer).HandleInput(func(event ui.InputEvent) bool {
 		return !e.locked && e.pointer(event)
 	}).Draw(func(p *ui.Painter, bounds ui.Rect) {
@@ -52,11 +53,28 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 				func(x, y float32, text string, font ui.Font, color ui.Color) {
 					e.paintText(p, x, y, text, font, color)
 				})
+			if showHandle {
+				size := min(7/zoom, handle.W, handle.H)
+				x, y := handle.X+handle.W-size, handle.Y+handle.H-size-scroll
+				p.Fill(ui.Rect{X: x, Y: y, W: size, H: size}, style.Colors.Caret, 1)
+			}
 		})
-	}).Children(func() {
+	})
+	if x, y, over := box.PointerPosition(); e.resize != nil || showHandle && over && contains(handle, e.contentPoint(ui.Point{X: x / zoom, Y: y / zoom})) {
+		box.Cursor(ui.CursorNwseResize)
+	}
+	return box.Children(func() {
+		var pasteImage func([]byte)
+		if e.options.OnPasteImage != nil {
+			pasteImage = func(data []byte) {
+				if !e.locked && e.marked == "" && e.resize == nil {
+					e.options.OnPasteImage(data)
+				}
+			}
+		}
 		ui.TextSink(c.Key("input"), &e.sink, caretFrame, ui.TextSinkCallbacks{
 			OnCommit: func(text string, fromIME bool) {
-				if !e.locked {
+				if !e.locked && e.resize == nil {
 					e.typeText(text, fromIME, time.Now())
 				}
 			},
@@ -66,15 +84,16 @@ func (e *Editor) View(c *ui.Context, width, height float32, style Style) ui.Elem
 				}
 			},
 			OnPaste: func(text string) {
-				if !e.locked {
+				if !e.locked && e.resize == nil {
 					e.pasteText(text, time.Now())
 				}
 			},
+			OnPasteImage: pasteImage,
 			OnKey: func(key ui.TextKey) bool {
 				return e.locked || e.key(key, time.Now(), c.WriteClipboard, isWindowsEditor())
 			},
 			OnFocus: e.onFocus,
-			OnBlur:  func() { e.finish(CommitBlur) },
+			OnBlur:  func() { e.CheckBlur(c) },
 		}).Label(editorLabel).Description("富文本便签的正文").
 			AccessibilityText(e.plain())
 	})
@@ -116,9 +135,14 @@ func (e *Editor) reflow(width, height float32, style Style, measure MeasureFunc)
 	if e.marked != "" {
 		mark.At, _ = e.state.Sel.Ordered()
 	}
-	if e.layout == nil || width != e.width || style != e.style ||
+	previewWidth := 0
+	if e.resize != nil {
+		previewWidth = e.resize.width
+	}
+	if e.layout == nil || width != e.width || style != e.style || previewWidth != e.layoutResize ||
 		!sameEditorDocument(e.layoutDoc, e.state.Doc) || mark != e.layoutMark {
-		visible := e.state.Doc
+		visible := e.resizedImage().Doc
+		e.layoutResize = previewWidth
 		if mark.Text != "" && !e.state.Sel.Collapsed() {
 			visible = e.state.DeleteSelection().Doc
 		}
@@ -128,10 +152,14 @@ func (e *Editor) reflow(width, height float32, style Style, measure MeasureFunc)
 			e.selectCaret(e.layout.HitTest(*point), false)
 			e.options.InitialPoint = nil
 		}
-		e.reveal = true
+		e.reveal = e.resize == nil
 	}
 	if e.reveal {
-		e.revealCaret()
+		if e.focused {
+			e.revealCaret()
+		} else {
+			e.scrollY = min(e.maxScroll(), e.scrollY)
+		}
 		e.reveal = false
 	}
 }

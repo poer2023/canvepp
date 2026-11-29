@@ -400,7 +400,11 @@ func (a *desktop) UpdateGlobalNote(id string, revision int, content NoteContent)
 	}
 	old, next, err := a.store.changeNote(id, content, revision, nil, nil)
 	if err == nil && old != next {
-		a.notes.libraryHistory.push(NoteDelta{NoteID: id, Before: old.Content(), After: next.Content()})
+		history := &a.notes.libraryHistory
+		if w := a.noteWindows.open[id]; w != nil {
+			history = &w.history
+		}
+		history.push(NoteDelta{NoteID: id, Before: old.Content(), After: next.Content()})
 		a.refreshGlobalNote(id)
 	}
 	return next, err

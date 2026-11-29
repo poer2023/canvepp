@@ -2,6 +2,7 @@ package main
 
 import (
 	"runtime"
+	"strings"
 
 	ui "canvepp/native/internal/nsview"
 	"github.com/nsgo-dev/nsgo/core"
@@ -39,14 +40,14 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 	if errorText == "" && w.edit.historyError != nil {
 		errorText, status = w.edit.historyError.Error(), "便签撤销状态"
 	}
-	editorHeight := height - noteWindowHeaderHeight - 2*canvasNotePadding
+	editorHeight := height - noteWindowHeaderHeight - noteToolHeight - 2*canvasNotePadding
 	if errorText != "" {
 		editorHeight -= noteWindowErrorHeight
 	}
 	ui.Column(c).Fill().Radius(8).Clip().Background(background).
 		Border(1, background.Mix(ink, .26)).Children(func() {
 		ui.Row(c).FillWidth().Height(noteWindowHeaderHeight).Shrink(0).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("drag")).Grow(1).FillHeight().DragWindow().Cursor(ui.CursorGrab).Label("拖动便签窗口").ContextMenu(func(m *ui.Menu) {
+			ui.Box(c.Key("drag")).Width(14).Shrink(0).FillHeight().DragWindow().Cursor(ui.CursorGrab).Label("拖动便签窗口").ContextMenu(func(m *ui.Menu) {
 				if m.Item("撤销").Disabled(len(w.history.undo) == 0).Chosen() {
 					a.changeNoteSessionHistory(w.edit, false)
 				}
@@ -54,6 +55,7 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 					a.changeNoteSessionHistory(w.edit, true)
 				}
 			})
+			a.noteWindowTitle(c, w, ink)
 			noteWindowButton(c, noteWindowColorGlyph, "便签颜色", ink).Bind(&w.colorButton).Menu(func(m *ui.Menu) {
 				a.noteWindowColorMenu(m, w)
 			})
@@ -66,8 +68,13 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 			disable(noteWindowButton(c, icons["canvas"], "回到画布", ink).OnClick(func() { a.revealNoteWindowCanvas(w) }), e == nil)
 			noteWindowButton(c, icons["close"], "关闭便签窗口", ink).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
 		})
-		w.edit.input.View(c.Key("editor"), width-2*canvasNotePadding, max(1, editorHeight), style).
-			Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)
+		ui.Column(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			a.NoteToolbar(c, w.edit, width-8, func(color string) { a.applyNoteWindowColor(w, color) }).Margin(0, 4, 0, 4)
+			area := ui.Rect{X: canvasNotePadding, Y: noteToolHeight + canvasNotePadding, W: width - 2*canvasNotePadding, H: editorHeight}
+			a.NoteEditor(c.Key("editor"), w.edit, area.W, area.H, style).
+				Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)
+			a.NoteEditorOverlays(c, w.edit, width, editorHeight+noteToolHeight+2*canvasNotePadding, area)
+		})
 		if runtime.GOOS == "windows" {
 			a.noteWindowResizeGrip(c, w, width, height, ink)
 		}
@@ -149,19 +156,22 @@ func (a *desktop) toggleNoteWindowPin(w *floatingNote) {
 }
 
 func (a *desktop) noteWindowColorMenu(m *ui.Menu, w *floatingNote) {
-	labels := [...]string{"奶黄", "玫瑰", "薄荷", "天蓝", "薰衣草", "沙色", "石墨"}
 	for i, swatch := range noteColors {
-		if m.Item(labels[i]).Checked(w.color == swatch.Name).Chosen() {
-			if a.closing {
-				return
-			}
-			if w.edit.placing {
-				w.color, w.edit.node.NoteColor = swatch.Name, swatch.Name
-				a.rememberNoteWindowColor(swatch.Name)
-			} else {
-				a.setFloatingNoteColor(w, swatch.Name)
-			}
+		if m.Item(noteColorLabels[i]).Checked(w.color == swatch.Name).Chosen() {
+			a.applyNoteWindowColor(w, swatch.Name)
 		}
+	}
+}
+
+func (a *desktop) applyNoteWindowColor(w *floatingNote, color string) {
+	if a.closing {
+		return
+	}
+	if w.edit.placing {
+		w.color, w.edit.node.NoteColor = color, color
+		a.rememberNoteWindowColor(color)
+	} else {
+		a.setFloatingNoteColor(w, color)
 	}
 }
 
@@ -231,4 +241,75 @@ func (a *desktop) setRestoreNoteWindows(enabled bool) {
 		return
 	}
 	a.noteWindows.skipRestore = !enabled
+}
+
+func (a *desktop) noteWindowTitle(c *ui.Context, w *floatingNote, ink ui.Color) {
+	edit := w.edit
+	if edit.tools.title == nil {
+		name := edit.note.DisplayName()
+		title := ui.Row(c.Key("title")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).
+			Focusable().Label("便签标题").Description(name).Cursor(ui.CursorPointer)
+		begin := func() {
+			if !edit.tools.busy {
+				value := edit.note.Title
+				edit.tools.title = &value
+			}
+		}
+		title.HandleInput(func(event ui.InputEvent) bool {
+			if event.Kind == ui.InputPointerDown && event.Button == 0 && event.Clicks == 2 {
+				begin()
+				return true
+			}
+			return false
+		}).OnKeyDown(func(event core.KeyEvent) bool {
+			if event.Key == "enter" {
+				begin()
+				return true
+			}
+			return false
+		}).Children(func() {
+			ui.Text(c, name).SingleLine().MinWidth(0).FontSize(12).TextColor(ink).IgnoreInput(true)
+		})
+		commandHint(c, title, "双击重命名便签")
+		return
+	}
+	value := edit.tools.title
+	cancel := func() {
+		edit.tools.title = nil
+		edit.input.Focus()
+	}
+	c.OnShortcut(0, ui.KeyEscape, cancel)
+	submit := func() {
+		if edit.tools.titleBusy || edit.tools.title == nil {
+			return
+		}
+		if edit.placing {
+			title := strings.TrimSpace(*value)
+			if title == "" || a.placeFloatingNote(w, "", title) {
+				cancel()
+			}
+			return
+		}
+		edit.tools.titleBusy = true
+		a.afterNoteSessionCommit(edit, func(err error) {
+			edit.tools.titleBusy = false
+			if !a.noteSessionLive(edit) || edit.tools.title != value {
+				return
+			}
+			if err == nil {
+				content := edit.note.Content()
+				content.Title = strings.TrimSpace(*value)
+				_, err = a.UpdateGlobalNote(edit.note.ID, edit.note.Revision, content)
+			}
+			if err == nil {
+				cancel()
+			} else {
+				a.noteToolError(edit, "便签标题未保存", err)
+			}
+			a.invalidateNoteTools(edit)
+		})
+	}
+	ui.TextInput(c.Key("title-input"), value).Label("编辑便签标题").Placeholder("便签标题").
+		Grow(1).MinWidth(0).Height(27).Padding(3, 5).FontSize(12).TextColor(ink).AutoFocus().OnSubmit(submit).
+		OnTextKey(func(ui.TextKey) bool { cancel(); return true }, "escape")
 }

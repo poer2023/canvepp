@@ -252,14 +252,16 @@ func (a *desktop) newFloatingNote(canvas *Editor, node Node, frame NoteWindow) *
 	return w
 }
 
-func (a *desktop) placeFloatingNote(w *floatingNote, body string) bool {
+func (a *desktop) placeFloatingNote(w *floatingNote, body, title string) bool {
 	edit := w.edit
 	edit.body, edit.err = body, nil
-	if body == "" {
+	if body == "" && title == "" {
 		return false
 	}
-	note := newNote(edit.node.noteIdentity(), NoteContent{Color: edit.node.NoteColor})
-	if err := a.store.createNoteWithID(note); err != nil {
+	note := newNote(edit.node.noteIdentity(), NoteContent{Color: edit.node.NoteColor, Title: title})
+	if edit.tools.provisional {
+		note = edit.note
+	} else if err := a.store.createNoteWithID(note); err != nil {
 		edit.err = err
 		return false
 	}
@@ -410,6 +412,7 @@ func (a *desktop) CloseNoteWindow(nodeID string) {
 }
 
 func (a *desktop) removeNoteWindow(w *floatingNote) {
+	a.discardUnplacedNote(w.edit)
 	delete(a.noteWindows.open, w.record.NoteID)
 	if w.stopOpening != nil {
 		w.stopOpening()

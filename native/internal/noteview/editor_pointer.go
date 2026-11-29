@@ -25,6 +25,9 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 		return false
 	}
 	point := ui.Point{X: event.X / e.zoom, Y: event.Y / e.zoom}
+	if e.marked == "" && e.resizeImage(event, point) {
+		return true
+	}
 	switch event.Kind {
 	case ui.InputScroll:
 		e.scrollBy(event.DY / e.zoom)
@@ -38,7 +41,7 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 		}
 		e.drag, e.hasGoalX = nil, false
 		local := e.contentPoint(point)
-		if event.Mods&ui.Cmd != 0 && e.options.OnOpenLink != nil {
+		if (event.Mods&ui.Cmd != 0 || e.options.KeepEditing && !e.focused) && e.options.OnOpenLink != nil {
 			if link := e.layout.LinkAt(local); link != "" {
 				e.options.OnOpenLink(link)
 				return true
@@ -47,6 +50,13 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 		e.Focus()
 		if block, ok := e.layout.TaskAt(local); ok && event.Clicks < 2 {
 			e.edit(e.state.ToggleTask(block), notedoc.EditOther, event.Time)
+			return true
+		}
+		if block, ok := e.layout.ImageAt(local); ok && event.Mods&ui.Shift == 0 {
+			e.selectState(e.state.WithSelection(notedoc.Selection{
+				Anchor: notedoc.Pos{Block: block}, Head: notedoc.Pos{Block: block, Offset: 1},
+			}), false)
+			e.reveal = false
 			return true
 		}
 		clicks := min(3, max(1, event.Clicks))
@@ -61,7 +71,7 @@ func (e *Editor) pointer(event ui.InputEvent) bool {
 		return true
 	case ui.InputPointerMove:
 		if e.drag == nil || event.Button != 0 {
-			return false
+			return e.options.OnOpenLink != nil
 		}
 		if point != e.drag.point {
 			e.drag.moved = true
