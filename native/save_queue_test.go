@@ -221,11 +221,15 @@ func BenchmarkSaveCanvasWithHistoryAndTrash(b *testing.B) {
 	p := Project{ID: "benchmark", Name: "Save benchmark", SchemaVersion: 1}
 	body := strings.Repeat("a", 2*1024)
 	for i := range 500 {
-		n := newNode(p.ID, Point{X: float64(i)})
+		at := Point{X: float64(i)}
+		var n Node
 		if i < 300 {
-			// Use the existing text node to carry the future sticky note payload.
-			n.Kind = textNodeKind
-			n.Config.Text = body
+			n = newNoteNode(p.ID, at, "")
+			if err := n.setNoteBody(body); err != nil {
+				b.Fatal(err)
+			}
+		} else {
+			n = newNode(p.ID, at)
 		}
 		p.Graph.Nodes = append(p.Graph.Nodes, n)
 	}
