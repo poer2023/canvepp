@@ -129,6 +129,8 @@ type desktop struct {
 	libraryVisible         []libraryEntry
 	libraryFilterKey       string
 	appearance             string
+	skinPreferences        skinPreferences
+	skinPreferenceError    string
 	frosted                bool
 	rail                   sidebarLayout
 	railVisualWidth        float32
@@ -285,6 +287,7 @@ func newDesktop(s *Store) (*desktop, error) {
 	}
 	a.panel = s.loadPanel()
 	a.rail = s.loadSidebar()
+	a.skinPreferences = s.loadSkinPreferences()
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='dock_fraction'").Scan(&a.dock.fraction)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='appearance'").Scan(&a.appearance)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='frosted_appearance'").Scan(&a.frosted)
@@ -1029,20 +1032,33 @@ func (a *desktop) view(c *ui.Context) {
 				}
 				page := ui.Box(c.Key(key)).Fill().Padding(0, inset, inset, 0)
 				paneMotion(c, page, 0, shift).Children(func() {
+					content := c
+					if a.skinPreferences.Workspace != "" {
+						content = c.WithControlBackground(t.Background)
+					}
+					surfaceKey := a.left
 					switch a.left {
 					case allCanvases:
-						a.canvasTimelinePage(c)
+						a.canvasTimelinePage(content)
 					case allPictures, generatedPictures:
-						a.overviewPage(c)
+						a.overviewPage(content)
+						surfaceKey = allPictures
+						if title := a.pictureOverview().title; title != "" {
+							surfaceKey = title
+						}
 					case allNotes:
-						a.notesLibraryPage(c)
+						a.notesLibraryPage(content)
 					case "画布":
 						ui.Row(c).Fill().Children(func() {
-							a.canvasView(c)
+							a.canvasView(content)
 							a.rightDock(c)
 						})
 					default:
-						a.galleryView(c)
+						a.galleryView(content)
+						surfaceKey = "gallery-" + a.left
+					}
+					if !canvasPage {
+						a.applyWorkspaceSkin(c, page.Child(surfaceKey))
 					}
 				})
 			})

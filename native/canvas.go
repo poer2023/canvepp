@@ -21,7 +21,9 @@ const (
 )
 
 func (a *desktop) canvasView(c *ui.Context) {
-	ui.Box(c.Key("canvas-stage")).Grow(1).FillHeight().MinWidth(160).Radius(canvasCorner).Clip().Background(c.Theme().Background).Children(func() {
+	surface := ui.Box(c.Key("canvas-stage")).Grow(1).FillHeight().MinWidth(160).Radius(canvasCorner).Clip().Background(c.Theme().Background)
+	a.applyWorkspaceSkin(c, surface)
+	surface.Children(func() {
 		desc := ""
 		if a.editor != nil {
 			desc = fmt.Sprintf("%d 个节点", len(a.editor.Project.Graph.Nodes))
@@ -713,7 +715,11 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 	generations := a.canvasGenerations()
 	z := float32(e.View.Zoom)
 	ox, oy := float32(e.View.X), float32(e.View.Y)
-	drawCanvasGrid(p, r, t, ox, oy, z)
+	gridTheme := *t
+	if a.skinPreferences.Workspace != "" {
+		gridTheme.Background = ui.Transparent
+	}
+	drawCanvasGrid(p, r, &gridTheme, ox, oy, z)
 	view := Rect{-e.View.X / e.View.Zoom, -e.View.Y / e.View.Zoom, float64(r.W) / e.View.Zoom, float64(r.H) / e.View.Zoom}
 	p.Clip(r, canvasCorner, func() {
 		var points [257][2]float32

@@ -1,0 +1,17 @@
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkPainterShader300/fixed         	    4314	   1596469 ns/op	         0.3819 paintCPU_p95_ms	  410631 B/op	      12 allocs/op
+BenchmarkPainterShader300/fixed         	    2322	   1400015 ns/op	         0.2640 paintCPU_p95_ms	  410628 B/op	      12 allocs/op
+BenchmarkPainterShader300/fixed         	    3435	    999658 ns/op	         0.2211 paintCPU_p95_ms	  410628 B/op	      12 allocs/op
+BenchmarkPainterShader300/zoom          	    3746	    343441 ns/op	         0.1620 paintCPU_p95_ms	  410630 B/op	      12 allocs/op
+BenchmarkPainterShader300/zoom          	    4069	    358925 ns/op	         0.1671 paintCPU_p95_ms	  410627 B/op	      12 allocs/op
+BenchmarkPainterShader300/zoom          	    3483	    327097 ns/op	         0.1637 paintCPU_p95_ms	  410627 B/op	      12 allocs/op
+BenchmarkPainterShader300/pan           	    3026	    389500 ns/op	         0.1725 paintCPU_p95_ms	  410631 B/op	      12 allocs/op
+BenchmarkPainterShader300/pan           	    3594	    314621 ns/op	         0.1523 paintCPU_p95_ms	  410627 B/op	      12 allocs/op
+BenchmarkPainterShader300/pan           	    4910	    315177 ns/op	         0.1527 paintCPU_p95_ms	  410627 B/op	      12 allocs/op
+PASS
+ok  	canvepp/native	21.454s

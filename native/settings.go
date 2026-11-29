@@ -27,7 +27,9 @@ func (a *desktop) settingsView(c *ui.Context) {
 		ui.Row(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
 			a.settingsSidebar(c)
 			ui.Box(c).Grow(1).MinWidth(0).FillHeight().Padding(0, canvasInset, canvasInset, 0).Children(func() {
-				ui.Box(c).Fill().Radius(canvasCorner).Clip().Background(t.Background).Children(func() {
+				surface := ui.Box(c).Fill().Radius(canvasCorner).Clip().Background(t.Background)
+				a.applyWorkspaceSkin(c, surface)
+				surface.Children(func() {
 					scroll := thinScroll(ui.Scroll(c.Key(a.settingsTab)), nil).Fill().Padding(20, pageInset, 26).AlignItems(ui.Center)
 					paneMotion(c, scroll, 0, 0).Children(func() {
 						ui.Column(c).Label("设置正文").FillWidth().MaxWidth(680).Gap(23).Children(func() {
@@ -88,6 +90,7 @@ func (a *desktop) generalSettings(c *ui.Context) {
 				a.setFrosted(enabled)
 			}
 		})
+		a.skinSettings(c)
 	})
 	if runtime.GOOS != "windows" {
 		settingsGroup(c, "触控板", func() {

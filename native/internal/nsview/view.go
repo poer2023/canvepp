@@ -168,18 +168,27 @@ func (s *Surface) shortcut(key string) {
 }
 
 type Context struct {
-	surface  *Surface
-	root     Element
-	parent   *Element
-	theme    *Theme
-	now      time.Time
-	key      any
-	deferred *bool
+	surface           *Surface
+	root              Element
+	parent            *Element
+	theme             *Theme
+	now               time.Time
+	key               any
+	deferred          *bool
+	controlBackground core.Color
 }
 
 func (c *Context) Key(key any) *Context {
 	copy := *c
 	copy.key = key
+	return &copy
+}
+
+// WithControlBackground supplies a solid fill for controls that otherwise
+// leave their surface transparent, including rows declared by a native list.
+func (c *Context) WithControlBackground(color Color) *Context {
+	copy := *c
+	copy.controlBackground = color.native()
 	return &copy
 }
 
@@ -289,6 +298,8 @@ type element struct {
 	nativeComponent                                                    *core.Native
 	context                                                            *Context
 	kind                                                               nodeKind
+	key                                                                any
+	shader                                                             *shaderFill
 	path                                                               string
 	state                                                              *frameState
 	parent                                                             Element
@@ -348,6 +359,7 @@ func makeElement(c *Context, kind nodeKind) Element {
 }
 
 func (e Element) Key(key any) Element {
+	e.key = key
 	parent := ""
 	if ancestor := *e.context.parent; ancestor != nil {
 		parent = ancestor.path
@@ -374,6 +386,16 @@ func (e Element) Children(fn func()) Element {
 	defer func() { *c.parent, c.key = previous, key }()
 	fn()
 	return e
+}
+
+// Child returns the direct child declared with the given string key.
+func (e Element) Child(key string) Element {
+	for _, child := range e.children {
+		if child.key == key {
+			return child
+		}
+	}
+	return nil
 }
 
 func Local[T any](e Element, key any, initial func() T) *T {
@@ -571,6 +593,9 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 		}, Then: func(*core.Scope) core.Node { return s.canvas(get, over) }}
 	}
 	children = []core.Node{paint(false), children[0], paint(true)}
+	if first.shader != nil {
+		children = append([]core.Node{shaderBackdrop(get)}, children...)
+	}
 	if first.anchor != nil {
 		return s.overlay(get, layout, children)
 	}
@@ -579,6 +604,20 @@ func (s *Surface) nativeNode(get func() Element) core.Node {
 
 func (e Element) nativeStyle() core.Style {
 	style := e.style
+	if style.Background == 0 && e.context.controlBackground != 0 && (e.kind == kindButton || e.kind == kindInput) {
+		for parent := e.parent; parent != nil; parent = parent.parent {
+			if parent.shader != nil && parent.shader.program != nil {
+				style.Background = parent.style.Background
+				if style.Background == 0 {
+					style.Background = e.context.controlBackground
+				}
+				break
+			}
+			if parent.style.Background != 0 {
+				break
+			}
+		}
+	}
 	if e.hidden {
 		style.Display = core.DisplayNone
 	}
