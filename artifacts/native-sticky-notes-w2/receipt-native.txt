@@ -1,0 +1,12 @@
+exclusive Carbon registration = 0
+exclusive Carbon registration = -9878
+2026/11/29 19:38:38 Input Monitoring preflight in the test app: true
+2026/11/29 19:38:38 Carbon state: taken
+2026/11/29 19:38:38 W2_READY conflicting process mapped to 被占用
+2026/11/29 19:38:38 W2_READY shortcut registered; main window hidden (has tray=false)
+System event post exit=0:
+2026/11/29 19:38:38 W2_READY focused floating note, main hidden, no node yet, firstResponder=NsgoTextView window={X:1480 Y:492 Move:true Width:240 Height:200 Animated:false}
+System event post to focused receipt: 393.3 ms
+2026/11/29 19:38:39 HID character reached the focused note editor
+2026/11/29 19:38:39 W2_READY unprompted typing saved to the fixed target on close
+SQLite confirmed one note in the fixed target and none in the previous canvas.

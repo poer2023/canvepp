@@ -112,6 +112,9 @@ func (w *floatingNote) errorText() string {
 }
 
 func (a *desktop) retryNoteWindow(w *floatingNote) {
+	if a.placePendingNoteWindow(w) != nil {
+		return
+	}
 	a.saveNoteWindowFrame(w)
 	a.afterNoteSessionCommit(w.edit, func(err error) {
 		if err == nil && w.edit.canvas.saveError != "" {
@@ -135,19 +138,29 @@ func (a *desktop) noteWindowColorMenu(m *ui.Menu, w *floatingNote) {
 	labels := [...]string{"奶黄", "玫瑰", "薄荷", "天蓝", "薰衣草", "沙色", "石墨"}
 	for i, swatch := range noteColors {
 		if m.Item(labels[i]).Checked(w.color == swatch.Name).Chosen() {
-			if n := w.edit.canvas.Node(w.record.NodeID); n != nil && !a.closing {
-				a.setNoteWindowColor(w, *n, swatch.Name)
+			if a.closing {
+				return
+			}
+			if w.edit.placing {
+				w.color, w.edit.node.NoteColor = swatch.Name, swatch.Name
+				a.rememberNoteWindowColor(swatch.Name)
+			} else if n := w.edit.canvas.Node(w.record.NodeID); n != nil {
+				a.setNoteWindowColor(*n, w.edit.canvas, swatch.Name)
 			}
 		}
 	}
 }
 
-func (a *desktop) setNoteWindowColor(w *floatingNote, node Node, color string) {
+func (a *desktop) setNoteWindowColor(node Node, canvas *Editor, color string) {
 	node.NoteColor = color
-	if err := w.edit.canvas.Edit(node); err != nil {
+	if err := canvas.Edit(node); err != nil {
 		a.message(err.Error())
 		return
 	}
+	a.rememberNoteWindowColor(color)
+}
+
+func (a *desktop) rememberNoteWindowColor(color string) {
 	if _, err := a.store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES(?,?)", canvasNoteColorKey, color); err != nil {
 		a.message("便签颜色偏好未保存：" + err.Error())
 		return

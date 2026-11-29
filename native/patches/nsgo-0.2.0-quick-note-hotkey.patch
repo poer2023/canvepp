@@ -1,0 +1,54 @@
+--- a/core/window.go
++++ b/core/window.go
+@@ -693,12 +693,22 @@
+ 
+ // RegisterHotKey is the core's part of desktop.RegisterHotKey, which apps use: fn runs when key, in OnKey's form, is pressed whichever app has the focus, while the current owner lives. The handle it returns says whether the platform registered it.
+ func (cx *Scope) RegisterHotKey(key string, fn func()) *HotKey {
++	return cx.registerHotKey(key, fn, false)
++}
++
++// RegisterExclusiveHotKey rejects an existing registration in another app
++// on macOS. Windows always registers global hot keys exclusively.
++func (cx *Scope) RegisterExclusiveHotKey(key string, fn func()) *HotKey {
++	return cx.registerHotKey(key, fn, true)
++}
++
++func (cx *Scope) registerHotKey(key string, fn func(), exclusive bool) *HotKey {
+ 	rt := cx.rt
+ 	if rt.windows == nil && !rt.takesHotKeys {
+ 		return &HotKey{state: NewSignal(cx, HotKeyUnsupported)}
+ 	}
+ 	rt.hotKeyID++
+-	h := &hotKey{KeyBinding: driver.KeyBinding{Key: driver.NormalizeKey(key), ID: rt.hotKeyID}, owner: cx.current(), fn: fn,
++	h := &hotKey{KeyBinding: driver.KeyBinding{Key: driver.NormalizeKey(key), ID: rt.hotKeyID, Exclusive: exclusive}, owner: cx.current(), fn: fn,
+ 		state: NewSignal(cx, HotKeyPending)}
+ 	rt.hotKeys = append(rt.hotKeys, h)
+ 	rt.sendHotKeys()
+--- a/internal/driver/keys.go
++++ b/internal/driver/keys.go
+@@ -39,6 +39,8 @@
+ type KeyBinding struct {
+ 	// Key is normalized, as NormalizeKey writes it.
+ 	Key string
++	// Exclusive is used by the macOS backend for global shortcuts.
++	Exclusive bool
+ 	// InText fires it while a text input or a web view has the keyboard
+ 	// focus.
+ 	InText bool
+--- a/internal/platform/macos/hotkey.go
++++ b/internal/platform/macos/hotkey.go
+@@ -92,8 +92,12 @@
+ 		}
+ 		var ref uintptr
+ 		// EventHotKeyID is its signature and the ID, passed in one register.
+-		// Carbon refuses a combination this app has registered, or another has registered exclusively, with eventHotKeyExistsErr; it does not see other apps' ordinary registrations.
+-		switch status := carbon.registerEventHotKey(code, mods, signature|uint64(k.ID)<<32, carbon.getApplicationEventTarget(), 0, &ref); status {
++		var options uint32
++		if k.Exclusive {
++			const eventHotKeyExclusive = 1
++			options = eventHotKeyExclusive
++		}
++		switch status := carbon.registerEventHotKey(code, mods, signature|uint64(k.ID)<<32, carbon.getApplicationEventTarget(), options, &ref); status {
+ 		case 0:
+ 			registered[k.ID] = hotKey{ref, s}
+ 			s.hotKeyState(k.ID, driver.HotKeyRegistered)

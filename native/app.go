@@ -192,6 +192,7 @@ type desktop struct {
 	generationNotices      generationNoticeTracker
 	notes                  canvasNoteEditing
 	noteWindows            noteWindows
+	noteHotkey             noteHotkey
 	textEdit               *canvasTextEdit
 	textPlacing            bool
 	canvasTimeline         canvasTimeline

@@ -239,7 +239,10 @@ func main() {
 				a.message("保存失败，窗口保持打开：" + err.Error())
 			}
 			a.commitCanvasText()
-			a.lockNoteWindows(true)
+			if err := a.lockNoteWindows(true); err != nil {
+				exitFailed(err)
+				return
+			}
 			a.afterCanvasNoteCommits(func(noteErr error) {
 				if noteErr == nil {
 					noteErr = a.flushNoteWindowFrames()
@@ -279,6 +282,7 @@ func main() {
 							return
 						}
 						a.closed = true
+						a.noteHotkey.unregister()
 						if tray != nil {
 							tray.Remove()
 						}
@@ -306,6 +310,7 @@ func main() {
 			})
 		})
 		a.restoreNoteWindows()
+		a.startNoteHotkey()
 	}, append(pinterestNativeOptions(), nsdesk.OpenLinkSchemes("canvepp", generationNoticeScheme(*dir))...)...)
 }
 

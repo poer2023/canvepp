@@ -65,6 +65,7 @@ func (a *desktop) settingsSidebar(c *ui.Context) {
 					a.settingsTab = i
 					if i != 0 {
 						a.funding.closeKeyEditor()
+						a.recordNoteHotkey(false)
 					}
 				})
 				if selected {
@@ -105,6 +106,7 @@ func (a *desktop) generalSettings(c *ui.Context) {
 				a.setRestoreNoteWindows(enabled)
 			}
 		})
+		a.quickNoteSettings(c)
 	})
 	settingsGroup(c, "账户与助手", func() {
 		a.accountSettings(c)

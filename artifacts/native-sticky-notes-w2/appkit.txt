@@ -1,0 +1,9 @@
+  building the tests for macos…
+  ✓ built the tests for macos (14.4s)
+  ✓ TestQuickNoteSettingsRecorder (1.5s)
+  ✓ TestNativeQuickNoteSettingsScreenshots (1.33s)
+    → /Users/hao/.t3/worktrees/canvepp/t3-03312ef2-d74a54046fbfb90a/artifacts/native-sticky-notes-w2/macos-1000x680-light-settings.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-03312ef2-d74a54046fbfb90a/artifacts/native-sticky-notes-w2/macos-1440x900-light-settings.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-03312ef2-d74a54046fbfb90a/artifacts/native-sticky-notes-w2/macos-1000x680-dark-settings.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-03312ef2-d74a54046fbfb90a/artifacts/native-sticky-notes-w2/macos-1440x900-dark-settings.png
+  2 passed, 0 failed, 0 skipped
