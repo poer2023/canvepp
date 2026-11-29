@@ -56,7 +56,7 @@ func noteFileStatus(s *Store, noteID, id string) (NoteFile, bool, error) {
 }
 
 func (a *desktop) openNoteLink(scope *core.Scope, noteID, link string, report func(error)) {
-	if scope == nil {
+	if a.openNoteReference(link, report) || scope == nil {
 		return
 	}
 	if id := notedoc.FileRefID(link); id != "" {

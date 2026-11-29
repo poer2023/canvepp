@@ -99,22 +99,40 @@ func ExtractRelationRefs(doc notedoc.Doc) []RelationRef {
 		}
 	}
 
-	plain := relationText(doc)
-	for _, match := range wikiPattern.FindAllStringSubmatchIndex(plain, -1) {
-		raw := plain[match[2]:match[3]]
-		// The original 64-character limit is in UTF-16 code units.
-		units := 0
-		for _, r := range raw {
-			units += utf16.RuneLen(r)
-		}
-		if label := NormalizeWikiLinkLabel(raw); label != "" && units <= 64 {
-			record(label, RelationWiki)
-		}
-	}
-	for _, match := range tagPattern.FindAllStringSubmatch(plain, -1) {
-		record(match[1], RelationTag)
-	}
+	VisitRelationSpans(relationText(doc), func(span RelationSpan) {
+		record(span.Label, span.Kind)
+	})
 	return refs
+}
+
+// RelationSpan locates a reference in the visible text by byte offset.
+// Tag labels omit the hash; wiki labels omit aliases and anchors.
+type RelationSpan struct {
+	Start, End int
+	Label      string
+	Kind       RelationRefKind
+}
+
+// VisitRelationSpans uses the same recognition rules as ExtractRelationRefs.
+func VisitRelationSpans(plain string, visit func(RelationSpan)) {
+	if strings.Contains(plain, "[[") {
+		for _, match := range wikiPattern.FindAllStringSubmatchIndex(plain, -1) {
+			raw := plain[match[2]:match[3]]
+			// The original 64-character limit is in UTF-16 code units.
+			units := 0
+			for _, r := range raw {
+				units += utf16.RuneLen(r)
+			}
+			if label := NormalizeWikiLinkLabel(raw); label != "" && units <= 64 {
+				visit(RelationSpan{match[0], match[1], label, RelationWiki})
+			}
+		}
+	}
+	if strings.Contains(plain, "#") {
+		for _, match := range tagPattern.FindAllStringSubmatchIndex(plain, -1) {
+			visit(RelationSpan{match[2] - 1, match[3], plain[match[2]:match[3]], RelationTag})
+		}
+	}
 }
 
 // BuildRelationGraph includes dated notes and the selected note. It resolves
