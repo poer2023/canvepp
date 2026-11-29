@@ -24,6 +24,8 @@ func canvasNoteBodyHeight(layout *noteview.Layout, height, zoom float32) float32
 }
 
 type canvasNoteLayout struct {
+	images     noteImageView
+	imageAttrs []notedoc.ImageAttrs
 	revision   int
 	body       string
 	doc        notedoc.Doc
@@ -58,6 +60,7 @@ func (e *Editor) canvasNoteLayout(n Node) *canvasNoteLayout {
 	if entry.body != n.Config.Text || entry.revision != n.ConfigVersion {
 		entry.revision = n.ConfigVersion
 		entry.body, entry.doc, entry.layout = n.Config.Text, notedoc.Doc{}, nil
+		entry.imageAttrs = nil
 		entry.title, entry.titleReady = "", false
 		entry.runs = noteview.TextRunCache{}
 	}
@@ -68,13 +71,23 @@ func (entry *canvasNoteLayout) bodyLayout(width float32, style noteview.Style, m
 	if entry.layout != nil && entry.width == width && entry.style == style {
 		return entry.layout
 	}
-	if entry.doc.Blocks == nil {
-		entry.doc = notedoc.Parse(entry.body)
-	}
+	entry.prepareDoc()
 	entry.layout = entry.cache.Layout(entry.doc, width, style, nil, measure)
 	entry.runs = noteview.TextRunCache{}
 	entry.width, entry.style = width, style
 	return entry.layout
+}
+
+func (entry *canvasNoteLayout) prepareDoc() {
+	if entry.doc.Blocks != nil {
+		return
+	}
+	entry.doc = notedoc.Parse(entry.body)
+	for _, block := range entry.doc.Blocks {
+		if block.Image != nil {
+			entry.imageAttrs = append(entry.imageAttrs, *block.Image)
+		}
+	}
 }
 
 func (entry *canvasNoteLayout) firstLine() string {
@@ -94,7 +107,7 @@ func (entry *canvasNoteLayout) firstLine() string {
 	return entry.title
 }
 
-func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, width, radius, zoom float32, editing bool) {
+func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, width, radius, zoom float32, editing bool, a *desktop) {
 	background, style := canvasNoteStyle(p.Theme(), n.NoteColor)
 	p.Fill(rect, background, radius)
 	textPixels := style.Body.Size * zoom * p.Scale()
@@ -118,6 +131,8 @@ func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, 
 	}
 	// Read the width before projecting it so small changes in zoom cannot
 	// perturb the cached layout key through floating-point rounding.
+	entry.prepareDoc()
+	style = a.noteImageStyle(&entry.images, style, n.noteIdentity(), width-2*canvasNotePadding, zoom, p.Scale(), entry.imageAttrs)
 	layout := entry.bodyLayout(width-2*canvasNotePadding, style, p.TextWidth)
 	limit := content.H / zoom
 	bodyHeight := canvasNoteBodyHeight(layout, limit, zoom)
@@ -134,4 +149,57 @@ func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, 
 	p.ClipScale(content, zoom, func() {
 		layout.Paint(p, ui.Point{}, noteview.PaintOptions{VisibleRows: &rows, TextRuns: &entry.runs})
 	})
+}
+
+func (a *desktop) canvasNoteHitLayout(n Node, point Point) (*canvasNoteLayout, *noteview.Layout, ui.Point) {
+	e := a.editor
+	if a.notes.measure == nil || !e.visible(n) || a.isEditingCanvasNote(e, n.ID) {
+		return nil, nil, ui.Point{}
+	}
+	n = a.canvasNoteForPaint(e, n)
+	if n.Config.Text == "" {
+		return nil, nil, ui.Point{}
+	}
+	q := nodeRect(n, e.Assets)
+	_, style := canvasNoteStyle(a.notes.theme, n.NoteColor)
+	zoom := float32(e.View.Zoom)
+	if style.Body.Size*zoom*a.notes.pixelRatio < 4 {
+		return nil, nil, ui.Point{}
+	}
+	local := ui.Point{X: float32(point.X-q.X) - canvasNotePadding, Y: float32(point.Y-q.Y) - canvasNotePadding}
+	w, h := float32(q.W)-2*canvasNotePadding, float32(q.H)-2*canvasNotePadding
+	if local.X < 0 || local.Y < 0 || local.X >= w || local.Y >= h {
+		return nil, nil, local
+	}
+	entry := e.canvasNoteLayout(n)
+	entry.prepareDoc()
+	style = a.noteImageStyle(&entry.images, style, n.noteIdentity(), w, zoom, a.notes.pixelRatio, entry.imageAttrs)
+	layout := entry.bodyLayout(w, style, a.notes.measure)
+	if local.Y >= canvasNoteBodyHeight(layout, h, zoom) {
+		return nil, nil, local
+	}
+	return entry, layout, local
+}
+
+func (a *desktop) canvasNoteLink(n Node, at Point) string {
+	if _, layout, local := a.canvasNoteHitLayout(n, at); layout != nil {
+		return layout.LinkAt(local)
+	}
+	return ""
+}
+
+func (a *desktop) canvasNoteFileHover(c *ui.Context, canvas ui.Element) {
+	var link, noteID string
+	x, y, over := canvas.PointerPosition()
+	if over && a.gesture == "" && a.notes.active == nil {
+		point := a.editor.World(Point{float64(x), float64(y)})
+		if n := a.editor.Node(a.editor.Hit(point)); n != nil && n.isNote() {
+			link = a.canvasNoteLink(*n, point)
+			noteID = n.noteIdentity()
+			if link != "" {
+				canvas.Cursor(ui.CursorPointer)
+			}
+		}
+	}
+	a.noteFilePopup(c, &a.notes.fileHover, noteID, link, x, y, float32(a.canvasW), float32(a.canvasH), nil)
 }

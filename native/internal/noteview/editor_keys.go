@@ -9,6 +9,12 @@ import (
 )
 
 func (e *Editor) key(key ui.TextKey, at time.Time, write func(string), windows bool) bool {
+	if e.resize != nil {
+		if key.Key == ui.KeyEscape {
+			e.resize = nil
+		}
+		return true
+	}
 	if key.Key == ui.KeyV && key.Mods == ui.Cmd {
 		return false // Native paste is reported by TextSink.OnPaste.
 	}
@@ -52,6 +58,12 @@ func (e *Editor) key(key ui.TextKey, at time.Time, write func(string), windows b
 		}
 	case ui.Cmd | ui.Shift:
 		switch key.Key {
+		case "h":
+			color := e.lastHighlight
+			if last := e.options.LastHighlight; last != nil && last() != notedoc.NoHighlight {
+				color = last()
+			}
+			e.edit(e.state.SetHighlight(color), notedoc.EditOther, at)
 		case "x":
 			e.edit(e.state.ToggleMark(notedoc.Strike), notedoc.EditOther, at)
 		case ui.KeyZ:

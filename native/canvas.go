@@ -50,6 +50,8 @@ func (a *desktop) canvasView(c *ui.Context) {
 			a.fitNext = false
 		}
 		a.focusCanvasNode()
+		a.prepareNoteImages(c)
+		a.notes.scope = c.DesktopScope()
 		a.notes.theme, a.notes.measure, a.notes.pixelRatio = c.Theme(), c.TextWidth, c.PixelRatio()
 		if !box.Hovered() {
 			a.notes.pointer = false
@@ -61,7 +63,12 @@ func (a *desktop) canvasView(c *ui.Context) {
 		}
 		a.canvasMaterialDrop(c, box, e)
 		if files := box.DroppedFiles(); len(files) > 0 {
-			a.importFiles(files, e.World(a.pointer))
+			at := e.World(a.pointer)
+			if edit := a.notes.active; edit != nil && nodeRect(edit.node, e.Assets).Contains(at) {
+				c.DesktopScope().Post(func() { a.insertNoteAttachments(edit, noteAttachmentAuto, files, nil, nil) })
+			} else {
+				a.importFiles(files, at)
+			}
 		}
 		if box.FileDragOver() {
 			box.Border(2, c.Theme().Text)
@@ -161,6 +168,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 		box.Draw(func(p *ui.Painter, r ui.Rect) { a.paintCanvas(p, r, motion) })
 		a.canvasGenerationAccessibility(c)
 		a.canvasNoteEditor(c)
+		a.canvasNoteFileHover(c, box)
 		if len(e.Project.Graph.Nodes) == 0 && !a.panel.Open && a.gesture == "" && !a.textPlacing && a.textEdit == nil && a.notes.active == nil {
 			a.emptyCanvasActions(c, box)
 		}
@@ -563,8 +571,14 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 				a.beginCanvasNote(*note, false, &world)
 				return true
 			}
-			if ev.Clicks < 2 && a.toggleCanvasNoteTask(*note, world) {
-				return true
+			if ev.Clicks < 2 {
+				if link := a.canvasNoteLink(*note, world); link != "" {
+					a.openNoteLink(a.notes.scope, note.noteIdentity(), link, func(err error) { a.message(err.Error()) })
+					return true
+				}
+				if a.toggleCanvasNoteTask(*note, world) {
+					return true
+				}
 			}
 		}
 		if ev.Clicks == 2 && id != "" {
@@ -627,7 +641,8 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		default:
 			hover := e.Hit(e.World(p))
 			if hover == a.hover {
-				return false
+				n := e.Node(hover)
+				return n != nil && n.isNote()
 			}
 			if hover == "" {
 				if n := e.Node(a.hover); n != nil && a.nodeToolbar(*n).W > 0 {
@@ -734,7 +749,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			if n.isNote() {
 				editing = a.isEditingCanvasNote(e, n.ID)
 				n = a.canvasNoteForPaint(e, n)
-				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z, editing)
+				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z, editing, a)
 				if a.IsNoteWindowOpen(n.noteIdentity()) {
 					paintNoteWindowPin(p, n, rect, r)
 				}

@@ -46,26 +46,37 @@ type EditorOptions struct {
 	// the link. Apply on the UI thread while the session and selection match.
 	OnEditLink func(current string, apply func(destination string))
 	OnOpenLink func(destination string)
+	// OnPasteImage enables clipboard images in addition to text.
+	OnPasteImage func([]byte)
+	// InsertLinkText inserts an address as linked text at an empty caret.
+	InsertLinkText bool
+	// LastHighlight optionally shares the most recent color between editors.
+	LastHighlight func() notedoc.Highlight
 }
 
 // Editor owns the working document, undo history and scroll state for one note.
 // Use it on the host's UI thread and keep its View key stable across frames.
 type Editor struct {
-	options       EditorOptions
-	state         notedoc.State
-	history       notedoc.History
-	sink          ui.TextSinkHandle
-	focused       bool
-	locked        bool
-	session       uint64
-	redraw        func()
-	markdown      string
-	plainText     string
-	markdownValid bool
-	plainValid    bool
-	baseline      notedoc.Doc
-	baselineText  string
-	baselineValid bool
+	options        EditorOptions
+	state          notedoc.State
+	history        notedoc.History
+	sink           ui.TextSinkHandle
+	focused        bool
+	locked         bool
+	selectionEpoch uint64
+	focusGroup     ui.Element
+	keepFocus      func() bool
+	lastHighlight  notedoc.Highlight
+	resize         *editorImageResize
+	layoutResize   int
+	redraw         func()
+	markdown       string
+	plainText      string
+	markdownValid  bool
+	plainValid     bool
+	baseline       notedoc.Doc
+	baselineText   string
+	baselineValid  bool
 
 	upstream bool
 	goalX    float32
@@ -88,7 +99,7 @@ type Editor struct {
 
 // NewEditor parses the initial Markdown. The default caret is at the end.
 func NewEditor(options EditorOptions) *Editor {
-	e := &Editor{state: notedoc.NewState(notedoc.Parse(options.Markdown)), reveal: true, zoom: 1}
+	e := &Editor{state: notedoc.NewState(notedoc.Parse(options.Markdown)), reveal: true, zoom: 1, lastHighlight: notedoc.HighlightYellow}
 	options.Markdown = ""
 	e.options = options
 	e.baseline = e.state.Doc
@@ -152,6 +163,7 @@ func (e *Editor) Blur() {
 func (e *Editor) SetLocked(locked bool) {
 	e.locked = locked
 	if locked {
+		e.resize = nil
 		e.sink.Blur()
 	}
 }
@@ -160,11 +172,11 @@ func (e *Editor) SetLocked(locked bool) {
 func (e *Editor) Reload(markdown string) {
 	e.state = notedoc.NewState(notedoc.Parse(markdown)).Move(notedoc.DocumentEnd, false)
 	e.history = notedoc.History{}
-	e.marked, e.drag = "", nil
+	e.marked, e.drag, e.resize = "", nil, nil
 	e.upstream, e.hasGoalX, e.reveal = false, false, true
 	e.markdownValid, e.plainValid, e.baselineValid = false, false, false
 	e.baseline = e.state.Doc
-	e.session++
+	e.selectionEpoch++
 	if e.redraw != nil {
 		e.redraw()
 	}
@@ -175,7 +187,7 @@ func (e *Editor) Undo() { e.changeHistory(false) }
 func (e *Editor) Redo() { e.changeHistory(true) }
 
 func (e *Editor) changeHistory(redo bool) {
-	if !e.locked && e.marked == "" {
+	if !e.locked && e.marked == "" && e.resize == nil {
 		e.undo(redo)
 		if e.redraw != nil {
 			e.redraw()
@@ -219,6 +231,7 @@ func (e *Editor) setState(next notedoc.State) {
 	if changed && e.options.OnChange != nil {
 		before = e.Markdown()
 	}
+	e.selectionEpoch++
 	e.state, e.upstream, e.hasGoalX, e.reveal = next, false, false, true
 	if changed {
 		e.markdownValid, e.plainValid = false, false
@@ -237,6 +250,9 @@ func (e *Editor) edit(next notedoc.State, kind notedoc.EditKind, at time.Time) {
 
 func (e *Editor) selectState(next notedoc.State, upstream bool) {
 	e.history.BreakGroup()
+	if next.Sel != e.state.Sel {
+		e.selectionEpoch++
+	}
 	e.state, e.upstream, e.reveal = next, upstream, true
 }
 
@@ -250,7 +266,6 @@ func (e *Editor) selectCaret(caret Caret, extend bool) {
 
 func (e *Editor) onFocus() {
 	if !e.focused {
-		e.session++
 		e.focused, e.reveal = true, true
 		e.history.BreakGroup()
 	}
@@ -262,7 +277,8 @@ func (e *Editor) finish(reason CommitReason) {
 	}
 	e.history.BreakGroup()
 	if reason != CommitShortcut || !e.options.KeepEditing {
-		e.focused, e.marked, e.drag, e.hasGoalX = false, "", nil, false
+		e.selectionEpoch++
+		e.focused, e.marked, e.drag, e.resize, e.hasGoalX = false, "", nil, nil, false
 		if reason != CommitBlur {
 			e.sink.Blur()
 		}
@@ -332,19 +348,19 @@ func (e *Editor) pasteText(text string, at time.Time) {
 
 func (e *Editor) requestLink() {
 	fn := e.options.OnEditLink
-	if fn == nil {
+	if fn == nil || e.locked || e.marked != "" || e.resize != nil {
 		return
 	}
 	e.history.BreakGroup()
-	doc, sel, session := e.state.Doc, e.state.Sel, e.session
+	apply := e.AtSelection()
 	_, link := e.state.InlineStyle()
 	fn(link, func(destination string) {
-		if !e.focused || e.session != session || e.state.Sel != sel || !sameEditorDocument(doc, e.state.Doc) {
-			return
-		}
-		e.edit(e.state.SetLink(strings.TrimSpace(destination)), notedoc.EditOther, time.Now())
-		if e.redraw != nil {
-			e.redraw()
-		}
+		apply(func(s notedoc.State) notedoc.State {
+			destination = strings.TrimSpace(destination)
+			if destination != "" && link == "" && s.Sel.Collapsed() && e.options.InsertLinkText {
+				return s.InsertFragment(notedoc.Doc{Blocks: []notedoc.Block{{Runs: []notedoc.Run{{Text: destination, Link: destination}}}}})
+			}
+			return s.SetLink(destination)
+		})
 	})
 }
