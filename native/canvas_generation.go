@@ -172,13 +172,13 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 	var sources []Asset
 	states := a.canvasGenerationsFor(req.ProjectID)
 	for _, id := range req.Slots {
-		if n := e.Node(id); n != nil && n.Kind != textNodeKind && n.Asset == "" && !states[id].pending {
+		if n := e.Node(id); n != nil && n.isImage() && n.Asset == "" && !states[id].pending {
 			slots = append(slots, *n)
 		}
 	}
 	for _, id := range req.References {
 		n := e.Node(id)
-		if n == nil || n.Kind == textNodeKind {
+		if n == nil || !n.isImage() {
 			continue
 		}
 		asset, ok := e.Assets[n.Asset]
@@ -262,7 +262,7 @@ func (a *desktop) canvasGenerationAccessibility(c *ui.Context) {
 	view := ui.Rect{W: float32(a.canvasW), H: float32(a.canvasH)}
 	for id, state := range a.canvasGenerations() {
 		n := e.Node(id)
-		if n == nil || n.Kind == textNodeKind {
+		if n == nil || !n.isImage() {
 			continue
 		}
 		if reveal, ok := a.imageReveals[id]; ok && reveal.start.IsZero() {

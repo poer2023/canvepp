@@ -96,7 +96,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 				}
 			}
 			if id := e.Hit(e.World(a.pointer)); id != "" {
-				if n := e.Node(id); n.Kind == textNodeKind && m.Item("编辑文字").Chosen() {
+				if n := e.Node(id); n.isText() && m.Item("编辑文字").Chosen() {
 					a.beginCanvasText(n.Position, n)
 				}
 				if m.Item(a.nodeLockLabel(e.Node(id))).Disabled(e.Project.LayoutLocked).Chosen() {
@@ -137,7 +137,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 		if len(e.Project.Graph.Nodes) == 0 && !a.panel.Open && a.gesture == "" && !a.textPlacing && a.textEdit == nil {
 			a.emptyCanvasActions(c, box)
 		}
-		if n := e.Node(a.hover); n != nil && n.Kind != textNodeKind && a.gesture == "" && !a.panelDragging {
+		if n := e.Node(a.hover); n != nil && n.isImage() && a.gesture == "" && !a.panelDragging {
 			if r := a.nodeToolbar(*n); r.W > 0 {
 				a.imageHoverToolbar(c, box, n, r)
 			}
@@ -479,7 +479,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		id := e.Hit(e.World(p))
 		if ev.Clicks == 2 && id != "" {
 			if n := e.Node(id); n != nil {
-				if n.Kind == textNodeKind {
+				if n.isText() {
 					a.beginCanvasText(n.Position, n)
 					return true
 				}
@@ -490,7 +490,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			}
 		}
 		if id != "" {
-			if e.Node(id).Kind != textNodeKind {
+			if e.Node(id).isImage() {
 				a.panel.Open = true
 			}
 			if ev.Mods&(ui.Shift|ui.Cmd) != 0 {
@@ -540,7 +540,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 				return false
 			}
 			if hover == "" {
-				if n := e.Node(a.hover); n != nil && n.Kind != textNodeKind && a.nodeToolbar(*n).W > 0 {
+				if n := e.Node(a.hover); n != nil && n.isImage() && a.nodeToolbar(*n).W > 0 {
 					// The toolbar owns dismissal while the pointer is between views.
 					return false
 				}
@@ -643,7 +643,7 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			}
 			asset, hasAsset := e.Assets[n.Asset]
 			state := generations[n.ID]
-			if n.Kind == textNodeKind {
+			if n.isText() {
 				a.paintCanvasText(p, n, rect, z)
 			} else if hasAsset {
 				bitmap := a.canvasBitmap(asset, thumbnailTier(float32(max(q.W, q.H)*e.View.Zoom), p.Scale(), asset))

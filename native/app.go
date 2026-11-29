@@ -493,15 +493,10 @@ func (a *desktop) moveSelectionToTrash() {
 	if len(nodes) == 0 {
 		return
 	}
-	textCount := 0
-	for _, n := range nodes {
-		if n.Kind == textNodeKind {
-			textCount++
-		}
-	}
+	counts := countNodes(nodes)
 	e.Delete()
 	a.draftKey, a.hover = "", ""
-	a.pushNotice("已将 "+nodeQuantity(len(nodes), textCount)+"移入回收站", &noticeUndo{e, e.Project.Revision})
+	a.pushNotice("已将 "+nodeQuantity(counts)+"移入回收站", &noticeUndo{e, e.Project.Revision})
 }
 
 func noticeCanUndo(n noticeItem, current *Editor) bool {
@@ -575,7 +570,7 @@ func (a *desktop) syncDraft() {
 	}
 	a.draftSelection = a.draftSelection[:0]
 	for _, n := range a.editor.Project.Graph.Nodes {
-		if a.editor.Selection[n.ID] && n.Kind != textNodeKind {
+		if a.editor.Selection[n.ID] && n.isImage() {
 			a.draftSelection = append(a.draftSelection, n.ID)
 		}
 	}

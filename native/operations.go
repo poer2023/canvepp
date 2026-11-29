@@ -47,7 +47,7 @@ func (o Operation) significant() bool {
 func (e *Editor) recordCommand(c command, prefix string) {
 	var action, title string
 	var ids []string
-	textCount := 0
+	var counts nodeCounts
 	for _, d := range c.Nodes {
 		n := d.After
 		if n == nil {
@@ -55,27 +55,25 @@ func (e *Editor) recordCommand(c command, prefix string) {
 		}
 		if n != nil {
 			ids = append(ids, n.ID)
-			if n.Kind == textNodeKind {
-				textCount++
-			}
+			counts.add(*n)
 		}
 	}
 	switch c.Label {
 	case "新建":
-		action, title = "create", "新建了 "+nodeQuantity(len(ids), textCount)
+		action, title = "create", "新建了 "+nodeQuantity(counts)
 	case "导入", "从 Pinterest 导入", "从 Pinterest 收藏 导入", "从 Eagle 素材库 导入":
 		action, title = "import", fmt.Sprintf("导入了 %d 张图片", len(ids))
 		if c.Label != "导入" {
 			title = fmt.Sprintf("%s %d 张图片", c.Label, len(ids))
 		}
 	case "粘贴":
-		action, title = "paste", "粘贴了 "+nodeQuantity(len(ids), textCount)
+		action, title = "paste", "粘贴了 "+nodeQuantity(counts)
 	case "恢复":
-		action, title = "restore", "恢复了 "+nodeQuantity(len(ids), textCount)
+		action, title = "restore", "恢复了 "+nodeQuantity(counts)
 	case "生成":
 		action, title = "generate", fmt.Sprintf("发起生成 %d 张图片", max(len(ids), c.GenerationCount))
 	case "删除":
-		action, title = "trash", "将 "+nodeQuantity(len(ids), textCount)+"移入回收站"
+		action, title = "trash", "将 "+nodeQuantity(counts)+"移入回收站"
 	case "修改文字":
 		if len(c.Nodes) != 1 || c.Nodes[0].Before == nil || c.Nodes[0].After == nil || c.Nodes[0].Before.Config.Text == c.Nodes[0].After.Config.Text {
 			return

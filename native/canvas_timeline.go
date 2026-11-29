@@ -248,7 +248,7 @@ func (a *desktop) canvasTimelineCover(c *ui.Context, e *Editor, height float32) 
 				return
 			}
 			for _, n := range e.Project.Graph.Nodes {
-				if n.Kind == textNodeKind {
+				if n.isText() {
 					ui.Text(c, n.Config.Text).MaxLines(3).FontSize(12).TextColor(c.Theme().TextMuted).Padding(10)
 					return
 				}

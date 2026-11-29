@@ -428,7 +428,7 @@ func (a *desktop) sendAssistant() {
 	names := []string{}
 	selected := []string{}
 	for _, n := range e.Project.Graph.Nodes {
-		if n.Kind == textNodeKind {
+		if !n.isImage() {
 			continue
 		}
 		name := n.Name
