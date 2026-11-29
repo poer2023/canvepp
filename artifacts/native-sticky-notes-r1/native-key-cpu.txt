@@ -1,0 +1,7 @@
+  building the tests for macos…
+  ✓ built the tests for macos (2.1s)
+  perf mark short-control keys=30 cpu-p95-ms/key=6.167 elapsed-p95-ms/key=116.440
+  perf mark single-paragraph keys=30 cpu-p95-ms/key=45.129 elapsed-p95-ms/key=126.494
+  perf mark many-paragraphs keys=30 cpu-p95-ms/key=10.059 elapsed-p95-ms/key=117.832
+  ✓ TestNativeKeyCPU (36.25s)
+  1 passed, 0 failed, 0 skipped

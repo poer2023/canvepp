@@ -1,0 +1,39 @@
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · macos_arm64
+
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · windows_x64
+
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · windows_x64
+
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · macos_arm64
+
+  building windows_x64…
+  building macos_arm64…
+  building windows_x64…
+  building macos_arm64…
+  ✓ built windows_x64 (4.6s, 31.8 MB)
+    → /tmp/canvepp-nsgo-build.1dOO63/Canvepp Native-0.6.13-windows_x64
+  ✓ built windows_x64 (4.6s, 33.8 MB)
+    → /tmp/canvepp-nsgo-build.TskYLt/Canvepp Native-0.6.13-windows_x64
+  ✓ built macos_arm64 (5.0s, 32.3 MB)
+    → /tmp/canvepp-nsgo-build.ixFQPd/Canvepp Native-0.6.13-macos_arm64
+  ✓ built macos_arm64 (5.0s, 30.4 MB)
+    → /tmp/canvepp-nsgo-build.FjMOhw/Canvepp Native-0.6.13-macos_arm64
+/private/var/folders/l0/csgxpbrj3l515hg8d0g4jv740000gn/T/canvepp-r1-size.chfN0A/richtext/build/runtime/win32-x64
+/private/var/folders/l0/csgxpbrj3l515hg8d0g4jv740000gn/T/canvepp-r1-size.chfN0A/baseline/build/runtime/win32-x64
+# canvepp/native
+ld: warning: ignoring duplicate libraries: '-lobjc'
+# canvepp/native
+ld: warning: ignoring duplicate libraries: '-lobjc'
+/private/var/folders/l0/csgxpbrj3l515hg8d0g4jv740000gn/T/canvepp-r1-size.chfN0A/baseline/build/runtime/darwin-arm64
+/private/var/folders/l0/csgxpbrj3l515hg8d0g4jv740000gn/T/canvepp-r1-size.chfN0A/richtext/build/runtime/darwin-arm64
+/tmp/canvepp-nsgo-build.FjMOhw/Canvepp Native-0.6.13-macos_arm64/Canvepp Native.app: replacing existing signature
+/tmp/canvepp-nsgo-build.ixFQPd/Canvepp Native-0.6.13-macos_arm64/Canvepp Native.app: replacing existing signature
+CanveppNative-0.6.13-macos-arm64.zip: baseline=158284898 candidate=159670164 delta=1385266 bytes
+  app executable: baseline=32959552 candidate=35881152 delta=2921600 bytes
+CanveppNative-0.6.13-windows-x64.zip: baseline=186021399 candidate=186755170 delta=733771 bytes
+  app executable: baseline=33302528 candidate=35445760 delta=2143232 bytes
+CanveppNative-0.6.13-windows-x64-setup.exe: baseline=127966668 candidate=128552313 delta=585645 bytes

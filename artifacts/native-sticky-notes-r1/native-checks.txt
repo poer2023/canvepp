@@ -1,0 +1,9 @@
+$ go vet ./...
+exit 0
+$ go test -race -count=1 ./...
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+ok  	canvepp/native	112.156s
+?   	canvepp/native/internal/nsdesk	[no test files]
+ok  	canvepp/native/internal/nsview	1.268s
+exit 0

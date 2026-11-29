@@ -1,0 +1,8 @@
+  building the tests for macos…
+  ✓ built the tests for macos (2.4s)
+  ✓ TestNativeScreenshots (4.4s)
+    → /Users/hao/.t3/worktrees/canvepp/t3-4b08c2c2-d51e36a25a7661b3/artifacts/native-sticky-notes-r1/macos-1000x680-light.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-4b08c2c2-d51e36a25a7661b3/artifacts/native-sticky-notes-r1/macos-1000x680-dark.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-4b08c2c2-d51e36a25a7661b3/artifacts/native-sticky-notes-r1/macos-1440x900-light.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-4b08c2c2-d51e36a25a7661b3/artifacts/native-sticky-notes-r1/macos-1440x900-dark.png
+  1 passed, 0 failed, 0 skipped

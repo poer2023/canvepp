@@ -1,0 +1,92 @@
+=== RUN   TestNativeKeyCPU
+    benchmark_darwin_test.go:72: run with nsgo test -target macos for AppKit rendering
+--- SKIP: TestNativeKeyCPU (0.00s)
+=== RUN   TestNativeScreenshots
+    native_test.go:16: run with nsgo test -target macos for AppKit pixels
+--- SKIP: TestNativeScreenshots (0.00s)
+=== RUN   TestSchemaSubset
+    schema_test.go:61: nodes=[bulletList doc heading listItem orderedList paragraph taskItem taskList text] marks=[bold code italic link strike]; H4 import/command and third-level import/Tab rejected
+--- PASS: TestSchemaSubset (0.00s)
+=== RUN   TestMarkdown1000
+    schema_test.go:147: nested-task sample 4: source="- [x] 421929\n  - [ ] 🌱4591\n- [ ] mañana2976" first="- [x] 421929\n      - [ ] 🌱4591\n- [ ] mañana2976\n" second="- [x] 421929 - \\[ ] 🌱4591\n- [ ] mañana2976\n" text=["421929\n🌱4591\nmañana2976" "421929 - [ ] 🌱4591\nmañana2976" "421929 - \\[ ] 🌱4591\nmañana2976"]
+    schema_test.go:147: mixed-task-ordered sample 5: source="- [x] 画布3712\n  1. 𠮷7042\n- [ ] é9611" first="- [x] 画布3712\n      1. 𠮷7042\n- [ ] é9611\n" second="- [x] 画布3712 1. 𠮷7042\n- [ ] é9611\n" text=["画布3712\n𠮷7042\né9611" "画布3712 1. 𠮷7042\né9611" "画布3712 1. 𠮷7042\né9611"]
+    schema_test.go:147: code-with-backtick sample 7: source="`` 画布1798`hello3670 ``" first="`画布1798`hello3670`\n" second="`画布1798`hello3670\\`\n" text=["画布1798`hello3670" "画布1798hello3670`" "画布1798hello3670\\`"]
+    schema_test.go:147: link-with-unbalanced-paren sample 9: source="[丰收7541](<https://example.com/99)>)" first="[丰收7541](https://example.com/99))\n" second="[丰收7541](https://example.com/99))\n" text=["丰收7541" "丰收7541)" "丰收7541)"]
+    schema_test.go:152: code: stable=100/100 text=100/100 tree=100/100
+    schema_test.go:152: code-with-backtick: stable=0/100 text=0/100 tree=0/100
+    schema_test.go:152: heading: stable=100/100 text=100/100 tree=100/100
+    schema_test.go:152: link: stable=100/100 text=100/100 tree=100/100
+    schema_test.go:152: link-with-unbalanced-paren: stable=100/100 text=0/100 tree=0/100
+    schema_test.go:152: marks: stable=100/100 text=100/100 tree=100/100
+    schema_test.go:152: mixed-task-ordered: stable=0/100 text=0/100 tree=0/100
+    schema_test.go:152: nested-bullet: stable=100/100 text=100/100 tree=100/100
+    schema_test.go:152: nested-ordered: stable=100/100 text=100/100 tree=100/100
+    schema_test.go:152: nested-task: stable=0/100 text=0/100 tree=0/100
+    schema_test.go:154: PCG(52,229): stable=700/1000 text=600/1000 tree=600/1000
+--- PASS: TestMarkdown1000 (0.39s)
+=== RUN   TestEditorProducedMarkdown
+=== RUN   TestEditorProducedMarkdown/thematic-break
+    schema_test.go:182: typed="---" serialized="---\n" restored="" type=paragraph
+=== RUN   TestEditorProducedMarkdown/literal-heading
+    schema_test.go:182: typed="# 标题" serialized="# 标题\n" restored="标题" type=heading
+=== RUN   TestEditorProducedMarkdown/literal-html
+    schema_test.go:182: typed="<b>丢字</b>" serialized="<b>丢字</b>\n" restored="丢字" type=paragraph
+=== RUN   TestEditorProducedMarkdown/literal-number
+    schema_test.go:182: typed="1. 数字" serialized="1. 数字\n" restored="数字" type=orderedList
+=== RUN   TestEditorProducedMarkdown/literal-quote
+    schema_test.go:182: typed="> 引用正文" serialized="> 引用正文\n" restored="" type=paragraph
+--- PASS: TestEditorProducedMarkdown (0.01s)
+    --- PASS: TestEditorProducedMarkdown/thematic-break (0.00s)
+    --- PASS: TestEditorProducedMarkdown/literal-heading (0.00s)
+    --- PASS: TestEditorProducedMarkdown/literal-html (0.00s)
+    --- PASS: TestEditorProducedMarkdown/literal-number (0.00s)
+    --- PASS: TestEditorProducedMarkdown/literal-quote (0.00s)
+=== RUN   TestHostEmbedAndEvents
+=== RUN   TestHostEmbedAndEvents/MacKeys
+    view_test.go:75: frame={Origin:{X:40 Y:140} Size:{Width:920 Height:508}} events=[Focus Esc Mod+Enter Blur]
+=== RUN   TestHostEmbedAndEvents/WindowsKeys
+    view_test.go:75: frame={Origin:{X:40 Y:140} Size:{Width:920 Height:508}} events=[Focus Esc Mod+Enter Blur]
+--- PASS: TestHostEmbedAndEvents (0.53s)
+    --- PASS: TestHostEmbedAndEvents/MacKeys (0.33s)
+    --- PASS: TestHostEmbedAndEvents/WindowsKeys (0.19s)
+=== RUN   TestZoomThemeAndTypography
+=== RUN   TestZoomThemeAndTypography/1000x680/dark=false
+    view_test.go:125: zoom=25% font=4 line=6 gap=2 caret=(47.80,156.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=50% font=8 line=12 gap=5 caret=(55.60,170.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=100% font=16 line=24 gap=10 caret=(71.20,200.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=200% font=32 line=48 gap=20 caret=(102.40,260.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=400% font=64 line=96 gap=40 caret=(164.80,380.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+=== RUN   TestZoomThemeAndTypography/1000x680/dark=true
+    view_test.go:125: zoom=25% font=4 line=6 gap=2 caret=(47.80,156.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=50% font=8 line=12 gap=5 caret=(55.60,170.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=100% font=16 line=24 gap=10 caret=(71.20,200.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=200% font=32 line=48 gap=20 caret=(102.40,260.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=400% font=64 line=96 gap=40 caret=(164.80,380.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+=== RUN   TestZoomThemeAndTypography/1440x900/dark=false
+    view_test.go:125: zoom=25% font=4 line=6 gap=2 caret=(47.80,156.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=50% font=8 line=12 gap=5 caret=(55.60,170.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=100% font=16 line=24 gap=10 caret=(71.20,200.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=200% font=32 line=48 gap=20 caret=(102.40,260.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+    view_test.go:125: zoom=400% font=64 line=96 gap=40 caret=(164.80,380.00) text=0x282628ff selection=0xe1d7ffff cursor=0x804019ff
+=== RUN   TestZoomThemeAndTypography/1440x900/dark=true
+    view_test.go:125: zoom=25% font=4 line=6 gap=2 caret=(47.80,156.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=50% font=8 line=12 gap=5 caret=(55.60,170.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=100% font=16 line=24 gap=10 caret=(71.20,200.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=200% font=32 line=48 gap=20 caret=(102.40,260.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+    view_test.go:125: zoom=400% font=64 line=96 gap=40 caret=(164.80,380.00) text=0xf2eadcff selection=0x494264ff cursor=0xe4ac6bff
+--- PASS: TestZoomThemeAndTypography (0.72s)
+    --- PASS: TestZoomThemeAndTypography/1000x680/dark=false (0.21s)
+    --- PASS: TestZoomThemeAndTypography/1000x680/dark=true (0.13s)
+    --- PASS: TestZoomThemeAndTypography/1440x900/dark=false (0.15s)
+    --- PASS: TestZoomThemeAndTypography/1440x900/dark=true (0.22s)
+=== RUN   TestSyntheticComposition
+=== RUN   TestSyntheticComposition/priorTyping=false
+    view_test.go:164: composition stays out of document; commit="a你好b"; one undo="ab"
+=== RUN   TestSyntheticComposition/priorTyping=true
+    view_test.go:164: composition stays out of document; commit="ax你好b"; one undo="ab"
+--- PASS: TestSyntheticComposition (0.54s)
+    --- PASS: TestSyntheticComposition/priorTyping=false (0.36s)
+    --- PASS: TestSyntheticComposition/priorTyping=true (0.18s)
+PASS
+ok  	canvepp/native/experiments/richtext	3.227s
+?   	canvepp/native/experiments/richtext/cmd/r1-probe	[no test files]
