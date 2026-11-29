@@ -12,89 +12,14 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestQuickNoteCanvasFallback(t *testing.T) {
-	f := newCanvasNoteEditFixture(t, "")
-	a, current := f.a, f.e
-	add := func(id, updated string) *Editor {
-		e := newEditor(Project{ID: id, Name: id, UpdatedAt: updated}, nil, nil)
-		a.editors[id] = e
-		a.order = append(a.order, id)
-		return e
-	}
-	fixed := add("fixed", "2026-11-29T12:00:00Z")
-	saved := add("saved", "2026-11-29T12:00:00.01Z")
-	newest := add("newest", "2026-11-29T12:00:00.9Z")
-	_ = add("older", "2026-11-29T11:00:00Z")
-	if _, err := f.store.DB.Exec("INSERT INTO native_meta VALUES('active_project',?)", saved.Project.ID); err != nil {
-		t.Fatal(err)
-	}
-	a.noteHotkey.config.Project = fixed.Project.ID
-	expect := func(want *Editor) {
-		t.Helper()
-		got, err := a.quickNoteCanvas()
-		if got != want || err != nil {
-			t.Fatalf("target = %v, err = %v, want %s", got, err, want.Project.ID)
-		}
-	}
-	expect(fixed)
-	fixed.Project.DeletedAt = timestamp()
-	expect(current)
-	current.Project.DeletedAt = timestamp()
-	expect(saved)
-	saved.Project.DeletedAt = timestamp()
-	expect(newest)
-	for _, e := range a.editors {
-		e.Project.DeletedAt = timestamp()
-	}
-	got, err := a.quickNoteCanvas()
-	if err != nil || got.Project.Name != "快速记录" || a.editor != current {
-		t.Fatal("quick capture did not create a canvas without switching the workspace", err)
-	}
-	expect(got)
-	projects, err := f.store.Projects()
-	if err != nil || len(projects) != 2 {
-		t.Fatalf("the fallback canvas was not saved: %v, %v", projects, err)
-	}
-}
-
-func TestQuickNotePosition(t *testing.T) {
-	center := Point{380, -120}
-	origin := Point{260, -220}
-	e := newEditor(Project{ID: "layout"}, nil, nil)
-	check := func(want Point, pending []Rect) {
-		t.Helper()
-		if got := quickNotePosition(e, center, pending); got != want {
-			t.Fatalf("position = %v, want %v", got, want)
-		}
-	}
-	check(origin, nil)
-	n := newNode(e.Project.ID, origin)
-	n.Adobe = &adobePlacement{W: 550, H: 198}
-	e.Project.Graph.Nodes = []Node{n}
-	check(Point{520, 0}, nil)
-	check(Point{260, 0}, []Rect{{X: 520, Y: 0, W: 240, H: 200}})
-	e.Project.Graph.Nodes[0].Position.X += defaultNoteWidth
-	check(origin, nil)
-}
-
-func BenchmarkQuickNotePositionDenseCanvas(b *testing.B) {
-	p := makeCanvasNoteFixture(25, canvasNodeLimit, defaultNoteWidth, defaultNoteHeight)
-	e := newEditor(p, nil, nil)
-	center := Point{24 + 12*260 + defaultNoteWidth/2, 24 + 10*220 + defaultNoteHeight/2}
-	b.ResetTimer()
-	for b.Loop() {
-		quickNotePosition(e, center, nil)
-	}
-}
-
 func TestQuickNoteCapacity(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "")
 	a, e := f.a, f.e
 	full := makeCanvasNoteFixture(25, canvasNodeLimit, defaultNoteWidth, defaultNoteHeight)
 	e.Project.Graph.Nodes = full.Graph.Nodes
 	e.reindex()
-	if _, err := a.openQuickNote(); !errors.Is(err, errNoteCanvasFull) {
-		t.Fatalf("full canvas returned %v", err)
+	if _, err := a.openQuickNote(); !errors.Is(err, errNoteWindowOpen) {
+		t.Fatalf("the full canvas should not block window creation, got %v", err)
 	}
 	a.noteWindows.open = make(map[string]*floatingNote)
 	for i := range maxNoteWindows {
@@ -109,8 +34,8 @@ func TestQuickNoteCapacity(t *testing.T) {
 }
 
 func attachEmptyQuickNote(f *canvasNoteEditFixture) *floatingNote {
-	n := newNoteNode(f.e.Project.ID, Point{10, 20}, "butter")
-	w := f.a.newFloatingNote(f.e, n, NoteWindow{NodeID: n.ID, Width: 240, Height: 200, Open: true, Pinned: true})
+	n := newNoteNode("", Point{}, "butter")
+	w := f.a.newFloatingNote(nil, n, NoteWindow{NoteID: n.ID, Width: 240, Height: 200, Open: true, Pinned: true})
 	w.edit.placing, w.edit.newNote = true, true
 	f.a.noteWindows.open = map[string]*floatingNote{n.ID: w}
 	return w
@@ -119,12 +44,12 @@ func attachEmptyQuickNote(f *canvasNoteEditFixture) *floatingNote {
 func TestQuickNoteCloseBeforeInput(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "")
 	w := attachEmptyQuickNote(f)
-	id := w.record.NodeID
+	id := w.record.NoteID
 	f.a.CloseNoteWindow(id)
-	if f.a.IsNoteWindowOpen(id) || f.e.Node(id) != nil || len(f.e.undo) != 0 {
+	if _, err := f.store.Note(id); !errors.Is(err, errNoteMissing) || f.a.IsNoteWindowOpen(id) || f.e.Node(id) != nil || len(f.e.undo) != 0 {
 		t.Fatal("closing blank capture created canvas content")
 	}
-	if _, err := f.store.NoteDraft(f.e.Project.ID, id); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := f.store.NoteDraft(id); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("closing blank capture left a draft: %v", err)
 	}
 	if records, err := f.store.NoteWindows(); err != nil || len(records) != 0 {
@@ -132,40 +57,38 @@ func TestQuickNoteCloseBeforeInput(t *testing.T) {
 	}
 }
 
-func TestQuickNoteKeepsInputIfCanvasFillsAfterOpening(t *testing.T) {
+func TestQuickNoteKeepsInputIfStoreRejectsCreation(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "")
 	a, e := f.a, f.e
 	w := attachEmptyQuickNote(f)
-	id := w.record.NodeID
+	id := w.record.NoteID
 	full := makeCanvasNoteFixture(25, canvasNodeLimit, defaultNoteWidth, defaultNoteHeight)
 	e.Project.Graph.Nodes = full.Graph.Nodes
 	e.reindex()
+	saveTestSQL(t, f.store, `CREATE TRIGGER reject_quick_note BEFORE INSERT ON notes
+		BEGIN SELECT RAISE(ABORT, 'notes unavailable'); END`)
 	const body = "第一次输入"
 	a.noteSessionChanged(w.edit, body)
-	if e.Node(id) != nil || !errors.Is(w.edit.err, errNoteCanvasFull) || w.edit.body != body {
-		t.Fatal("canvas capacity failed to preserve the pending note")
+	if w.edit.err == nil || w.edit.body != body {
+		t.Fatal("creation failure did not preserve pending input", w.edit.err)
 	}
 	a.CloseNoteWindow(id)
 	if !a.IsNoteWindowOpen(id) || w.closing {
-		t.Fatal("close discarded the pending note")
+		t.Fatal("close discarded pending capture")
 	}
-	if err := a.lockNoteWindows(true); !errors.Is(err, errNoteCanvasFull) {
-		t.Fatalf("quit preparation did not report the unsaved note: %v", err)
+	if err := a.lockNoteWindows(true); err == nil {
+		t.Fatal("quit did not report the unsaved note")
 	}
 	a.lockNoteWindows(false)
-	e.Project.Graph.Nodes = e.Project.Graph.Nodes[:0]
-	e.reindex()
+	saveTestSQL(t, f.store, "DROP TRIGGER reject_quick_note")
 	a.retryNoteWindow(w)
-	if w.edit.placing || e.Node(id) == nil || len(e.undo) != 1 || len(e.Selection) != 0 {
-		t.Fatal("first successful input did not insert one note or changed selection")
+	if w.edit.placing || e.Node(id) != nil || len(e.undo) != 0 || len(e.Selection) != 0 {
+		t.Fatal("successful capture modified the active canvas")
 	}
 	a.CloseNoteWindow(id)
 	f.wait(t, nil, func() bool { return !a.IsNoteWindowOpen(id) })
-	if err := a.saves.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	if e.Node(id).Config.Text != body || len(e.undo) != 2 || f.savedBody(t, id) != body {
-		t.Fatal("closing did not save the preserved input as its own undo step")
+	if f.savedBody(t, id) != body || len(w.history.undo) != 1 || len(e.Project.Graph.Nodes) != canvasNodeLimit {
+		t.Fatal("standalone input did not commit once or altered the full canvas")
 	}
 }
 
@@ -175,7 +98,7 @@ func TestQuickNoteConfig(t *testing.T) {
 	if err != nil || got != defaultNoteHotkey() {
 		t.Fatalf("default configuration: %+v, %v", got, err)
 	}
-	want := noteHotkeyConfig{Enabled: false, Key: "alt+j", Project: "fixed-canvas"}
+	want := noteHotkeyConfig{Enabled: false, Key: "alt+j"}
 	if err := s.saveNoteHotkey(want); err != nil {
 		t.Fatal(err)
 	}
@@ -254,10 +177,8 @@ func TestQuickNoteSettingsRecorder(t *testing.T) {
 	if a.noteHotkey.config.Enabled {
 		t.Fatal("settings switch did not disable the shortcut")
 	}
-	app.Press("label:快速记录目标画布")
-	app.Press("label:" + f.e.Project.Name)
-	if a.noteHotkey.config.Project != f.e.Project.ID {
-		t.Fatal("settings picker did not set the fixed canvas")
+	if len(app.Query("label:快速记录目标画布")) != 0 {
+		t.Fatal("settings exposed a canvas destination for global capture")
 	}
 }
 
@@ -278,7 +199,7 @@ func TestNativeQuickNoteSettingsScreenshots(t *testing.T) {
 				}, nsgotest.Size(core.Points(size.width), core.Points(size.height)), nsgotest.Environment(core.Environment{
 					OS: core.OSMacOS, Idiom: core.IdiomDesktop, ReduceMotion: true, Dark: theme == "dark",
 				}))
-				for _, label := range []string{"修改快速记录快捷键", "启用快速记录快捷键", "快速记录目标画布"} {
+				for _, label := range []string{"修改快速记录快捷键", "启用快速记录快捷键"} {
 					app.Find("label:" + label)
 				}
 				app.Find("text:已启用")

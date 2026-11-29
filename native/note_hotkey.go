@@ -19,7 +19,6 @@ const noteHotkeyMeta = "quick_note_hotkey"
 type noteHotkeyConfig struct {
 	Enabled bool   `json:"enabled"`
 	Key     string `json:"key"`
-	Project string `json:"project,omitempty"`
 }
 
 type noteHotkey struct {
@@ -164,118 +163,11 @@ func (a *desktop) openQuickNote() (string, error) {
 	if err := a.checkNoteWindowCapacity(); err != nil {
 		return "", err
 	}
-	canvas, err := a.quickNoteCanvas()
-	if err != nil {
+	node := newNoteNode("", Point{}, a.notes.color)
+	if err := a.mountNoteWindow(nil, node, true, true); err != nil {
 		return "", err
 	}
-	if len(canvas.Project.Graph.Nodes) >= canvasNodeLimit {
-		return "", errNoteCanvasFull
-	}
-	width, height := a.canvasW, a.canvasH
-	if width <= 0 || height <= 0 {
-		frame := a.win.Frame()
-		width = max(160, float64(frame.Width)-float64(a.sidebarWidth())-6)
-		height = max(160, float64(frame.Height)-12)
-	}
-	center := canvas.World(Point{width / 2, height / 2})
-	var pending []Rect
-	for _, w := range a.noteWindows.open {
-		if w.edit.canvas == canvas && w.edit.placing {
-			pending = append(pending, nodeRect(w.edit.node, canvas.Assets))
-		}
-	}
-	if edit := a.notes.active; edit != nil && edit.canvas == canvas && edit.placing {
-		pending = append(pending, nodeRect(edit.node, canvas.Assets))
-	}
-	return a.NewNoteWindow(canvas, quickNotePosition(canvas, center, pending))
-}
-
-func (a *desktop) quickNoteCanvas() (*Editor, error) {
-	if e := a.editors[a.noteHotkey.config.Project]; e != nil && e.Project.DeletedAt == "" {
-		return e, nil
-	}
-	if e := a.editor; e != nil && e == a.editors[e.Project.ID] && e.Project.DeletedAt == "" {
-		return e, nil
-	}
-	var active string
-	if err := a.store.DB.QueryRow("SELECT value FROM native_meta WHERE key='active_project'").Scan(&active); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	if e := a.editors[active]; e != nil && e.Project.DeletedAt == "" {
-		return e, nil
-	}
-	var recent *Editor
-	var recentAt time.Time
-	for _, e := range a.editors {
-		p := &e.Project
-		if p.DeletedAt != "" {
-			continue
-		}
-		at, _ := time.Parse(time.RFC3339Nano, p.UpdatedAt)
-		if recent == nil || at.After(recentAt) || at.Equal(recentAt) && p.ID < recent.Project.ID {
-			recent, recentAt = e, at
-		}
-	}
-	if recent != nil {
-		return recent, nil
-	}
-	now := timestamp()
-	p := Project{ID: uuid(), Name: "快速记录", SchemaVersion: 1, CreatedAt: now, UpdatedAt: now,
-		Graph: Graph{Nodes: []Node{}, Edges: []Edge{}}}
-	if err := a.store.Save(p, nil); err != nil {
-		return nil, err
-	}
-	e := newEditor(p, nil, nil)
-	e.OnChange = func() { a.changed(e) }
-	a.editors[p.ID] = e
-	a.order = append(a.order, p.ID)
-	a.canvasIndex.ids = nil
-	return e, nil
-}
-
-func quickNotePosition(canvas *Editor, center Point, pending []Rect) Point {
-	origin := Point{center.X - defaultNoteWidth/2, center.Y - defaultNoteHeight/2}
-	occupied := make([]Rect, 0, len(canvas.Project.Graph.Nodes)+len(pending))
-	for _, n := range canvas.Project.Graph.Nodes {
-		occupied = append(occupied, nodeRect(n, canvas.Assets))
-	}
-	occupied = append(occupied, pending...)
-	vacant := func(x, y int) (Point, bool) {
-		p := Point{origin.X + 260*float64(x), origin.Y + 220*float64(y)}
-		for _, q := range occupied {
-			if p.X < q.X+q.W && p.X+defaultNoteWidth > q.X &&
-				p.Y < q.Y+q.H && p.Y+defaultNoteHeight > q.Y {
-				return p, false
-			}
-		}
-		return p, true
-	}
-	if p, ok := vacant(0, 0); ok {
-		return p
-	}
-	// Walk each ring clockwise from the cell to the right of the center.
-	for r := 1; ; r++ {
-		for y := 1 - r; y <= r; y++ {
-			if p, ok := vacant(r, y); ok {
-				return p
-			}
-		}
-		for x := r - 1; x >= -r; x-- {
-			if p, ok := vacant(x, r); ok {
-				return p
-			}
-		}
-		for y := r - 1; y >= -r; y-- {
-			if p, ok := vacant(-r, y); ok {
-				return p
-			}
-		}
-		for x := 1 - r; x <= r; x++ {
-			if p, ok := vacant(x, -r); ok {
-				return p
-			}
-		}
-	}
+	return node.ID, nil
 }
 
 func (a *desktop) showQuickNoteNotice(message string) {

@@ -80,6 +80,14 @@ func (e *Editor) recordCommand(c command, prefix string) {
 		}
 		action, title = "edit-text", "编辑了文字"
 	case "修改便签":
+		if c.Note != nil {
+			ids = []string{c.Note.CardID}
+			action, title = "edit-note", "编辑了便签"
+			if c.Note.Before.Body == c.Note.After.Body && c.Note.Before.Title == c.Note.After.Title {
+				action, title = "note-color", "修改了便签颜色"
+			}
+			break
+		}
 		if len(c.Nodes) != 1 || c.Nodes[0].Before == nil || c.Nodes[0].After == nil {
 			return
 		}

@@ -50,20 +50,6 @@ func (a *desktop) quickNoteSettings(c *ui.Context) {
 			a.saveNoteHotkey(config)
 		}
 	})
-	settingsRow(c, "快速记录目标画布", "canvas", func() {
-		options := []settingsOption[string]{{"", "跟随上次打开的画布", "history"}}
-		for _, id := range a.order {
-			e := a.editors[id]
-			if e != nil && e.Project.DeletedAt == "" {
-				options = append(options, settingsOption[string]{id, e.Project.Name, "canvas"})
-			}
-		}
-		config := h.config
-		selectTarget := settingsSelect(c, "快速记录目标画布", &config.Project, options, "画布已删除，自动跟随")
-		if selectTarget.Width(182).Changed() {
-			a.saveNoteHotkey(config)
-		}
-	})
 	settingsMessage(c, h.err, settingsError)
 }
 

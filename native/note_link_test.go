@@ -210,6 +210,7 @@ func TestCanvasNoteLinkSaveReply(t *testing.T) {
 func TestCanvasNoteLinkAssistantPresetRPC(t *testing.T) {
 	a, e, note, text := noteLinkFixture()
 	a.store = testStore(t)
+	e.store = a.store
 	a.saves = newSaveQueue(a.store, func(string, int, error) {})
 	defer close(a.saves.wake)
 	before := *e.Node(note.ID)
@@ -255,7 +256,7 @@ func TestCanvasNoteLinkAssistantPresetRPC(t *testing.T) {
 	n := e.Project.Graph.Nodes[2]
 	q := nodeRect(before, e.Assets)
 	const reply = "已导入两张图片，随后撤销了删除。"
-	if n.Position != (Point{q.X + q.W + noteLinkGap, q.Y}) || !n.isNote() || notedoc.Parse(n.Config.Text).PlainText() != reply ||
+	if n.Position != (Point{q.X + q.W + noteLinkGap, q.Y}) || !n.isNote() || notedoc.Parse(e.resolvedNote(n).Config.Text).PlainText() != reply ||
 		a.store.assistantChat(e.Project.ID).Reply != reply {
 		t.Fatalf("unexpected result note or saved chat: %+v", n)
 	}
@@ -263,7 +264,7 @@ func TestCanvasNoteLinkAssistantPresetRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	projects, err := a.store.Projects()
-	if err != nil || len(projects) != 1 || len(projects[0].Graph.Nodes) != 3 || projects[0].Graph.Nodes[2] != n {
+	if err != nil || len(projects) != 1 || len(projects[0].Graph.Nodes) != 3 || projects[0].Graph.Nodes[2] != n || mustNote(t, a.store, n.NoteID).Body != e.resolvedNote(n).Config.Text {
 		t.Fatalf("result note did not survive SQLite save: %+v, %v", projects, err)
 	}
 	var turn struct{ Input []struct{ Text string } }

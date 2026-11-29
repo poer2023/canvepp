@@ -87,7 +87,7 @@ func (f *canvasNoteEditFixture) wait(t *testing.T, app *nsgotest.App, done func(
 
 func (f *canvasNoteEditFixture) draft(t *testing.T, id string) string {
 	t.Helper()
-	draft, err := f.store.NoteDraft(f.e.Project.ID, id)
+	draft, err := f.store.NoteDraft(id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +96,7 @@ func (f *canvasNoteEditFixture) draft(t *testing.T, id string) string {
 
 func (f *canvasNoteEditFixture) savedBody(t *testing.T, id string) string {
 	t.Helper()
-	var body string
-	if err := f.store.DB.QueryRow(`
-		SELECT coalesce(json_extract(value, '$.config.text'), '')
-		FROM projects, json_each(projects.body, '$.graph.nodes')
-		WHERE projects.id=? AND json_extract(value, '$.id')=?`, f.e.Project.ID, id).Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	return body
+	return mustNote(t, f.store, id).Body
 }
 
 func TestCanvasNoteDebouncesThousandChangesAndRecovers(t *testing.T) {
@@ -148,7 +141,7 @@ func TestCanvasNoteDebouncesThousandChangesAndRecovers(t *testing.T) {
 	}
 	defer reopened.Close()
 	saved, err := reopened.Projects()
-	if err != nil || len(saved) != 1 || saved[0].Graph.Nodes[0].Config.Text != strings.Repeat("x", 1000)+"原稿" {
+	if err != nil || len(saved) != 1 || mustNote(t, reopened, saved[0].Graph.Nodes[0].NoteID).Body != strings.Repeat("x", 1000)+"原稿" {
 		t.Fatal("debounced draft was not recovered", err)
 	}
 }
@@ -214,7 +207,7 @@ func TestCanvasNoteRecoversAfterProcessKill(t *testing.T) {
 	}
 	defer reopened.Close()
 	p, err := reopened.Projects()
-	if err != nil || len(p) != 1 || len(p[0].Graph.Nodes) != 1 || p[0].Graph.Nodes[0].Config.Text != "未提交的正文" {
+	if err != nil || len(p) != 1 || len(p[0].Graph.Nodes) != 1 || mustNote(t, reopened, p[0].Graph.Nodes[0].NoteID).Body != "未提交的正文" {
 		t.Fatal("new note was not recovered after the kill", p, err)
 	}
 }
@@ -232,13 +225,13 @@ func TestCanvasNoteCommitsBeforeCloseAndDiscardsAfterRemoval(t *testing.T) {
 		t.Fatal("close proceeded before the final draft")
 	}
 	f.wait(t, nil, func() bool { return closed })
-	if closeErr != nil || e.Node(n.ID).Config.Text != "正文" || len(e.undo) != 1 {
+	if closeErr != nil || e.resolvedNote(*e.Node(n.ID)).Config.Text != "正文" || len(e.undo) != 1 {
 		t.Fatal("close did not receive the canvas command", closeErr, e.Node(n.ID))
 	}
 	if err := a.saves.Flush(); err != nil || f.savedBody(t, n.ID) != "正文" {
 		t.Fatal("close flush did not persist the canvas command", err)
 	}
-	if _, err := f.store.NoteDraft(e.Project.ID, n.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := f.store.NoteDraft(n.noteIdentity()); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("committed draft survived the canvas transaction", err)
 	}
 	a.beginCanvasNote(*e.Node(n.ID), false, nil)
@@ -246,10 +239,10 @@ func TestCanvasNoteCommitsBeforeCloseAndDiscardsAfterRemoval(t *testing.T) {
 	f.wait(t, nil, func() bool { return a.notes.active.draft.Body == "应丢弃" })
 	a.moveSelectionToTrash()
 	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
-	if a.notes.active != nil || e.Node(n.ID) != nil || e.Trash[0].Node.Config.Text != "正文" {
+	if a.notes.active != nil || e.Node(n.ID) != nil || e.resolvedNote(e.Trash[0].Node).Config.Text != "正文" {
 		t.Fatal("removing the node committed unfinished text or left an editor attached")
 	}
-	if _, err := f.store.NoteDraft(e.Project.ID, n.ID); !errors.Is(err, sql.ErrNoRows) {
+	if _, err := f.store.NoteDraft(n.noteIdentity()); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal("draft survived removal", err)
 	}
 }
@@ -266,7 +259,7 @@ func TestCanvasNoteCommitsOnWorkspaceNavigation(t *testing.T) {
 	}
 	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
 	a.chooseSession(e)
-	if got := e.Node(n.ID).Config.Text; got != "创建画布前" {
+	if got := e.resolvedNote(*e.Node(n.ID)).Config.Text; got != "创建画布前" {
 		t.Fatal("saving changed the wrong canvas", got)
 	}
 
@@ -296,7 +289,7 @@ func TestCanvasNoteWaitsForNewNodeAndRetriesDraft(t *testing.T) {
 		t.Fatal("draft bypassed the first canvas save")
 	}
 	f.wait(t, nil, func() bool { return edit.err != nil })
-	if f.savedBody(t, edit.node.ID) != "" || edit.newRevision != 0 || e.Node(edit.node.ID).Config.Text != "" {
+	if f.savedBody(t, edit.node.ID) != "" || edit.newRevision != 0 || e.resolvedNote(*e.Node(edit.node.ID)).Config.Text != "" {
 		t.Fatal("failed draft lost its saved node or changed its committed content")
 	}
 	if _, err := f.store.DB.Exec("DROP TRIGGER note_test_fail"); err != nil {
@@ -335,7 +328,7 @@ func TestCanvasNoteReopeningRetriesFailedNewNodeSave(t *testing.T) {
 	var closeErr error
 	a.afterCanvasNoteCommits(func(err error) { closed, closeErr = true, err })
 	f.wait(t, nil, func() bool { return closed })
-	if closeErr != nil || e.Node(edit.node.ID).Config.Text != "等候保存" {
+	if closeErr != nil || e.resolvedNote(*e.Node(edit.node.ID)).Config.Text != "等候保存" {
 		t.Fatal("reopening did not retry and commit the waiting draft", closeErr)
 	}
 }
@@ -371,12 +364,12 @@ func TestCanvasNoteEntryPointsAndDeferredUndo(t *testing.T) {
 	app.Post(func() { a.canvasHistory(e, false) })
 	app.Settle()
 	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
-	if e.Node(id).Config.Text != "" || len(e.redo) != 1 {
+	if e.resolvedNote(*e.Node(id)).Config.Text != "" || len(e.redo) != 1 {
 		t.Fatal("undo issued during save did not undo the note body")
 	}
 	app.Post(func() { a.canvasHistory(e, true) })
 	app.Settle()
-	if e.Node(id).Config.Text != "第一段" {
+	if e.resolvedNote(*e.Node(id)).Config.Text != "第一段" {
 		t.Fatal("redo did not restore the note body")
 	}
 	app.RightClick(canvasSelector)
@@ -393,11 +386,11 @@ func TestCanvasNoteCheckboxAndSmallZoom(t *testing.T) {
 	n := e.Project.Graph.Nodes[0]
 	app := desktopFixture(t, a.view, 1440, 900, true)
 	app.PressAt(canvasSelector, core.Point{X: 113, Y: 108})
-	if got := e.Node(n.ID).Config.Text; got != "- [x] 取景\n后续" || len(e.undo) != 1 || a.notes.active != nil {
+	if got := e.resolvedNote(*e.Node(n.ID)).Config.Text; got != "- [x] 取景\n后续" || len(e.undo) != 1 || a.notes.active != nil {
 		t.Fatal("checkbox did not directly toggle one task", got)
 	}
 	app.Key("mod+z")
-	if e.Node(n.ID).Config.Text != n.Config.Text {
+	if e.resolvedNote(*e.Node(n.ID)).Config.Text != "- [ ] 取景\n后续" {
 		t.Fatal("checkbox undo did not restore the original Markdown")
 	}
 	at := core.Point{X: 127, Y: 109}
@@ -540,13 +533,13 @@ func TestNativeCanvasNoteEditingKeys(t *testing.T) {
 	app.Key("mod+z")
 	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
 	var committed string
-	app.Post(func() { committed = e.Node(id).Config.Text })
+	app.Post(func() { committed = e.resolvedNote(*e.Node(id)).Config.Text })
 	app.Settle()
 	if committed != "原稿" {
 		t.Fatal("undo did not restore the original canvas text", committed)
 	}
 	app.Key("mod+shift+z")
-	app.Post(func() { committed = e.Node(id).Config.Text })
+	app.Post(func() { committed = e.resolvedNote(*e.Node(id)).Config.Text })
 	app.Settle()
 	if committed != "修改原稿" {
 		t.Fatal("redo did not restore the Escape commit", committed)
@@ -556,7 +549,7 @@ func TestNativeCanvasNoteEditingKeys(t *testing.T) {
 	app.Type(noteBodySelector, "再")
 	app.Key("mod+enter")
 	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
-	app.Post(func() { committed = e.Node(id).Config.Text })
+	app.Post(func() { committed = e.resolvedNote(*e.Node(id)).Config.Text })
 	app.Settle()
 	if committed != "再修改原稿" {
 		t.Fatal("Command + Enter did not save", committed)

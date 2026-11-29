@@ -14,7 +14,8 @@ import (
 )
 
 type libraryImport struct {
-	Imported, Skipped int
+	Imported, Skipped           int
+	NotesImported, NotesSkipped int
 }
 
 func openLibrarySnapshot(dir string) (*sql.DB, error) {
@@ -57,7 +58,12 @@ func (s *Store) mergeLibrary(dir string, legacy bool) (libraryImport, error) {
 		return report, err
 	}
 	defer db.Close()
-	src, err := db.Begin()
+	noteDB, closeNotes, err := normalizeLibraryNotes(db)
+	if err != nil {
+		return report, err
+	}
+	defer closeNotes()
+	src, err := noteDB.Begin()
 	if err != nil {
 		return report, err
 	}
@@ -168,8 +174,13 @@ func (s *Store) mergeLibrary(dir string, legacy bool) (libraryImport, error) {
 			return libraryImport{}, err
 		}
 	}
-	if report.Imported+report.Skipped == 0 {
-		return libraryImport{}, errors.New("这个目录里没有画布")
+	notes, skippedNotes, err := mergeLibraryNotes(src, dst, dir, s.Dir, &created)
+	if err != nil {
+		return libraryImport{}, err
+	}
+	report.NotesImported, report.NotesSkipped = len(notes), skippedNotes
+	if report.Imported+report.Skipped+report.NotesImported+report.NotesSkipped == 0 {
+		return libraryImport{}, errors.New("这个目录里没有画布或便签")
 	}
 	if legacy {
 		if _, err = dst.Exec("INSERT OR REPLACE INTO native_meta VALUES('legacy_import',?)", timestamp()); err != nil {
@@ -180,6 +191,9 @@ func (s *Store) mergeLibrary(dir string, legacy bool) (libraryImport, error) {
 		return libraryImport{}, err
 	}
 	committed = true
+	for _, n := range notes {
+		s.cacheNote(n)
+	}
 	return report, nil
 }
 
@@ -270,6 +284,10 @@ func copySnapshotFiles(source, dest string) error {
 		}
 	}
 	if err = rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	if err = copySnapshotNoteAssets(snapshot, source, dest); err != nil {
 		return err
 	}
 	return copyLibraryAttachments(source, dest)

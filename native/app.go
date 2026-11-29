@@ -366,7 +366,7 @@ func (a *desktop) reload() error {
 		if err != nil {
 			return err
 		}
-		e.OnChange = func() { a.changed(e) }
+		a.bindNoteEditor(e)
 		a.editors[p.ID] = e
 		a.order = append(a.order, p.ID)
 	}
@@ -536,7 +536,7 @@ func (a *desktop) createCanvas() {
 	a.fitNext, a.focusNodeID, a.hover = false, "", ""
 	p := Project{ID: uuid(), Name: "未命名画布", SchemaVersion: 1, CreatedAt: timestamp(), UpdatedAt: timestamp(), Graph: Graph{Nodes: []Node{}, Edges: []Edge{}}}
 	e := newEditor(p, nil, nil)
-	e.OnChange = func() { a.changed(e) }
+	a.bindNoteEditor(e)
 	a.editors[p.ID] = e
 	a.order = append(a.order, p.ID)
 	a.editor = e
@@ -772,6 +772,12 @@ func (a *desktop) importLegacy() {
 				err = a.reload()
 			}
 			message := fmt.Sprintf("已导入 %d 张画布", report.Imported)
+			if report.NotesImported > 0 {
+				message += fmt.Sprintf("、%d 张便签", report.NotesImported)
+			}
+			if report.NotesSkipped > 0 {
+				message += fmt.Sprintf("，跳过 %d 张已有便签", report.NotesSkipped)
+			}
 			if report.Skipped > 0 {
 				message += fmt.Sprintf("，跳过 %d 张已有画布", report.Skipped)
 			}

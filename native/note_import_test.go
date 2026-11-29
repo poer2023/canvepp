@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func TestImportStickyNotesSeed(t *testing.T) {
 	}
 	report, err := store.importStickyNotes(source)
 	_ = store.Close()
-	if err != nil || report.Imported != 2 || report.CanvasID == "" || report.FileLinks != 1 || report.Images != 0 {
+	if err != nil || report.Imported != 2 || report.FileLinks != 1 || report.Images != 0 {
 		t.Fatalf("import: %+v, %v", report, err)
 	}
 
@@ -39,20 +40,25 @@ func TestImportStickyNotesSeed(t *testing.T) {
 	}
 	defer store.Close()
 	projects, err := store.Projects()
-	if err != nil || len(projects) != 1 || projects[0].ID != report.CanvasID || len(projects[0].Graph.Nodes) != 2 {
-		t.Fatalf("reopen: %+v, %v", projects, err)
+	if err != nil || len(projects) != 0 {
+		t.Fatalf("reopen created canvases: %+v, %v", projects, err)
+	}
+	notes, err := store.ListNotes("", false)
+	if err != nil || len(notes) != 2 {
+		t.Fatalf("reopen: %+v, %v", notes, err)
 	}
 	expected := []struct{ id, name, color, body string }{
 		{"note_e734529ceaf68d", "品牌海报交付计划", "butter", "# 测试工作区\n这是用于 Wails 验收的中文正文。PRIVATE_EDITOR_SENTINEL\n- [x] 确认文案\n- [ ] 核对输出尺寸\n交稿时间：2026-11-29\n\\[\\[包装物料设计\\]\\]"},
 		{"note_7f469b9ed681df", "包装物料设计", "mint", "## 物料清单\n- 海报\n- 折页\n截止日期：2026-11-29\n\\[\\[品牌海报交付计划\\]\\]"},
 	}
-	canvas := projects[0]
-	for i, node := range canvas.Graph.Nodes {
-		want := expected[i]
-		if node.ID == want.id || node.LegacyNoteID != want.id || node.Name != want.name || node.NoteColor != want.color ||
-			!node.isNote() || node.Config.Text != want.body || node.ProjectID != canvas.ID ||
-			node.Position != (Point{X: float64(i * 260)}) {
-			t.Errorf("note %d: %+v, body %q", i, node, node.Config.Text)
+	for _, want := range expected {
+		idx := slices.IndexFunc(notes, func(n NoteListEntry) bool { return n.LegacyID == want.id })
+		if idx < 0 {
+			t.Fatal("missing legacy id", want.id)
+		}
+		n := notes[idx]
+		if n.ID == want.id || n.Title != want.name || n.Color != want.color || n.Body != want.body || len(n.Canvases) != 0 {
+			t.Errorf("note: %+v, body %q", n, n.Body)
 		}
 	}
 
@@ -60,8 +66,8 @@ func TestImportStickyNotesSeed(t *testing.T) {
 	if err != nil || repeated != (stickyNoteImport{Duplicate: 2}) {
 		t.Fatalf("repeat: %+v, %v", repeated, err)
 	}
-	after, err := store.Projects()
-	if err != nil || !reflect.DeepEqual(after, projects) {
+	after, err := store.ListNotes("", false)
+	if err != nil || !reflect.DeepEqual(after, notes) {
 		t.Fatalf("repeat modified destination: %v", err)
 	}
 	if after := stickyNoteWorkspaceHashes(t, source); !reflect.DeepEqual(after, before) {
@@ -69,15 +75,12 @@ func TestImportStickyNotesSeed(t *testing.T) {
 	}
 
 	// Trashing a note preserves its source ID, while new files remain importable.
-	node := canvas.Graph.Nodes[0]
-	canvas.Graph.Nodes = canvas.Graph.Nodes[1:]
-	trash := Trash{ID: uuid(), ProjectID: canvas.ID, Node: node, DeletedAt: timestamp()}
-	if err := store.Save(canvas, []Trash{trash}); err != nil {
+	if err := store.TrashNote(notes[0].ID, notes[0].Revision); err != nil {
 		t.Fatal(err)
 	}
 	writeLegacyStickyFixture(t, source, "note_incremental", "新增便签")
 	incremental, err := store.importStickyNotes(source)
-	if err != nil || incremental.Imported != 1 || incremental.Duplicate != 2 || incremental.CanvasID == canvas.ID {
+	if err != nil || incremental.Imported != 1 || incremental.Duplicate != 2 {
 		t.Fatalf("incremental: %+v, %v", incremental, err)
 	}
 }
@@ -96,17 +99,16 @@ func TestImportStickyNotesYAMLAndSize(t *testing.T) {
 	if err != nil || report.Imported != 2 || report.Oversized != 2 || report.Duplicate != 0 {
 		t.Fatalf("size and YAML: %+v, %v", report, err)
 	}
-	projects, err := store.Projects()
-	if err != nil || len(projects) != 1 {
-		t.Fatalf("projects: %v, %v", projects, err)
+	nodes, err := store.ListNotes("", false)
+	if err != nil || len(nodes) != 2 {
+		t.Fatal(nodes, err)
 	}
-	nodes := projects[0].Graph.Nodes
-	if nodes[0].LegacyNoteID != "note_yaml" || nodes[0].NoteColor != "sky" || nodes[0].Name != "标题: 旧便签" ||
-		nodes[0].Config.Text != "# 第一行\n分行的 段落" {
-		t.Fatalf("YAML note: %+v", nodes[0])
+	if n := nodes[1]; n.LegacyID != "note_yaml" || n.Color != "sky" || n.Title != "标题: 旧便签" ||
+		n.Body != "# 第一行\n分行的 段落" {
+		t.Fatal("YAML note", n)
 	}
-	if nodes[1].LegacyNoteID != "note_exact" || len(nodes[1].Config.Text) != maxNoteBodyBytes || nodes[1].NoteColor != "butter" {
-		t.Fatalf("64 KiB note: %s, %d bytes, %s", nodes[1].LegacyNoteID, len(nodes[1].Config.Text), nodes[1].NoteColor)
+	if n := nodes[0]; n.LegacyID != "note_exact" || len(n.Body) != maxNoteBodyBytes || n.Color != "butter" {
+		t.Fatal("64 KiB note", n.LegacyID, len(n.Body), n.Color)
 	}
 }
 
@@ -131,9 +133,9 @@ func TestImportStickyNotesConcurrent(t *testing.T) {
 	if errs[0] != nil || errs[1] != nil || results[0].Imported+results[1].Imported != 1 || results[0].Duplicate+results[1].Duplicate != 1 {
 		t.Fatalf("concurrent imports: %+v, %v", results, errs)
 	}
-	projects, err := store.Projects()
-	if err != nil || len(projects) != 1 || len(projects[0].Graph.Nodes) != 1 {
-		t.Fatalf("concurrent import result: %+v, %v", projects, err)
+	notes, err := store.ListNotes("", false)
+	if err != nil || len(notes) != 1 || len(notes[0].Canvases) != 0 {
+		t.Fatalf("concurrent import result: %+v, %v", notes, err)
 	}
 }
 
@@ -187,7 +189,7 @@ func TestStickyNoteImportSettings(t *testing.T) {
 		return surface.Node()
 	}, nsgotest.Size(1000, 680))
 	app.Press("label:设置：数据")
-	message := (stickyNoteImport{CanvasID: "fixture", Imported: 2, Images: 1, FileLinks: 1}).message()
+	message := (stickyNoteImport{Imported: 2, Images: 1, FileLinks: 1}).message()
 	for _, size := range []struct{ width, height core.Points }{{1000, 680}, {1440, 900}} {
 		app.Resize(size.width, size.height)
 		for _, theme := range []string{"light", "dark"} {

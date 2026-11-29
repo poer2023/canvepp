@@ -23,12 +23,11 @@ import (
 )
 
 type stickyNoteImport struct {
-	CanvasID  string `json:"canvasId,omitempty"`
-	Imported  int    `json:"imported"`
-	Duplicate int    `json:"duplicate"`
-	Oversized int    `json:"oversized"`
-	Images    int    `json:"imagesSkipped"`
-	FileLinks int    `json:"fileLinksSkipped"`
+	Imported  int `json:"imported"`
+	Duplicate int `json:"duplicate"`
+	Oversized int `json:"oversized"`
+	Images    int `json:"imagesSkipped"`
+	FileLinks int `json:"fileLinksSkipped"`
 }
 
 func (r stickyNoteImport) message() string {
@@ -36,9 +35,6 @@ func (r stickyNoteImport) message() string {
 		return "这个工作区没有便签"
 	}
 	message := fmt.Sprintf("已导入 %d 张便签", r.Imported)
-	if r.CanvasID != "" {
-		message += "到画布「导入的便签」"
-	}
 	if r.Duplicate > 0 {
 		message += fmt.Sprintf("，跳过 %d 张已导入便签", r.Duplicate)
 	}
@@ -170,67 +166,35 @@ func (s *Store) importStickyNotes(source string) (stickyNoteImport, error) {
 		return stickyNoteImport{}, err
 	}
 	defer tx.Rollback()
-	// A note in either recycle bin still has its original source identity.
-	rows, err := tx.Query(`
-		SELECT json_extract(node.value, '$.legacyNoteId')
-		FROM projects, json_each(projects.body, '$.graph.nodes') AS node
-		WHERE json_type(node.value, '$.legacyNoteId') = 'text'
-		UNION
-		SELECT json_extract(body, '$.node.legacyNoteId') FROM canvas_trash
-		WHERE json_type(body, '$.node.legacyNoteId') = 'text'`)
-	if err != nil {
-		return stickyNoteImport{}, err
-	}
-	existing := make(map[string]bool)
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+	var added []Note
+	for _, legacy := range notes {
+		var existing int
+		if err := tx.QueryRow("SELECT count(*) FROM notes WHERE legacy_id=?", legacy.id).Scan(&existing); err != nil {
 			return stickyNoteImport{}, err
 		}
-		existing[id] = true
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return stickyNoteImport{}, err
-	}
-
-	now := timestamp()
-	canvas := Project{ID: uuid(), Name: "导入的便签", SchemaVersion: 1, CreatedAt: now, UpdatedAt: now}
-	canvas.Graph = Graph{Edges: []Edge{}, View: Viewport{X: 48, Y: 48, Zoom: 1}}
-	const columns, gap = 3, 20
-	for _, note := range notes {
-		if existing[note.id] {
+		if existing != 0 {
 			report.Duplicate++
 			continue
 		}
-		i := len(canvas.Graph.Nodes)
-		if i == canvas.nodeLimit() {
-			return stickyNoteImport{}, fmt.Errorf("一次最多可将 %d 张便签导入同一画布", canvas.nodeLimit())
+		n := newNote(uuid(), NoteContent{legacy.body, strings.TrimSpace(legacy.Title), legacy.Color})
+		n.LegacyID = legacy.id
+		if !legacy.created.IsZero() {
+			n.CreatedAt, n.UpdatedAt = legacy.created.UTC().Format(time.RFC3339Nano), legacy.created.UTC().Format(time.RFC3339Nano)
 		}
-		at := Point{X: float64(i % columns * (defaultNoteWidth + gap)), Y: float64(i / columns * (defaultNoteHeight + gap))}
-		node := newNoteNode(canvas.ID, at, note.Color)
-		if err := node.setNoteBody(note.body); err != nil {
+		if err = insertNote(tx, n, false); err != nil {
 			return stickyNoteImport{}, err
 		}
-		if title := strings.TrimSpace(note.Title); title != "" {
-			node.Name = title
-		}
-		node.LegacyNoteID = note.id
-		canvas.Graph.Nodes = append(canvas.Graph.Nodes, node)
-		report.Images += note.images
-		report.FileLinks += note.fileLinks
-	}
-	if len(canvas.Graph.Nodes) == 0 {
-		return report, nil
-	}
-	if _, err = tx.Exec("INSERT INTO projects(id,body) VALUES(?,?)", canvas.ID, string(encode(canvas))); err != nil {
-		return stickyNoteImport{}, err
+		added = append(added, n)
+		report.Images += legacy.images
+		report.FileLinks += legacy.fileLinks
 	}
 	if err = tx.Commit(); err != nil {
 		return stickyNoteImport{}, err
 	}
-	report.CanvasID, report.Imported = canvas.ID, len(canvas.Graph.Nodes)
+	for _, n := range added {
+		s.cacheNote(n)
+	}
+	report.Imported = len(added)
 	return report, nil
 }
 
@@ -253,12 +217,6 @@ func (a *desktop) importStickyNotes() {
 		}
 		report, err := a.store.importStickyNotes(paths[0])
 		a.publishSettings(func() {
-			if err == nil && report.Imported > 0 {
-				err = a.reload()
-				if err != nil {
-					err = fmt.Errorf("%s。刷新画布列表失败: %w", report.message(), err)
-				}
-			}
 			a.finishSettingsTask(&a.importNoteSettings, report.message(), err)
 		})
 	}()

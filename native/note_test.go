@@ -145,7 +145,7 @@ func TestNoteBodyLimitAndName(t *testing.T) {
 		}
 	}
 	s := testStore(t)
-	if _, err := s.SaveNoteDraft(e.Project.ID, n.ID, atLimit+"a"); err == nil {
+	if _, err := s.SaveNoteDraft(n.ID, atLimit+"a"); err == nil {
 		t.Fatal("draft accepted an oversized body")
 	}
 	n.Config.Text = atLimit + "a"

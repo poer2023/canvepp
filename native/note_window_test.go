@@ -16,7 +16,7 @@ import (
 func attachTestNoteWindow(t *testing.T, f *canvasNoteEditFixture) *floatingNote {
 	t.Helper()
 	n := f.e.Project.Graph.Nodes[0]
-	frame := NoteWindow{NodeID: n.ID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true, Open: true}
+	frame := NoteWindow{NoteID: n.NoteID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true, Open: true}
 	if err := f.a.persistNoteWindow(frame); err != nil {
 		t.Fatal(err)
 	}
@@ -25,14 +25,14 @@ func attachTestNoteWindow(t *testing.T, f *canvasNoteEditFixture) *floatingNote 
 	return w
 }
 
-func TestNoteWindowCommitsToOwningCanvas(t *testing.T) {
+func TestNoteWindowCommitsToItsOwnHistory(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "初稿")
 	a, e := f.a, f.e
 	w := attachTestNoteWindow(t, f)
-	id := w.record.NodeID
+	id := w.record.NoteID
 	a.beginCanvasNote(*e.Node(id), false, nil)
 	if a.notes.active != nil || !a.IsNoteWindowOpen(id) {
-		t.Fatal("the canvas must use the existing floating editor")
+		t.Fatal("canvas did not reuse the floating editor")
 	}
 	a.createCanvas()
 	other := a.editor
@@ -40,66 +40,81 @@ func TestNoteWindowCommitsToOwningCanvas(t *testing.T) {
 	a.commitNoteSession(w.edit)
 	a.settleCanvasNoteCommits()
 	a.noteSessionChanged(w.edit, "第二轮")
-	f.wait(t, nil, func() bool { return e.Node(id).Config.Text == "第一轮" })
-	if len(e.undo) != 1 || len(other.undo) != 0 || !a.IsNoteWindowOpen(id) {
-		t.Fatal("the first snapshot was not committed only to the owning canvas")
+	f.wait(t, nil, func() bool { return mustNote(t, f.store, id).Body == "第一轮" })
+	if len(w.history.undo) != 1 || len(e.undo) != 0 || len(other.undo) != 0 || !a.IsNoteWindowOpen(id) {
+		t.Fatal("first snapshot did not stay in the floating stack")
 	}
 	a.commitNoteSession(w.edit)
 	a.settleCanvasNoteCommits()
 	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
-	if e.Node(id).Config.Text != "第二轮" || len(e.undo) != 2 || a.editor != other {
+	if mustNote(t, f.store, id).Body != "第二轮" || len(w.history.undo) != 2 || a.editor != other {
 		t.Fatal("later input did not form its own undo step")
 	}
-	e.Undo()
-	if got := w.edit.input.Markdown(); got != "第一轮" {
-		t.Fatalf("window did not reload undo: %q", got)
+	a.changeNoteSessionHistory(w.edit, false)
+	if w.edit.input.Markdown() != "第一轮" {
+		t.Fatal("window did not reload undo", w.edit.input.Markdown())
 	}
-	e.Redo()
-	if got := w.edit.input.Markdown(); got != "第二轮" {
-		t.Fatalf("window did not reload redo: %q", got)
+	a.changeNoteSessionHistory(w.edit, true)
+	if w.edit.input.Markdown() != "第二轮" {
+		t.Fatal("window did not reload redo", w.edit.input.Markdown())
 	}
 	if err := a.saves.Flush(); err != nil || f.savedBody(t, id) != "第二轮" {
-		t.Fatal("owning canvas did not save", err)
+		t.Fatal("window did not save", err)
 	}
 }
 
-func TestNoteWindowTracksCanvasAndClosesOnTrash(t *testing.T) {
+func TestNoteWindowTracksCanvasAndOutlivesCardTrash(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "便签")
 	a, e := f.a, f.e
 	w := attachTestNoteWindow(t, f)
-	id := w.record.NodeID
-	n := *e.Node(id)
+	id := w.record.NoteID
+	n := e.resolvedNote(*e.Node(id))
 	n.NoteColor, n.NoteSize = "mint", Point{320, 255}
 	if err := e.Edit(n); err != nil {
 		t.Fatal(err)
 	}
 	if w.color != "mint" || w.record.Width != 320 || w.record.Height != 255 {
-		t.Fatal("window did not reflect color and canvas size", w)
+		t.Fatal("window did not reflect color or size", w)
 	}
 	e.Undo()
 	if w.color != "butter" || w.record.Width != 240 || w.record.Height != 200 {
-		t.Fatal("undo did not restore appearance and size", w)
+		t.Fatal("undo did not restore color and size", w)
 	}
 	a.noteSessionChanged(w.edit, "尚未提交")
 	f.wait(t, nil, func() bool { return w.edit.draft.Body == "尚未提交" })
 	e.Selection[id] = true
 	e.Delete()
-	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
-	if a.IsNoteWindowOpen(id) || e.Trash[0].Node.Config.Text != "便签" {
-		t.Fatal("trash left a live editor or committed the unfinished body")
+	if !a.IsNoteWindowOpen(id) || e.resolvedNote(e.Trash[0].Node).Config.Text != "便签" {
+		t.Fatal("card trash closed the window or committed its unfinished body")
 	}
-	if _, err := f.store.NoteDraft(e.Project.ID, id); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("floating draft survived trash", err)
+	if _, err := f.store.NoteDraft(id); err != nil {
+		t.Fatal("card trash removed the floating draft", err)
+	}
+	a.afterNoteSessionCommit(w.edit, func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
+	note := mustNote(t, f.store, id)
+	if note.Body != "尚未提交" {
+		t.Fatal("window lost its first commit after card trash", note)
+	}
+	if err := a.TrashGlobalNote(id, note.Revision); err != nil {
+		t.Fatal(err)
+	}
+	if a.IsNoteWindowOpen(id) {
+		t.Fatal("trashed note left a live floating editor")
 	}
 	if records, err := f.store.NoteWindows(); err != nil || len(records) != 1 || records[0].Open {
-		t.Fatal("trash did not persist the closed state", records, err)
+		t.Fatal(records, err)
 	}
 }
 
-func TestNoteWindowReloadCancelsInFlightDraft(t *testing.T) {
+func TestNoteWindowCommitWinsBeforeOlderCanvasUndo(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "原稿")
 	a, e := f.a, f.e
-	n := e.Project.Graph.Nodes[0]
+	n := e.resolvedNote(e.Project.Graph.Nodes[0])
 	n.Config.Text = "画布正文"
 	if err := e.Edit(n); err != nil {
 		t.Fatal(err)
@@ -108,27 +123,27 @@ func TestNoteWindowReloadCancelsInFlightDraft(t *testing.T) {
 	a.noteSessionChanged(w.edit, "窗内待保存")
 	a.commitNoteSession(w.edit)
 	a.settleCanvasNoteCommits()
-	e.Undo()
-	if w.edit.input.Markdown() != "原稿" {
-		t.Fatal("canvas undo did not supersede the older floating draft")
-	}
+	a.canvasHistory(e, false)
 	f.wait(t, nil, func() bool { return len(a.notes.pending) == 0 })
-	if _, err := f.store.NoteDraft(e.Project.ID, n.ID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatal("obsolete draft survived undo", err)
+	if got := mustNote(t, f.store, n.NoteID).Body; got != "窗内待保存" {
+		t.Fatal("canvas undo overwrote the newer floating edit", got)
+	}
+	if _, err := f.store.NoteDraft(n.NoteID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal("draft survived the commit", err)
 	}
 	a.noteSessionChanged(w.edit, "重新输入")
-	a.CloseNoteWindow(n.ID)
-	f.wait(t, nil, func() bool { return !a.IsNoteWindowOpen(n.ID) })
-	if e.Node(n.ID).Config.Text != "重新输入" {
-		t.Fatal("reloaded editor did not save a new draft on close")
+	a.CloseNoteWindow(n.NoteID)
+	f.wait(t, nil, func() bool { return !a.IsNoteWindowOpen(n.NoteID) })
+	if mustNote(t, f.store, n.NoteID).Body != "重新输入" {
+		t.Fatal("window did not save its new draft on close")
 	}
 }
 
 func TestNoteWindowExitWaitsAndRetries(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "原稿")
-	a, e := f.a, f.e
+	a := f.a
 	w := attachTestNoteWindow(t, f)
-	n := w.record.NodeID
+	n := w.record.NoteID
 	saveTestSQL(t, f.store, "CREATE TRIGGER reject_window_draft BEFORE INSERT ON note_drafts BEGIN SELECT RAISE(ABORT, 'W-1 draft blocked'); END")
 	a.noteSessionChanged(w.edit, "退出前内容")
 	a.lockNoteWindows(true)
@@ -136,14 +151,14 @@ func TestNoteWindowExitWaitsAndRetries(t *testing.T) {
 	var saveErr error
 	a.afterCanvasNoteCommits(func(err error) { done, saveErr = true, err })
 	f.wait(t, nil, func() bool { return done })
-	if saveErr == nil || e.Node(n).Config.Text != "原稿" || !a.IsNoteWindowOpen(n) {
+	if saveErr == nil || mustNote(t, f.store, n).Body != "原稿" || !a.IsNoteWindowOpen(n) {
 		t.Fatal("draft failure did not block quit", saveErr)
 	}
 	saveTestSQL(t, f.store, "DROP TRIGGER reject_window_draft")
 	done = false
 	a.afterCanvasNoteCommits(func(err error) { done, saveErr = true, err })
 	f.wait(t, nil, func() bool { return done })
-	if saveErr != nil || e.Node(n).Config.Text != "退出前内容" || len(e.undo) != 1 {
+	if saveErr != nil || mustNote(t, f.store, n).Body != "退出前内容" || len(w.history.undo) != 1 {
 		t.Fatal("retry did not commit once", saveErr)
 	}
 }
@@ -162,12 +177,12 @@ func TestNoteWindowFrameDebounceAndPreference(t *testing.T) {
 	if err := f.store.DB.QueryRow("SELECT COUNT(*) FROM window_frame_writes").Scan(&writes); err != nil || writes != 1 {
 		t.Fatal("the burst of geometry changes should produce one write", writes, err)
 	}
-	if got := noteWindowFrame(a.noteWindows.saved[w.record.NodeID]); got != initialFrame {
+	if got := noteWindowFrame(a.noteWindows.saved[w.record.NoteID]); got != initialFrame {
 		t.Fatal("frame coordinates changed after the SQLite round trip", got, initialFrame)
 	}
-	stale := NoteWindow{NodeID: "missing-note", Width: 240, Height: 200, Open: true}
-	if err := f.store.SaveNoteWindow(stale); err != nil {
-		t.Fatal(err)
+	stale := NoteWindow{NoteID: "missing-note", Width: 240, Height: 200, Open: true}
+	if err := f.store.SaveNoteWindow(stale); !errors.Is(err, errNoteMissing) {
+		t.Fatal("stale window accepted", err)
 	}
 	if a.noteWindows.skipRestore {
 		t.Fatal("restore must default to enabled")
@@ -199,7 +214,7 @@ func TestNoteWindowLimitDoesNotInsertNode(t *testing.T) {
 		a.noteWindows.open[fmt.Sprint(i)] = &floatingNote{}
 	}
 	count := len(f.e.Project.Graph.Nodes)
-	if id, err := a.NewNoteWindow(f.e, Point{23, 40}); id != "" || !errors.Is(err, errNoteWindowLimit) {
+	if id, err := a.openQuickNote(); id != "" || !errors.Is(err, errNoteWindowLimit) {
 		t.Fatal("quick entry accepted a thirteenth window", id, err)
 	}
 	if len(f.e.Project.Graph.Nodes) != count || len(f.e.undo) != 0 {
@@ -212,7 +227,7 @@ func TestNoteWindowFailureClearsOpenState(t *testing.T) {
 		t.Run(fmt.Sprintf("restore=%t", restored), func(t *testing.T) {
 			f := newCanvasNoteEditFixture(t, "正文")
 			a, n := f.a, f.e.Project.Graph.Nodes[0]
-			record := NoteWindow{NodeID: n.ID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true}
+			record := NoteWindow{NoteID: n.NoteID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true}
 			var wantRecords []NoteWindow
 			if restored {
 				wantRecords = []NoteWindow{record}
@@ -247,7 +262,7 @@ func TestNoteWindowFailureClearsOpenState(t *testing.T) {
 func TestNoteWindowStateWriteFailureKeepsCanvasUnpinned(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "正文")
 	a, n := f.a, f.e.Project.Graph.Nodes[0]
-	w := a.newFloatingNote(f.e, n, NoteWindow{NodeID: n.ID, Pinned: true})
+	w := a.newFloatingNote(f.e, n, NoteWindow{NoteID: n.NoteID, Pinned: true})
 	w.opening = true
 	a.noteWindows.open = map[string]*floatingNote{n.ID: w}
 	saveTestSQL(t, f.store, "CREATE TRIGGER reject_window_open BEFORE INSERT ON note_windows BEGIN SELECT RAISE(ABORT, 'F-1 state blocked'); END")
@@ -267,7 +282,7 @@ func TestNativeNoteWindowEditingKeys(t *testing.T) {
 	f := newCanvasNoteEditFixture(t, "原稿")
 	a, e := f.a, f.e
 	w := attachTestNoteWindow(t, f)
-	id := w.record.NodeID
+	id := w.record.NoteID
 	app := desktopFixture(t, func(c *ui.Context) { a.noteWindowView(c, w) }, 240, 200, true)
 	app.Post(a.createCanvas)
 	app.Settle()
@@ -282,15 +297,15 @@ func TestNativeNoteWindowEditingKeys(t *testing.T) {
 	app.Key("mod+shift+z")
 	app.Key("mod+enter")
 	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
-	if n := e.Node(id); n.Config.Text != "原稿修改" || !app.Find(noteBodySelector).Focused || !a.IsNoteWindowOpen(id) {
-		t.Fatal("the shortcut did not commit and retain typing focus", n.Config.Text)
+	if n := mustNote(t, f.store, id); n.Body != "原稿修改" || !app.Find(noteBodySelector).Focused || !a.IsNoteWindowOpen(id) {
+		t.Fatal("the shortcut did not commit and retain typing focus", n.Body)
 	}
 	app.Type(noteBodySelector, "接着")
 	app.Key("escape")
 	app.Advance(20 * time.Millisecond)
 	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
-	if n := e.Node(id); n.Config.Text != "原稿修改接着" || app.Find(noteBodySelector).Focused || !a.IsNoteWindowOpen(id) {
-		t.Fatal("Escape did not commit, clear typing focus and keep the window open", n.Config.Text)
+	if n := mustNote(t, f.store, id); n.Body != "原稿修改接着" || app.Find(noteBodySelector).Focused || !a.IsNoteWindowOpen(id) {
+		t.Fatal("Escape did not commit, clear typing focus and keep the window open", n.Body)
 	}
 	app.Type(noteBodySelector, "失焦")
 	app.Key("tab")
@@ -298,9 +313,9 @@ func TestNativeNoteWindowEditingKeys(t *testing.T) {
 		t.Fatal("the note toolbar is not keyboard reachable")
 	}
 	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
-	if n := e.Node(id); n.Config.Text != "原稿修改接着失焦" || len(e.undo) != 3 ||
+	if n := mustNote(t, f.store, id); n.Body != "原稿修改接着失焦" || len(w.history.undo) != 3 || len(e.undo) != 0 ||
 		a.editor == e || len(a.editor.undo) != 0 {
-		t.Fatal("leaving the editor did not commit a distinct undo step", n.Config.Text, len(e.undo))
+		t.Fatal("leaving the editor did not commit a distinct undo step", n.Body, len(w.history.undo))
 	}
 }
 

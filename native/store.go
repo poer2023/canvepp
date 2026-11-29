@@ -14,7 +14,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	_ "golang.org/x/image/webp"
 	_ "modernc.org/sqlite"
@@ -23,11 +25,13 @@ import (
 const maxImageBytes = 20 << 20
 
 type Store struct {
-	openAI *openAIClient
-	DB     *sql.DB
-	Dir    string
-	writes sync.Mutex
-	reveal sync.Mutex
+	openAI       *openAIClient
+	DB           *sql.DB
+	Dir          string
+	writes       sync.Mutex
+	reveal       sync.Mutex
+	notes        sync.Map
+	noteRevision atomic.Uint64
 }
 
 func openStore(dir string) (*Store, error) {
@@ -60,19 +64,26 @@ func openStore(dir string) (*Store, error) {
 	CREATE TABLE IF NOT EXISTS purged_nodes(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS purged_assets(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS assistant_chats(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
-	CREATE TABLE IF NOT EXISTS note_drafts(node_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL, updated_at TEXT NOT NULL);
-	CREATE TABLE IF NOT EXISTS note_windows(node_id TEXT PRIMARY KEY, x REAL NOT NULL, y REAL NOT NULL, width REAL NOT NULL, height REAL NOT NULL, pinned INTEGER NOT NULL, open INTEGER NOT NULL);
 	CREATE INDEX IF NOT EXISTS native_runs_project ON native_runs(project_id);`)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	_ = os.Chmod(filepath.Join(dir, "canvepp.sqlite"), 0600)
+	if err = migrateGlobalNotes(db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("迁移全局便签: %w", err)
+	}
 	if err = recoverNoteDrafts(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("恢复便签草稿: %w", err)
 	}
-	return &Store{DB: db, Dir: dir, openAI: newOpenAIClient(dir)}, nil
+	store := &Store{DB: db, Dir: dir, openAI: newOpenAIClient(dir)}
+	if err = store.loadNotes(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return store, nil
 }
 func (s *Store) Close() error { return s.DB.Close() }
 func (s *Store) Projects() ([]Project, error) {
@@ -160,10 +171,7 @@ func (s *Store) Save(p Project, trash []Trash) error { return s.SaveWithOperatio
 // SaveWithOperations rewrites the canvas and applies the supplied trash and
 // history changes in the same transaction.
 func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation) error {
-	return s.saveWithOperations(p, trash, events, nil)
-}
 
-func (s *Store) saveWithOperations(p Project, trash []Trash, events []Operation, drafts []NoteDraft) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	tx, err := s.DB.Begin()
@@ -206,23 +214,101 @@ func (s *Store) saveWithOperations(p Project, trash []Trash, events []Operation,
 			return err
 		}
 		rows.Close()
-		for _, n := range p.Graph.Nodes {
-			if purgedSet[n.ID] {
-				return errors.New("永久删除的图片不能恢复")
-			}
-			if n.isNote() {
-				if err = validateNoteBody(n.Config.Text); err != nil {
-					return err
-				}
-			}
+	}
+	if slices.ContainsFunc(p.Graph.Nodes, Node.isNote) {
+		p.Graph.Nodes = slices.Clone(p.Graph.Nodes)
+	}
+	purgedNotes := map[string]bool{}
+	var createdNotes []Note
+	var referenced []string
+	for _, n := range p.Graph.Nodes {
+		if n.isNote() && n.NoteID != "" {
+			referenced = append(referenced, n.NoteID)
 		}
 	}
+	for _, t := range trash {
+		if n := t.Node; n.isNote() && n.NoteID != "" {
+			referenced = append(referenced, n.NoteID)
+		}
+	}
+	notes := make(map[string]bool, len(referenced))
+	if len(referenced) != 0 {
+		rows, err := tx.Query("SELECT id FROM notes WHERE id IN (SELECT value FROM json_each(?))", string(encode(referenced)))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			notes[id] = true
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+	}
+	prepare := func(n *Node, at string) error {
+		if !n.isNote() {
+			return nil
+		}
+		if n.NoteID == "" {
+			note := noteFromLegacyNode(*n, at)
+			if _, err := s.Note(note.ID); errors.Is(err, errNoteMissing) {
+				if err = insertNote(tx, note, true); err != nil {
+					return err
+				}
+				createdNotes = append(createdNotes, note)
+			}
+			n.NoteID = note.ID
+		} else if !notes[n.NoteID] {
+			var purged int
+			if err := tx.QueryRow("SELECT count(*) FROM native_meta WHERE key='purged_note:'||?", n.NoteID).Scan(&purged); err != nil {
+				return err
+			}
+			if purged == 0 {
+				return fmt.Errorf("找不到便签 %s", n.NoteID)
+			}
+			return errNoteMissing
+		}
+		*n = noteReference(*n)
+		return nil
+	}
+	for i := range p.Graph.Nodes {
+		n := &p.Graph.Nodes[i]
+		if purgedSet[n.ID] && !n.isNote() {
+			return errors.New("永久删除的图片不能恢复")
+		}
+		if purgedSet[n.ID] {
+			purgedNotes[n.ID] = true
+			continue
+		}
+		err = prepare(n, p.CreatedAt)
+		if errors.Is(err, errNoteMissing) && n.NoteID != "" {
+			purgedNotes[n.ID] = true
+		} else if err != nil {
+			return err
+		}
+	}
+	if len(purgedNotes) != 0 {
+		p.Graph.Nodes = slices.DeleteFunc(p.Graph.Nodes, func(n Node) bool { return purgedNotes[n.ID] })
+		p.Graph.Edges = slices.DeleteFunc(slices.Clone(p.Graph.Edges), func(e Edge) bool { return purgedNotes[e.Source] || purgedNotes[e.Target] })
+	}
+
 	if _, err = tx.Exec("INSERT INTO projects VALUES(?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body", p.ID, string(encode(p))); err != nil {
 		return err
 	}
 	for _, t := range trash {
-		if purgedSet[t.Node.ID] {
+		if purgedSet[t.Node.ID] || purgedNotes[t.Node.ID] {
 			continue
+		}
+		if err = prepare(&t.Node, t.DeletedAt); errors.Is(err, errNoteMissing) {
+			continue
+		} else if err != nil {
+			return err
 		}
 		if _, err = tx.Exec(`INSERT INTO canvas_trash VALUES(?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET body=excluded.body
 			WHERE canvas_trash.body <> excluded.body`, t.ID, p.ID, t.Node.ID, string(encode(t))); err != nil {
@@ -232,12 +318,15 @@ func (s *Store) saveWithOperations(p Project, trash []Trash, events []Operation,
 	if err = saveOperations(tx, events); err != nil {
 		return err
 	}
-	for _, draft := range drafts {
-		if _, err = tx.Exec(deleteNoteDraftSQL, draft.NodeID, p.ID, draft.Body, draft.UpdatedAt); err != nil {
-			return err
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for _, n := range createdNotes {
+		if _, err := s.Note(n.ID); errors.Is(err, errNoteMissing) {
+			s.cacheNote(n)
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 func (s *Store) AssetPath(a Asset) (string, error) {
 	// Queued requests retain an immutable asset identity and hash. The local

@@ -55,13 +55,13 @@ func TestNSGoCanvasNoteToolbar(t *testing.T) {
 	}
 	app.Key("end")
 	app.Key("escape")
-	if e.Node(id).NoteColor != "butter" || len(e.undo) != 0 || len(app.Query("label:石墨灰")) != 0 {
+	if e.resolvedNote(*e.Node(id)).NoteColor != "butter" || len(e.undo) != 0 || len(app.Query("label:石墨灰")) != 0 {
 		t.Fatal("Escape applied a color or left the menu open")
 	}
 	app.Key("down")
 	app.Key("down")
 	app.Key("enter")
-	if e.Node(id).NoteColor != "rose" || a.notes.color != "rose" || len(e.undo) != 1 || len(app.Query("label:玫瑰粉")) != 0 {
+	if e.resolvedNote(*e.Node(id)).NoteColor != "rose" || a.notes.color != "rose" || len(e.undo) != 1 || len(app.Query("label:玫瑰粉")) != 0 {
 		t.Fatal("keyboard did not choose and close the color menu")
 	}
 	reopened, err := newDesktop(a.store)
@@ -70,7 +70,7 @@ func TestNSGoCanvasNoteToolbar(t *testing.T) {
 	}
 	app.Focus(canvasSelector)
 	app.Key("mod+z")
-	if e.Node(id).NoteColor != "butter" || a.notes.color != "rose" {
+	if e.resolvedNote(*e.Node(id)).NoteColor != "butter" || a.notes.color != "rose" {
 		t.Fatal("undo did not restore the note independently of the preference")
 	}
 	app.Key("n")
@@ -147,7 +147,7 @@ func TestNativeCanvasNoteToolbarScreenshots(t *testing.T) {
 				app.Key("down")
 				app.Screenshot(name + "-colors")
 				app.Key("enter")
-				if e.Node(id).NoteColor != "rose" || len(e.undo) != 1 {
+				if e.resolvedNote(*e.Node(id)).NoteColor != "rose" || len(e.undo) != 1 {
 					t.Fatal("AppKit keyboard did not select the next color")
 				}
 			})
