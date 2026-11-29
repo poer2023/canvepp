@@ -15,7 +15,7 @@ func TestNodeKindPredicates(t *testing.T) {
 		{kind: imageNodeKind, image: true},
 		{kind: textNodeKind, text: true, holdsText: true},
 		{kind: noteNodeKind, note: true, holdsText: true},
-		{kind: "unknown"},
+		{kind: "generate", image: true},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			n := Node{Kind: tc.kind}
@@ -106,5 +106,22 @@ func TestNoteOperationQuantities(t *testing.T) {
 				t.Fatalf("operation receipts = %v, want %q", e.Events, tc.want)
 			}
 		})
+	}
+}
+
+func TestLegacyNodeKindsRemainImages(t *testing.T) {
+	for _, kind := range []string{"generate", ""} {
+		n := Node{Kind: kind}
+		if !n.isImage() || n.isText() || n.isNote() {
+			t.Fatalf("kind %q should be treated as an image", kind)
+		}
+	}
+	e := newEditor(Project{ID: "p", Graph: Graph{Nodes: []Node{{ID: "a", Kind: "generate"}, {ID: "b", Kind: noteNodeKind}}}}, nil, nil)
+	e.Selection["a"], e.Selection["b"] = true, true
+	if got := e.selectedImages(); len(got) != 1 || got[0].ID != "a" {
+		t.Fatalf("selectedImages = %v", got)
+	}
+	if e.Project.imageNodeCount() != 1 {
+		t.Fatalf("imageNodeCount = %d", e.Project.imageNodeCount())
 	}
 }

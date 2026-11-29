@@ -87,6 +87,7 @@ func TestNSGoCanvasTextWrapsWithinItsHitBox(t *testing.T) {
 	// Revalidate an outdated extent as the renderer would for a saved canvas.
 	wantSize, at := n.TextSize, n.Position
 	n.TextSize = Point{36, 34}
+	e.reindex()
 	app.Press("label:放大画布")
 	hit := Point{at.X + 20, at.Y + wantSize.Y - 6}
 	if n.TextSize != wantSize || n.Position != at || e.Hit(hit) != n.ID || len(e.undo) != 1 {

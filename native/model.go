@@ -54,7 +54,9 @@ type Node struct {
 	Stale          bool            `json:"stale"`
 }
 
-func (n Node) isImage() bool   { return n.Kind == imageNodeKind }
+// Canvases imported from earlier versions keep kinds such as "generate" for
+// picture cards, so every node that holds no text is a picture.
+func (n Node) isImage() bool   { return !n.holdsText() }
 func (n Node) isText() bool    { return n.Kind == textNodeKind }
 func (n Node) isNote() bool    { return n.Kind == noteNodeKind }
 func (n Node) holdsText() bool { return n.isText() || n.isNote() }
@@ -187,6 +189,7 @@ type Editor struct {
 	nudgeKey     string
 	index        map[string]int
 	drag         map[string]Point
+	textLayouts  canvasTextLayouts
 	OnChange     func()
 	dirty        bool
 	saveError    string
@@ -208,6 +211,10 @@ func newEditor(p Project, assets []Asset, trash []Trash) *Editor {
 	return e
 }
 func (e *Editor) reindex() {
+	e.rebuildNodeIndex()
+	e.textLayouts.reindexed = true
+}
+func (e *Editor) rebuildNodeIndex() {
 	e.index = make(map[string]int, len(e.Project.Graph.Nodes))
 	for i, n := range e.Project.Graph.Nodes {
 		e.index[n.ID] = i
@@ -448,11 +455,16 @@ func (e *Editor) apply(c command, forward bool) {
 				e.addTrash(Trash{uuid(), e.Project.ID, n, edges, ids, n.Asset, timestamp()})
 				e.Project.Graph.Nodes = slices.DeleteFunc(e.Project.Graph.Nodes, func(n Node) bool { return n.ID == from.ID })
 				delete(e.Selection, from.ID)
-				e.reindex()
+				delete(e.textLayouts.nodes, from.ID)
+				delete(e.textLayouts.pending, from.ID)
+				e.rebuildNodeIndex()
 			}
 		} else if cur := e.Node(to.ID); cur != nil {
 			if from != nil {
 				mergeNode(cur, *from, *to)
+				if cur.isText() && (from.Config.Text != to.Config.Text || from.TextSize != to.TextSize) {
+					e.invalidateCanvasTextBounds(cur.ID)
+				}
 			}
 		} else {
 			restored := *to
@@ -467,7 +479,10 @@ func (e *Editor) apply(c command, forward bool) {
 				}
 			}
 			e.Project.Graph.Nodes = append(e.Project.Graph.Nodes, restored)
-			e.reindex()
+			e.rebuildNodeIndex()
+			if restored.isText() {
+				e.invalidateCanvasTextBounds(restored.ID)
+			}
 		}
 	}
 	remove, add := c.RemovedEdges, c.AddedEdges

@@ -120,7 +120,9 @@ func (f Font) native() core.Font {
 
 func ShapeText(text string, font Font, wrap float32) *TextLayout {
 	var drawing core.Drawing
-	return shapeText(text, font, wrap, drawing.TextMetrics)
+	// Without a platform text engine NSGo measures by rune count. Use
+	// that exact advance, including its default font size and rounding.
+	return shapeTextWithRuneAdvance(text, font, wrap, drawing.TextMetrics, drawing.TextMetrics("x", font.native()).Width)
 }
 
 func (c *Context) ShapeText(text string, font Font, wrap float32) *TextLayout {
@@ -136,6 +138,10 @@ func (l *TextLayout) Size() (float32, float32) {
 }
 
 func shapeText(text string, font Font, wrap float32, measure func(string, core.Font) core.TextMetrics) *TextLayout {
+	return shapeTextWithRuneAdvance(text, font, wrap, measure, 0)
+}
+
+func shapeTextWithRuneAdvance(text string, font Font, wrap float32, measure func(string, core.Font) core.TextMetrics, runeAdvance float32) *TextLayout {
 	layout := &TextLayout{font: font.native(), advance: font.Size * font.LineHeight}
 	if layout.advance <= 0 {
 		layout.advance = measure("", layout.font).LineHeight
@@ -148,7 +154,7 @@ func shapeText(text string, font Font, wrap float32, measure func(string, core.F
 			layout.addLine(line, width)
 			continue
 		}
-		layout.wrapLine(line, wrap, &seg, measureWidth)
+		layout.wrapLine(line, wrap, &seg, measureWidth, runeAdvance)
 	}
 	return layout
 }
@@ -158,12 +164,13 @@ func (l *TextLayout) addLine(line string, width float32) {
 	l.width = max(l.width, width)
 }
 
-func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmenter, width func(string) float32) {
+func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmenter, width func(string) float32, runeAdvance float32) {
 	type boundary struct {
 		offset int
+		runes  int
 		legal  bool
 	}
-	breaks := []boundary{{}}
+	breaks := make([]boundary, 1, len(line)/2+1)
 	words, clusters := seg.LineIterator(), seg.GraphemeIterator()
 	legal := 0
 	for clusters.Next() {
@@ -173,27 +180,45 @@ func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmente
 			part := words.Line()
 			legal = part.OffsetInBytes + part.LengthInBytes
 		}
-		breaks = append(breaks, boundary{end, end == legal})
+		breaks = append(breaks, boundary{end, g.Offset + len(g.Text), end == legal})
+	}
+	// Native shaping can change earlier advances when a grapheme is
+	// appended. Preserve the first overflowing prefix, even if a later
+	// prefix fits again, and reuse exact widths for repeated prefixes.
+	var prefixes map[string]float32
+	if runeAdvance == 0 {
+		prefixes = make(map[string]float32)
 	}
 	for start, last := 0, len(breaks)-1; start < last; {
 		fit, word := start, start
+		var fitWidth, wordWidth float32
 		offset := breaks[start].offset
 		for end := start + 1; end <= last; end++ {
-			if width(line[offset:breaks[end].offset]) > wrap && fit > start {
+			var w float32
+			if runeAdvance != 0 {
+				w = float32(breaks[end].runes-breaks[start].runes) * runeAdvance
+			} else {
+				part := line[offset:breaks[end].offset]
+				var ok bool
+				if w, ok = prefixes[part]; !ok {
+					w = width(part)
+					prefixes[part] = w
+				}
+			}
+			if w > wrap && fit > start {
 				break
 			}
-			fit = end
+			fit, fitWidth = end, w
 			if breaks[end].legal {
-				word = end
+				word, wordWidth = end, w
 			}
 		}
 		// Use the last Unicode line break that fits, or a whole grapheme
 		// when an individual word is wider than the available space.
 		if fit < last && word > start {
-			fit = word
+			fit, fitWidth = word, wordWidth
 		}
-		part := line[offset:breaks[fit].offset]
-		l.addLine(part, width(part))
+		l.addLine(line[offset:breaks[fit].offset], fitWidth)
 		start = fit
 	}
 }

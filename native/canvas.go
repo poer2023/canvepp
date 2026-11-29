@@ -41,7 +41,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 			return
 		}
 		e := a.editor
-		a.syncCanvasTextBounds(c, e)
+		e.syncCanvasTextBounds(c.ShapeText)
 		if a.fitNext && r.W > 0 {
 			e.Fit(float64(r.W), float64(r.H))
 			a.fitNext = false
