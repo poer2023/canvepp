@@ -198,7 +198,6 @@ type desktop struct {
 	generationNotices      generationNoticeTracker
 	textEdit               *canvasTextEdit
 	textPlacing            bool
-	textLayouts            map[string]*ui.TextLayout
 	canvasTimeline         canvasTimeline
 	explorerPreview        *explorerPreview
 	logExhausted           map[string]bool

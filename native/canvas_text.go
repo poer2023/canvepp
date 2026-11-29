@@ -27,6 +27,13 @@ type canvasTextEdit struct {
 	width    float32
 	height   float32
 	shape    func(string, ui.Font, float32) *ui.TextLayout
+	layout   ui.TextLayoutCache
+}
+
+type canvasTextLayouts struct {
+	nodes     map[string]*ui.TextLayoutCache
+	pending   map[string]struct{}
+	reindexed bool
 }
 
 func (a *desktop) toggleCanvasTextTool() {
@@ -53,20 +60,20 @@ func (a *desktop) beginCanvasText(at Point, node *Node) {
 	a.hover, a.draftKey = "", ""
 }
 
-func (a *desktop) canvasTextLayout(value string, shape func(string, ui.Font, float32) *ui.TextLayout) *ui.TextLayout {
-	font := ui.Font{Size: canvasTextPt, LineHeight: canvasTextLeading}
+func (e *Editor) canvasTextLayout(id, value string, wrap, size float32, shape func(string, ui.Font, float32) *ui.TextLayout) *ui.TextLayout {
+	font := ui.Font{Size: size, LineHeight: canvasTextLeading}
 	if shape == nil {
-		return ui.ShapeText(value, font, canvasTextW)
+		return ui.ShapeText(value, font, wrap)
 	}
-	if layout := a.textLayouts[value]; layout != nil {
-		return layout
+	if e.textLayouts.nodes == nil {
+		e.textLayouts.nodes = make(map[string]*ui.TextLayoutCache)
 	}
-	if a.textLayouts == nil || len(a.textLayouts) >= 512 {
-		a.textLayouts = make(map[string]*ui.TextLayout)
+	cache := e.textLayouts.nodes[id]
+	if cache == nil {
+		cache = new(ui.TextLayoutCache)
+		e.textLayouts.nodes[id] = cache
 	}
-	layout := shape(value, font, canvasTextW)
-	a.textLayouts[value] = layout
-	return layout
+	return cache.Layout(value, font, wrap, shape)
 }
 
 func canvasTextSize(layout *ui.TextLayout) Point {
@@ -74,15 +81,36 @@ func canvasTextSize(layout *ui.TextLayout) Point {
 	return Point{math.Ceil(float64(w)) + 2*canvasTextPad, math.Ceil(float64(h)) + 2*canvasTextPad}
 }
 
-func (a *desktop) syncCanvasTextBounds(c *ui.Context, e *Editor) {
+func (e *Editor) invalidateCanvasTextBounds(id string) {
+	if e.textLayouts.pending == nil {
+		e.textLayouts.pending = make(map[string]struct{})
+	}
+	e.textLayouts.pending[id] = struct{}{}
+}
+
+func (e *Editor) syncCanvasTextBounds(shape func(string, ui.Font, float32) *ui.TextLayout) {
 	// Saved canvases can contain dimensions measured by a previous renderer.
 	// Refresh the hit boxes without moving the nodes or adding edit history.
-	for i := range e.Project.Graph.Nodes {
-		n := &e.Project.Graph.Nodes[i]
-		if n.Kind == textNodeKind {
-			n.TextSize = canvasTextSize(a.canvasTextLayout(n.Config.Text, c.ShapeText))
+	cache := &e.textLayouts
+	if cache.reindexed {
+		for id := range cache.nodes {
+			if e.Node(id) == nil {
+				delete(cache.nodes, id)
+			}
+		}
+		for i := range e.Project.Graph.Nodes {
+			if n := &e.Project.Graph.Nodes[i]; n.Kind == textNodeKind {
+				e.invalidateCanvasTextBounds(n.ID)
+			}
+		}
+		cache.reindexed = false
+	}
+	for id := range cache.pending {
+		if n := e.Node(id); n != nil && n.Kind == textNodeKind {
+			n.TextSize = canvasTextSize(e.canvasTextLayout(id, n.Config.Text, canvasTextW, canvasTextPt, shape))
 		}
 	}
+	clear(cache.pending)
 }
 
 func (a *desktop) commitCanvasText() {
@@ -114,7 +142,7 @@ func (a *desktop) commitCanvasText() {
 		name = append(name[:42], '…')
 	}
 	node.Name = string(name)
-	node.TextSize = canvasTextSize(a.canvasTextLayout(edit.value, edit.shape))
+	node.TextSize = canvasTextSize(e.canvasTextLayout(node.ID, edit.value, canvasTextW, canvasTextPt, edit.shape))
 	if edit.id == "" {
 		e.Add([]Node{node}, nil)
 	} else {
@@ -142,7 +170,7 @@ func (a *desktop) canvasTextEditor(c *ui.Context) {
 	changed := edit.width == 0 || edit.measured != edit.value
 	if changed || z != edit.zoom || wrap != edit.wrap {
 		size := canvasTextPt * z
-		layout := c.ShapeText(edit.value, ui.Font{Size: size, LineHeight: canvasTextLeading}, wrap)
+		layout := edit.layout.Layout(edit.value, ui.Font{Size: size, LineHeight: canvasTextLeading}, wrap, c.ShapeText)
 		w, h := layout.Size()
 		edit.width = min(wrap, max(94*z, float32(math.Ceil(float64(w)))+6)) + 2*pad
 		edit.height = max(size*canvasTextLeading, float32(math.Ceil(float64(h)))) + 2*pad + 2
@@ -191,7 +219,7 @@ func (a *desktop) paintCanvasText(p *ui.Painter, n Node, rect ui.Rect, zoom floa
 	if a.textEdit != nil && a.textEdit.id == n.ID && a.textEdit.editor == a.editor {
 		return
 	}
-	layout := a.canvasTextLayout(n.Config.Text, p.ShapeText)
+	layout := a.editor.canvasTextLayout(n.ID, n.Config.Text, canvasTextW, canvasTextPt, p.ShapeText)
 	p.Transform(ui.Scaling(zoom, zoom), rect.X, rect.Y, func() {
 		p.TextLayout(layout, rect.X+canvasTextPad, rect.Y+canvasTextPad, p.Theme().Text)
 	})

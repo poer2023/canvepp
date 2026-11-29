@@ -173,6 +173,7 @@ type Editor struct {
 	undo, redo   []command
 	index        map[string]int
 	drag         map[string]Point
+	textLayouts  canvasTextLayouts
 	OnChange     func()
 	dirty        bool
 	saveError    string
@@ -193,6 +194,10 @@ func newEditor(p Project, assets []Asset, trash []Trash) *Editor {
 	return e
 }
 func (e *Editor) reindex() {
+	e.rebuildNodeIndex()
+	e.textLayouts.reindexed = true
+}
+func (e *Editor) rebuildNodeIndex() {
 	e.index = make(map[string]int, len(e.Project.Graph.Nodes))
 	for i, n := range e.Project.Graph.Nodes {
 		e.index[n.ID] = i
@@ -393,11 +398,16 @@ func (e *Editor) apply(c command, forward bool) {
 				e.Trash = append(e.Trash, Trash{uuid(), e.Project.ID, n, edges, ids, n.Asset, timestamp()})
 				e.Project.Graph.Nodes = slices.DeleteFunc(e.Project.Graph.Nodes, func(n Node) bool { return n.ID == from.ID })
 				delete(e.Selection, from.ID)
-				e.reindex()
+				delete(e.textLayouts.nodes, from.ID)
+				delete(e.textLayouts.pending, from.ID)
+				e.rebuildNodeIndex()
 			}
 		} else if cur := e.Node(to.ID); cur != nil {
 			if from != nil {
 				mergeNode(cur, *from, *to)
+				if cur.Kind == textNodeKind && (from.Config.Text != to.Config.Text || from.TextSize != to.TextSize) {
+					e.invalidateCanvasTextBounds(cur.ID)
+				}
 			}
 		} else {
 			restored := *to
@@ -412,7 +422,10 @@ func (e *Editor) apply(c command, forward bool) {
 				}
 			}
 			e.Project.Graph.Nodes = append(e.Project.Graph.Nodes, restored)
-			e.reindex()
+			e.rebuildNodeIndex()
+			if restored.Kind == textNodeKind {
+				e.invalidateCanvasTextBounds(restored.ID)
+			}
 		}
 	}
 	remove, add := c.RemovedEdges, c.AddedEdges
