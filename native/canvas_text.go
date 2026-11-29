@@ -8,7 +8,6 @@ import (
 )
 
 const (
-	textNodeKind      = "text"
 	canvasTextW       = 272
 	canvasTextPt      = 21
 	canvasTextPad     = 7
@@ -79,7 +78,7 @@ func (a *desktop) syncCanvasTextBounds(c *ui.Context, e *Editor) {
 	// Refresh the hit boxes without moving the nodes or adding edit history.
 	for i := range e.Project.Graph.Nodes {
 		n := &e.Project.Graph.Nodes[i]
-		if n.Kind == textNodeKind {
+		if n.isText() {
 			n.TextSize = canvasTextSize(a.canvasTextLayout(n.Config.Text, c.ShapeText))
 		}
 	}

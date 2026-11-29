@@ -204,7 +204,7 @@ func (a *desktop) galleryCard(c *ui.Context, item libraryEntry) {
 		if item.asset != nil && item.asset.Name != "" {
 			details = item.asset.Name + " · " + a.editors[item.projectID].Project.Name
 		}
-		textItem := item.trash != nil && item.trash.Node.Kind == textNodeKind
+		textItem := item.trash != nil && item.trash.Node.isText()
 		kind := "图片"
 		if textItem {
 			kind = "文字"

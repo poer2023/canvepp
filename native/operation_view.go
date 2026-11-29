@@ -203,14 +203,14 @@ func operationIcon(o Operation) string {
 // resurrect a card or redirect by an ambiguous display name.
 type operationTarget struct {
 	id, name, trashID, assetID string
-	kind                       string
+	text                       bool
 }
 
 func (e *Editor) operationTargets(o Operation) []operationTarget {
 	var targets []operationTarget
 	for _, id := range o.Nodes {
 		if n := e.Node(id); n != nil {
-			targets = append(targets, operationTarget{id: id, name: n.Name, assetID: n.Asset, kind: n.Kind})
+			targets = append(targets, operationTarget{id: id, name: n.Name, assetID: n.Asset, text: n.isText()})
 			continue
 		}
 		if e.Purged[id] {
@@ -219,7 +219,7 @@ func (e *Editor) operationTargets(o Operation) []operationTarget {
 		for i := len(e.Trash) - 1; i >= 0; i-- {
 			tr := &e.Trash[i]
 			if tr.Node.ID == id {
-				targets = append(targets, operationTarget{id: id, name: tr.Node.Name, trashID: tr.ID, assetID: tr.Display, kind: tr.Node.Kind})
+				targets = append(targets, operationTarget{id: id, name: tr.Node.Name, trashID: tr.ID, assetID: tr.Display, text: tr.Node.isText()})
 				break
 			}
 		}
@@ -260,7 +260,7 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 	if len(targets) > 0 {
 		subject = targets[0].name
 		kind := "图片"
-		if targets[0].kind == textNodeKind {
+		if targets[0].text {
 			kind = "文字"
 		}
 		tip = "定位" + kind + " · " + subject
@@ -278,7 +278,7 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 		icon := operationIcon(o)
 		drawn := false
 		if len(targets) == 1 {
-			if targets[0].kind == textNodeKind {
+			if targets[0].text {
 				icon = "type"
 			}
 			if asset, ok := e.Assets[targets[0].assetID]; ok {

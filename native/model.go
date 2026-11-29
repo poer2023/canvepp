@@ -31,6 +31,13 @@ type Config struct {
 	Note            string `json:"note,omitempty"`
 	CreationStarted bool   `json:"creationStarted,omitempty"`
 }
+
+const (
+	imageNodeKind = "image"
+	textNodeKind  = "text"
+	noteNodeKind  = "note"
+)
+
 type Node struct {
 	PositionLocked bool            `json:"positionLocked,omitempty"`
 	Adobe          *adobePlacement `json:"adobeLayer,omitempty"`
@@ -46,6 +53,12 @@ type Node struct {
 	Asset          string          `json:"selectedAssetVersionId,omitempty"`
 	Stale          bool            `json:"stale"`
 }
+
+func (n Node) isImage() bool   { return n.Kind == imageNodeKind }
+func (n Node) isText() bool    { return n.Kind == textNodeKind }
+func (n Node) isNote() bool    { return n.Kind == noteNodeKind }
+func (n Node) holdsText() bool { return n.isText() || n.isNote() }
+
 type Edge struct {
 	ID         string `json:"id"`
 	Source     string `json:"sourceNodeId"`
@@ -131,7 +144,7 @@ func uuid() string {
 func timestamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 func defaults() Params  { return Params{Size: "1024x1024", Quality: "high", N: 1} }
 func newNode(project string, at Point) Node {
-	return Node{ID: uuid(), ProjectID: project, Kind: "image", Name: "新建图片", Position: at, ConfigVersion: 1, Config: Config{Params: defaults()}}
+	return Node{ID: uuid(), ProjectID: project, Kind: imageNodeKind, Name: "新建图片", Position: at, ConfigVersion: 1, Config: Config{Params: defaults()}}
 }
 func cloneGraph(g Graph) Graph {
 	g.Nodes = slices.Clone(g.Nodes)
@@ -139,7 +152,7 @@ func cloneGraph(g Graph) Graph {
 	return g
 }
 func nodeRect(n Node, assets map[string]Asset) Rect {
-	if n.Kind == textNodeKind {
+	if n.isText() {
 		return Rect{n.Position.X, n.Position.Y, max(36, n.TextSize.X), max(34, n.TextSize.Y)}
 	}
 	if layer := n.Adobe; layer != nil && layer.W > 0 && layer.H > 0 {
@@ -266,27 +279,53 @@ func (e *Editor) Selected() []Node {
 }
 
 func (e *Editor) selectedImages() []Node {
-	return slices.DeleteFunc(e.Selected(), func(n Node) bool { return n.Kind == textNodeKind })
+	return slices.DeleteFunc(e.Selected(), func(n Node) bool { return !n.isImage() })
 }
 
 func (p *Project) imageNodeCount() int {
 	count := 0
 	for _, n := range p.Graph.Nodes {
-		if n.Kind != textNodeKind {
+		if n.isImage() {
 			count++
 		}
 	}
 	return count
 }
 
-func nodeQuantity(count, textCount int) string {
+type nodeCounts struct {
+	total, images, texts, notes int
+}
+
+func (c *nodeCounts) add(n Node) {
+	c.total++
 	switch {
-	case textCount == 0:
-		return fmt.Sprintf("%d 张图片", count)
-	case textCount == count:
-		return fmt.Sprintf("%d 段文字", count)
+	case n.isImage():
+		c.images++
+	case n.isText():
+		c.texts++
+	case n.isNote():
+		c.notes++
+	}
+}
+
+func countNodes(nodes []Node) nodeCounts {
+	var counts nodeCounts
+	for _, n := range nodes {
+		counts.add(n)
+	}
+	return counts
+}
+
+func nodeQuantity(counts nodeCounts) string {
+	switch {
+	case counts.images == counts.total:
+		return fmt.Sprintf("%d 张图片", counts.total)
+	case counts.texts == counts.total:
+		return fmt.Sprintf("%d 段文字", counts.total)
+	case counts.notes == counts.total:
+		return fmt.Sprintf("%d 张便签", counts.total)
 	default:
-		return fmt.Sprintf("%d 项内容", count)
+		return fmt.Sprintf("%d 项内容", counts.total)
 	}
 }
 func (e *Editor) changed() {
@@ -492,7 +531,7 @@ func (e *Editor) Edit(n Node) {
 	}
 	before := *old
 	label := "修改图片"
-	if n.Kind == textNodeKind {
+	if n.isText() {
 		label = "修改文字"
 	}
 	e.Do(command{Label: label, Nodes: []nodeDelta{{&before, &n}}})

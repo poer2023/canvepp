@@ -22,7 +22,7 @@ func (a *desktop) copySelection() {
 	}
 	graph := encode(clip)
 	text := cardPrefix + string(graph)
-	singleText := len(clip.Nodes) == 1 && clip.Nodes[0].Kind == textNodeKind
+	singleText := len(clip.Nodes) == 1 && clip.Nodes[0].isText()
 	if singleText {
 		text = clip.Nodes[0].Config.Text
 	}

@@ -140,8 +140,8 @@ func (a *desktop) deleteSessionDialog(c *ui.Context) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .30))
 		toolSurface(c, panel, 8).Width(320).Padding(16).Gap(12).Label("删除画布")
 		ui.Text(c, "删除画布「"+e.Project.Name+"」？").MaxLines(3).FontSize(16).FontWeight(500)
-		count := len(e.Project.Graph.Nodes)
-		ui.Text(c, "画布及其中的 "+nodeQuantity(count, count-e.Project.imageNodeCount())+"将移入回收站，可一起恢复。").FontSize(12).TextColor(c.Theme().TextMuted)
+		counts := countNodes(e.Project.Graph.Nodes)
+		ui.Text(c, "画布及其中的 "+nodeQuantity(counts)+"将移入回收站，可一起恢复。").FontSize(12).TextColor(c.Theme().TextMuted)
 		ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
 			iconButton(c, "close", "取消删除画布", func() { a.deleteSessionOpen = false })
 			iconButton(c, "trash", "确认删除画布", func() { a.archiveSession(e, true); a.deleteSessionOpen = false }).TextColor(c.Theme().Danger)

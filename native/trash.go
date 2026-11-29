@@ -112,7 +112,7 @@ func (s *Store) PurgeCard(project, nodeID string) (purgeResult, error) {
 			rows.Close()
 			return result, err
 		}
-		if id == nodeID && tr.Node.Kind == textNodeKind {
+		if id == nodeID && tr.Node.isText() {
 			isText = true
 		}
 		refs := append(slices.Clone(tr.Assets), tr.Node.Asset, tr.Display)
