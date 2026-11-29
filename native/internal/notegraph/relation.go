@@ -99,7 +99,7 @@ func ExtractRelationRefs(doc notedoc.Doc) []RelationRef {
 		}
 	}
 
-	plain := doc.PlainText()
+	plain := relationText(doc)
 	for _, match := range wikiPattern.FindAllStringSubmatchIndex(plain, -1) {
 		raw := plain[match[2]:match[3]]
 		// The original 64-character limit is in UTF-16 code units.
@@ -374,4 +374,19 @@ func BuildRelationGraphConnectedSet(graph RelationGraph, hoverID string) map[str
 		}
 	}
 	return connected
+}
+
+// relationText is the note's text without image captions, which are not
+// part of the prose a reader links from.
+func relationText(doc notedoc.Doc) string {
+	var text strings.Builder
+	for i, block := range doc.Blocks {
+		if i > 0 {
+			text.WriteByte('\n')
+		}
+		if block.Kind != notedoc.Image {
+			text.WriteString(block.PlainText())
+		}
+	}
+	return text.String()
 }

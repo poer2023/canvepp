@@ -115,6 +115,9 @@ func (note Note) DisplayTitle() string {
 		return title
 	}
 	for _, block := range note.Doc.Blocks {
+		if block.Kind == notedoc.Image {
+			continue
+		}
 		if title := strings.TrimSpace(block.PlainText()); title != "" {
 			return title
 		}
