@@ -1,0 +1,20 @@
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkCanvasNoteSkinPaint300/fixed         	     776	   1495106 ns/op	         1.158 paintCPU_p95_ms	 4786779 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/fixed         	     812	   1471368 ns/op	         1.158 paintCPU_p95_ms	 4786756 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/fixed         	     835	   1469782 ns/op	         1.179 paintCPU_p95_ms	 4786752 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/pan           	     771	   1517749 ns/op	         1.152 paintCPU_p95_ms	 4786778 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/pan           	     853	   1485042 ns/op	         1.193 paintCPU_p95_ms	 4786762 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/pan           	     842	   1432940 ns/op	         1.122 paintCPU_p95_ms	 4786752 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/zoom          	     763	   1529311 ns/op	         1.139 paintCPU_p95_ms	 4786780 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/zoom          	     825	   1445090 ns/op	         1.135 paintCPU_p95_ms	 4786754 B/op	     619 allocs/op
+BenchmarkCanvasNoteSkinPaint300/zoom          	     822	   1434067 ns/op	         1.134 paintCPU_p95_ms	 4786755 B/op	     619 allocs/op
+BenchmarkCanvasNotePaint300                   	     274	   4381680 ns/op	         1.948 paintCPU_p95_ms	13343473 B/op	     700 allocs/op
+BenchmarkCanvasNotePaint300                   	     272	   4359238 ns/op	         1.943 paintCPU_p95_ms	13343392 B/op	     699 allocs/op
+BenchmarkCanvasNotePaint300                   	     278	   4421000 ns/op	         2.092 paintCPU_p95_ms	13343392 B/op	     699 allocs/op
+PASS
+ok  	canvepp/native	15.185s
