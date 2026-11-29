@@ -188,6 +188,8 @@ func operationIcon(o Operation) string {
 		return "grip"
 	case "edit-text":
 		return "type"
+	case "edit-note", "note-color":
+		return "sticky-note"
 	case "edit", "rename":
 		return "edit"
 	case "copy", "paste":
@@ -203,14 +205,25 @@ func operationIcon(o Operation) string {
 // resurrect a card or redirect by an ambiguous display name.
 type operationTarget struct {
 	id, name, trashID, assetID string
-	text                       bool
+	kind                       string
+}
+
+func operationNodeKind(n Node) string {
+	switch {
+	case n.isNote():
+		return "便签"
+	case n.isText():
+		return "文字"
+	default:
+		return "图片"
+	}
 }
 
 func (e *Editor) operationTargets(o Operation) []operationTarget {
 	var targets []operationTarget
 	for _, id := range o.Nodes {
 		if n := e.Node(id); n != nil {
-			targets = append(targets, operationTarget{id: id, name: n.Name, assetID: n.Asset, text: n.isText()})
+			targets = append(targets, operationTarget{id: id, name: n.Name, assetID: n.Asset, kind: operationNodeKind(*n)})
 			continue
 		}
 		if e.Purged[id] {
@@ -219,7 +232,7 @@ func (e *Editor) operationTargets(o Operation) []operationTarget {
 		for i := len(e.Trash) - 1; i >= 0; i-- {
 			tr := &e.Trash[i]
 			if tr.Node.ID == id {
-				targets = append(targets, operationTarget{id: id, name: tr.Node.Name, trashID: tr.ID, assetID: tr.Display, text: tr.Node.isText()})
+				targets = append(targets, operationTarget{id: id, name: tr.Node.Name, trashID: tr.ID, assetID: tr.Display, kind: operationNodeKind(tr.Node)})
 				break
 			}
 		}
@@ -259,11 +272,7 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 	subject, tip := "", ""
 	if len(targets) > 0 {
 		subject = targets[0].name
-		kind := "图片"
-		if targets[0].text {
-			kind = "文字"
-		}
-		tip = "定位" + kind + " · " + subject
+		tip = "定位" + targets[0].kind + " · " + subject
 		if targets[0].trashID != "" {
 			tip = "定位到回收站 · " + subject
 		}
@@ -272,14 +281,17 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 			tip = "选择要定位的内容"
 		}
 	} else if len(o.Nodes) > 0 && e.Purged[o.Nodes[0]] {
-		subject = "图片已永久删除"
+		subject = "内容已永久删除"
 	}
 	body := func() {
 		icon := operationIcon(o)
 		drawn := false
 		if len(targets) == 1 {
-			if targets[0].text {
+			switch targets[0].kind {
+			case "文字":
 				icon = "type"
+			case "便签":
+				icon = "sticky-note"
 			}
 			if asset, ok := e.Assets[targets[0].assetID]; ok {
 				a.imageThumbnail(c, asset, 28, 0, windowHeight)
@@ -329,7 +341,7 @@ func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {
 			if target.trashID != "" {
 				where = "回收站"
 			}
-			b := ui.ButtonBase(c.Key(target.id)).Label("定位图片："+target.name).FillWidth().Height(30).Padding(0, 8).Gap(6).Radius(4).AlignItems(ui.Center)
+			b := ui.ButtonBase(c.Key(target.id)).Label("定位"+target.kind+"："+target.name).FillWidth().Height(30).Padding(0, 8).Gap(6).Radius(4).AlignItems(ui.Center)
 			commandHint(c, feedback(c, b, ui.Transparent, c.Theme().Text), where+" · "+target.name).Children(func() {
 				if asset, ok := e.Assets[target.assetID]; ok {
 					a.imageThumbnail(c, asset, 22, 0, windowHeight)

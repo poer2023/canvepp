@@ -305,6 +305,7 @@ func (a *desktop) shortcutSettings(c *ui.Context) {
 			{"新建图片", "⌘ N"}, {"导入图片", "⌘ O"}, {"复制 / 粘贴", "⌘ C / ⌘ V"},
 			{"撤销 / 重做", "⌘ Z / ⇧ ⌘ Z"}, {"全选图片", "⌘ A"}, {"移入回收站", "⌫"},
 			{"打开设置", "⌘ ,"}, {"助手输入条", "⌘ ⇧ Space / 三击空格"},
+			{"便签工具栏（单选便签）", "⇧ Enter"},
 		} {
 			keys := item[1]
 			if runtime.GOOS != "darwin" {

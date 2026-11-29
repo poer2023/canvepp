@@ -12,11 +12,11 @@ import (
 )
 
 const (
-	canvasCorner             = 10
-	canvasInset              = 6
-	canvasToolsInset         = 14
-	windowFooterInset        = canvasInset + canvasToolsInset
-	imageToolbarDismissDelay = 240 * time.Millisecond
+	canvasCorner            = 10
+	canvasInset             = 6
+	canvasToolsInset        = 14
+	windowFooterInset       = canvasInset + canvasToolsInset
+	nodeToolbarDismissDelay = 240 * time.Millisecond
 )
 
 func (a *desktop) canvasView(c *ui.Context) {
@@ -26,6 +26,9 @@ func (a *desktop) canvasView(c *ui.Context) {
 			desc = fmt.Sprintf("%d 个节点", len(a.editor.Project.Graph.Nodes))
 			if n := len(a.editor.Selection); n > 0 {
 				desc += fmt.Sprintf("，已选中 %d 个；Tab 切换选中，方向键微调位置", n)
+				if a.selectedNoteToolbarNode() != nil {
+					desc += "，Shift + Enter 进入便签工具栏"
+				}
 			}
 		}
 		box := ui.Box(c.Key("image-canvas")).Absolute().Fill().Radius(canvasCorner).Clip().Focusable().Bind(&a.canvas).Label("图片画布").Description(desc).HandleInput(a.canvasInput)
@@ -153,9 +156,13 @@ func (a *desktop) canvasView(c *ui.Context) {
 		if len(e.Project.Graph.Nodes) == 0 && !a.panel.Open && a.gesture == "" && !a.textPlacing && a.textEdit == nil && a.notes.active == nil {
 			a.emptyCanvasActions(c, box)
 		}
-		if n := e.Node(a.hover); n != nil && n.isImage() && a.gesture == "" && !a.panelDragging {
+		if n := e.Node(a.hover); n != nil && a.gesture == "" && !a.panelDragging {
 			if r := a.nodeToolbar(*n); r.W > 0 {
-				a.imageHoverToolbar(c, box, n, r)
+				if n.isNote() {
+					a.noteHoverToolbar(c, box, n, r)
+				} else {
+					a.imageHoverToolbar(c, box, n, r)
+				}
 			}
 		} else {
 			a.hoverExitAt = time.Time{}
@@ -230,9 +237,15 @@ func layoutLockButton(c *ui.Context, locked bool, label string, toggle func()) u
 	return choiceIcon(c, icon, label, locked, toggle)
 }
 func (a *desktop) nodeToolbar(n Node) ui.Rect {
+	buttons := 4
+	if n.isNote() && !a.isEditingCanvasNote(a.editor, n.ID) {
+		buttons = canvasNoteToolbarButtons
+	} else if !n.isImage() {
+		return ui.Rect{}
+	}
 	q, v := nodeRect(n, a.editor.Assets), a.editor.View
-	// Four 30 pt buttons, three 4 pt gaps and 5 pt padding on each edge.
-	w, h := float32(142), float32(40)
+	// 30 pt buttons, 4 pt gaps and 5 pt padding on each edge.
+	w, h := float32(30*buttons+4*(buttons-1)+10), float32(40)
 	x := float32((q.X+q.W/2)*v.Zoom+v.X) - w/2
 	y := float32(q.Y*v.Zoom+v.Y) - h - 10
 	if y < 36 {
@@ -268,19 +281,24 @@ func (a *desktop) imageHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r
 			overTools = overTools || button.Hovered() || button.FocusVisible()
 		}
 	})
-	// The strip includes the gap between the image and its toolbar.
+	a.dismissNodeToolbar(c, canvas, bar, n, r, overTools)
+}
+
+func (a *desktop) dismissNodeToolbar(c *ui.Context, canvas, bar ui.Element, n *Node, r ui.Rect, overTools bool) {
+	// The strip includes the gap between the node and its toolbar.
 	p := a.pointer
 	inStrip := p.X >= float64(r.X-4) && p.X <= float64(r.X+r.W+4) &&
 		p.Y >= float64(r.Y-11) && p.Y <= float64(r.Y+r.H+11)
-	overImage := canvas.Hovered() && (inStrip || nodeRect(*n, e.Assets).Contains(e.World(p)))
-	if overTools || overImage {
+	e := a.editor
+	overNode := canvas.Hovered() && (inStrip || nodeRect(*n, e.Assets).Contains(e.World(p)))
+	if overTools || overNode {
 		a.hoverExitAt = time.Time{}
 		return
 	}
 	// A leave and the next enter may reach the surface in different commits.
 	now := c.Now()
 	if a.hoverExitAt.IsZero() {
-		a.hoverExitAt = now.Add(imageToolbarDismissDelay)
+		a.hoverExitAt = now.Add(nodeToolbarDismissDelay)
 	}
 	if remaining := a.hoverExitAt.Sub(now); remaining > 0 {
 		c.After(remaining)
@@ -354,6 +372,9 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 	}
 	switch ev.Kind {
 	case ui.InputKeyDown:
+		if ev.Mods == ui.Shift && ev.Key == ui.KeyEnter && !ev.Repeat && a.focusSelectedNoteToolbar() {
+			return true
+		}
 		if ev.Mods == 0 && !ev.Repeat {
 			switch ev.Key {
 			case ui.KeyN:
@@ -601,7 +622,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 				return false
 			}
 			if hover == "" {
-				if n := e.Node(a.hover); n != nil && n.isImage() && a.nodeToolbar(*n).W > 0 {
+				if n := e.Node(a.hover); n != nil && a.nodeToolbar(*n).W > 0 {
 					// The toolbar owns dismissal while the pointer is between views.
 					return false
 				}

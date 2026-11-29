@@ -228,6 +228,26 @@ func (c *Cache) Layout(doc notedoc.Doc, width float32, style Style, composition 
 // Height is the full content height, including gaps between blocks.
 func (l *Layout) Height() float32 { return l.height }
 
+// CompleteRowsHeight returns the bottom of the last row that fits in limit.
+func (l *Layout) CompleteRowsHeight(limit float32) float32 {
+	i := sort.Search(len(l.blocks), func(i int) bool {
+		b := l.blocks[i]
+		return b.rowY(len(b.rows)) > limit
+	})
+	if i < len(l.blocks) {
+		b := l.blocks[i]
+		rows := sort.Search(len(b.rows), func(j int) bool { return b.rowY(j+1) > limit })
+		if rows > 0 {
+			return b.rowY(rows)
+		}
+	}
+	if i > 0 {
+		b := l.blocks[i-1]
+		return b.rowY(len(b.rows))
+	}
+	return 0
+}
+
 type blockBuilder struct {
 	measure MeasureFunc
 	widths  map[measureKey]float32

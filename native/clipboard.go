@@ -2,15 +2,32 @@ package main
 
 import (
 	"bytes"
-	"canvepp/native/internal/nsdesk"
 	"encoding/json"
 	"errors"
 	"image"
 	"image/png"
 	"strings"
+
+	"canvepp/native/internal/notedoc"
+	"canvepp/native/internal/nsdesk"
 )
 
 const cardPrefix = "CANVEPP_NATIVE_V1\n"
+
+func clipboardCardItem(clip Clipboard) nsdesk.CardClipboard {
+	graph := encode(clip)
+	text := cardPrefix + string(graph)
+	if len(clip.Nodes) == 1 {
+		n := clip.Nodes[0]
+		switch {
+		case n.isNote():
+			text = notedoc.Parse(n.Config.Text).ExportMarkdown()
+		case n.isText():
+			text = n.Config.Text
+		}
+	}
+	return nsdesk.CardClipboard{Text: text, Graph: graph}
+}
 
 func (a *desktop) copySelection() {
 	if a.editor == nil {
@@ -20,21 +37,21 @@ func (a *desktop) copySelection() {
 	if len(clip.Nodes) == 0 {
 		return
 	}
-	graph := encode(clip)
-	text := cardPrefix + string(graph)
-	singleText := len(clip.Nodes) == 1 && clip.Nodes[0].isText()
-	if singleText {
-		text = clip.Nodes[0].Config.Text
-	}
-	item := nsdesk.CardClipboard{Text: text, Graph: graph}
+	item := clipboardCardItem(clip)
 	sequence, err := nsdesk.Clipboard.WriteCards(item, 0)
 	if err != nil {
 		a.message(err.Error())
 		return
 	}
-	if singleText {
-		a.message("已复制文字")
-		return
+	if len(clip.Nodes) == 1 {
+		switch n := clip.Nodes[0]; {
+		case n.isNote():
+			a.message("已复制便签")
+			return
+		case n.isText():
+			a.message("已复制文字")
+			return
+		}
 	}
 	a.message("已复制选中内容")
 	if sequence == 0 || len(clip.Nodes) != 1 {
@@ -72,26 +89,37 @@ func (a *desktop) copySelection() {
 }
 
 func (a *desktop) paste() {
+	a.pasteFromClipboard(nsdesk.Clipboard)
+}
+
+type canvasPasteSource interface {
+	ReadCards() []byte
+	ReadText(func(string))
+	ReadFiles(func([]string))
+	ReadImage(func([]byte, error))
+}
+
+func (a *desktop) pasteFromClipboard(clipboard canvasPasteSource) {
 	if a.editor == nil {
 		return
 	}
 	target := a.editor
 	valid := func() bool { return a.editor == target && !a.closing }
-	if a.pasteCards(nsdesk.Clipboard.ReadCards()) {
+	if a.pasteCards(clipboard.ReadCards()) {
 		return
 	}
-	nsdesk.Clipboard.ReadText(func(text string) {
+	clipboard.ReadText(func(text string) {
 		if !valid() {
 			return
 		}
 		if raw, found := strings.CutPrefix(text, cardPrefix); found && a.pasteCards([]byte(raw)) {
 			return
 		}
-		if text = strings.TrimSpace(text); len(text) <= 8192 && (validPinPage(text) || pinImageURL(text)) {
-			a.importBrowserPin(target, a.center(), browserPin(map[string]string{"text/plain": text}))
+		if pin := strings.TrimSpace(text); len(pin) <= 8192 && (validPinPage(pin) || pinImageURL(pin)) {
+			a.importBrowserPin(target, a.center(), browserPin(map[string]string{"text/plain": pin}))
 			return
 		}
-		nsdesk.Clipboard.ReadFiles(func(paths []string) {
+		clipboard.ReadFiles(func(paths []string) {
 			if !valid() {
 				return
 			}
@@ -99,17 +127,22 @@ func (a *desktop) paste() {
 				a.importFiles(paths, a.center())
 				return
 			}
-			nsdesk.Clipboard.ReadImage(func(raw []byte, err error) {
+			clipboard.ReadImage(func(raw []byte, err error) {
 				if !valid() {
 					return
 				}
 				if len(raw) == 0 {
-					message := "剪贴板中没有可粘贴的图片"
-					if err != nil {
-						message = "无法读取剪贴板图片"
+					switch {
+					case err != nil:
+						a.message("无法读取剪贴板图片")
+					case text != "":
+						a.pasteTextAsNote(text)
+					default:
+						a.message("剪贴板中没有可粘贴的内容")
 					}
-					a.message(message)
-					a.win.Invalidate()
+					if a.win != nil {
+						a.win.Invalidate()
+					}
 					return
 				}
 				at := a.center()
@@ -130,6 +163,27 @@ func (a *desktop) paste() {
 			})
 		})
 	})
+}
+
+func (a *desktop) pasteTextAsNote(text string) {
+	if err := validateNoteBody(text); err != nil {
+		a.message(err.Error())
+		return
+	}
+	e := a.editor
+	if e.Project.DeletedAt != "" {
+		return
+	}
+	at := a.noteInsertionPoint(false)
+	at.X -= defaultNoteWidth / 2
+	at.Y -= defaultNoteHeight / 2
+	n := newNoteNode(e.Project.ID, at, a.notes.color)
+	n.Config.Text = notedoc.FromPlainText(text).Markdown()
+	if err := e.AddNamed([]Node{n}, nil, "粘贴"); err != nil {
+		a.message(err.Error())
+		return
+	}
+	a.draftKey = ""
 }
 
 func (a *desktop) pasteCards(raw []byte) bool {

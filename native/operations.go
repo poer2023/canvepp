@@ -36,7 +36,7 @@ func (o Operation) significant() bool {
 		}
 	}
 	switch action {
-	case "create", "import", "paste", "restore", "generate", "generation", "trash", "purge", "connect", "disconnect", "version", "edit-text":
+	case "create", "import", "paste", "restore", "generate", "generation", "trash", "purge", "connect", "disconnect", "version", "edit-text", "edit-note", "note-color":
 		return true
 	case "edit":
 		return strings.Contains(o.Text, "采用版本")
@@ -79,6 +79,19 @@ func (e *Editor) recordCommand(c command, prefix string) {
 			return
 		}
 		action, title = "edit-text", "编辑了文字"
+	case "修改便签":
+		if len(c.Nodes) != 1 || c.Nodes[0].Before == nil || c.Nodes[0].After == nil {
+			return
+		}
+		before, after := c.Nodes[0].Before, c.Nodes[0].After
+		switch {
+		case before.Config.Text != after.Config.Text:
+			action, title = "edit-note", "编辑了便签"
+		case before.NoteColor != after.NoteColor:
+			action, title = "note-color", "修改了便签颜色"
+		default:
+			return
+		}
 	default:
 		switch {
 		case len(c.RemovedEdges) > 0 || len(c.AddedEdges) > 0:

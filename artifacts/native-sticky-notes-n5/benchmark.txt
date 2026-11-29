@@ -1,0 +1,11 @@
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkCanvasNotePaint300-10    	     152	   7909749 ns/op	         3.975 paintCPU_p95_ms	26902085 B/op	     809 allocs/op
+BenchmarkCanvasNotePaint300-10    	     187	   6672924 ns/op	         3.686 paintCPU_p95_ms	26900898 B/op	     806 allocs/op
+BenchmarkCanvasNotePaint300-10    	     181	   6589558 ns/op	         3.711 paintCPU_p95_ms	26900831 B/op	     805 allocs/op
+PASS
+ok  	canvepp/native	3.754s

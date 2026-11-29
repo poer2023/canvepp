@@ -9,7 +9,19 @@ import (
 	ui "canvepp/native/internal/nsview"
 )
 
-const canvasNotePadding = 12
+const (
+	canvasNotePadding     = 12
+	canvasNoteOverflowGap = 4
+)
+
+func canvasNoteBodyHeight(layout *noteview.Layout, height, zoom float32) float32 {
+	if layout.Height() <= height {
+		return height
+	}
+	// The rule is one screen point thick. Reserve space for it and the gap
+	// before looking for the last complete line in layout coordinates.
+	return layout.CompleteRowsHeight(height - canvasNoteOverflowGap - 1/zoom)
+}
 
 type canvasNoteLayout struct {
 	body       string
@@ -105,16 +117,18 @@ func (e *Editor) paintCanvasNote(p *ui.Painter, n Node, rect, viewport ui.Rect, 
 	// Read the width before projecting it so small changes in zoom cannot
 	// perturb the cached layout key through floating-point rounding.
 	layout := entry.bodyLayout(width-2*canvasNotePadding, style, p.TextWidth)
-	if layout.Height()*zoom > content.H {
+	limit := content.H / zoom
+	bodyHeight := canvasNoteBodyHeight(layout, limit, zoom)
+	if layout.Height() > limit {
 		lineHeight := min(float32(1), content.H)
-		content.H -= lineHeight
-		p.Fill(ui.Rect{X: content.X, Y: content.Y + content.H, W: content.W, H: lineHeight}, background.Mix(style.Colors.Text, .5), 0)
+		p.Fill(ui.Rect{X: content.X, Y: content.Y + content.H - lineHeight, W: content.W, H: lineHeight}, background.Mix(style.Colors.Text, .5), 0)
+		content.H = bodyHeight * zoom
 	}
 	visibleBottom = min(visibleBottom, content.Y+content.H)
 	if visibleTop >= visibleBottom {
 		return
 	}
-	rows := noteview.RowRange{Top: (visibleTop - content.Y) / zoom, Bottom: (visibleBottom - content.Y) / zoom}
+	rows := noteview.RowRange{Top: (visibleTop - content.Y) / zoom, Bottom: min(bodyHeight, (visibleBottom-content.Y)/zoom)}
 	p.ClipScale(content, zoom, func() {
 		layout.Paint(p, ui.Point{}, noteview.PaintOptions{VisibleRows: &rows, TextRuns: &entry.runs})
 	})

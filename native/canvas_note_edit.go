@@ -25,6 +25,8 @@ type canvasNoteEditing struct {
 	pixelRatio float32
 	pointer    bool
 	post       func(func())
+
+	toolbarFocus string
 }
 
 type canvasNoteEdit struct {
@@ -500,7 +502,7 @@ func (a *desktop) toggleCanvasNoteTask(n Node, point Point) bool {
 	}
 	entry := a.editor.canvasNoteLayout(n)
 	layout := entry.bodyLayout(width, style, state.measure)
-	if layout.Height() > height && y >= height-1/float32(a.editor.View.Zoom) {
+	if y >= canvasNoteBodyHeight(layout, height, float32(a.editor.View.Zoom)) {
 		return false
 	}
 	block, hit := layout.TaskAt(ui.Point{X: x, Y: y})

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -163,6 +164,45 @@ func TestCanvasNotePaintColdZoomDegradation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCanvasNotePaintOverflowKeepsCompleteRowsAboveRule(t *testing.T) {
+	p := makeCanvasNoteFixture(1, 1, 216, 102)
+	p.Graph.View = Viewport{Zoom: 1}
+	p.Graph.Nodes[0].Config.Text = "# TITLE\nFIRST\n- [x] HIDDEN_TASK\nNEXT"
+	a := &desktop{editor: newEditor(p, nil, nil), frameTimes: make([]int64, 64)}
+	app, _ := startCanvasNoteFixture(t, a, ui.LightTheme(), 1000, 680, 2)
+	var drawing *nsgotest.View
+	for _, child := range app.Find("label:Canvas notes").Children {
+		if child.Drawing != nil {
+			drawing = child
+			break
+		}
+	}
+	if drawing == nil {
+		t.Fatal("note did not emit drawing commands")
+	}
+	var text []string
+	rule := false
+	for _, op := range drawing.Ops {
+		if op.Kind.String() == "DrawFillText" {
+			text = append(text, op.Text)
+		}
+		if op.Kind.String() == "DrawRoundRect" && op.X == 36 && op.Y == 113 && op.W == 192 && op.H == 1 {
+			rule = true
+		}
+	}
+	if !rule || !slices.Equal(text, []string{"TITLE", "FIRST"}) {
+		t.Fatalf("overflow drew rule=%v and rows %v", rule, text)
+	}
+	n := p.Graph.Nodes[0]
+	layout := a.editor.noteLayouts[n.ID].layout
+	_, style := canvasNoteStyle(ui.LightTheme(), n.NoteColor)
+	contentHeight := float32(n.NoteSize.Y) - 2*canvasNotePadding
+	rowBottom := style.Body.LineHeight*(style.HeadingSizes[0]+style.Body.Size) + style.BlockGap
+	if got := canvasNoteBodyHeight(layout, contentHeight, 1); math.Abs(float64(got-rowBottom)) > .01 || contentHeight-got < canvasNoteOverflowGap+1 {
+		t.Fatalf("last row ends at %g, want %g with separation from the rule", got, rowBottom)
 	}
 }
 
