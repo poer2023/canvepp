@@ -362,6 +362,7 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 	}
 	background, style := canvasNoteStyle(c.Theme(), item.Color)
 	box := ui.Box(c.Key("note-body-size")).Grow(1).MinHeight(0).FillWidth().Clip().Radius(6).Background(background)
+	a.applyNoteSkin(c, box, item.Note, item.Color)
 	const pad float32 = canvasNotePadding
 	size := box.Bounds()
 	box.Children(func() {

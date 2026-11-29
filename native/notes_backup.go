@@ -39,11 +39,11 @@ func copyNoteAsset(source, dest, sha, file string) (string, error) {
 	return copyLibraryFile(source, dest, filepath.Join(noteAssetsDir, file), sha, maxImageBytes)
 }
 
-// Merging a pre-global library uses a private SQLite copy. The source can be
+// Merging an older library uses a private SQLite copy. The source can be
 // a read-only backup or an earlier app's working library.
 func normalizeLibraryNotes(db *sql.DB) (*sql.DB, func(), error) {
-	var exists int
-	if err := db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='notes'").Scan(&exists); err != nil || exists != 0 {
+	var columns int
+	if err := db.QueryRow(noteSkinColumnQuery).Scan(&columns); err != nil || columns != 0 {
 		return db, func() {}, err
 	}
 	dir, err := os.MkdirTemp("", "canvepp-note-migration-")

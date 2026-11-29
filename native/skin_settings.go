@@ -68,6 +68,9 @@ func (a *desktop) saveSkinPreferences(prefs skinPreferences) error {
 		}
 	}
 	a.skinPreferences = prefs
+	for id := range a.noteWindows.open {
+		a.invalidateNoteWindow(id)
+	}
 	if a.win != nil {
 		a.win.Invalidate()
 	}

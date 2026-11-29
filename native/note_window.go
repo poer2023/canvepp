@@ -276,7 +276,7 @@ func (a *desktop) placeFloatingNote(w *floatingNote, body, title string) bool {
 	if body == "" && title == "" {
 		return false
 	}
-	note := newNote(edit.node.noteIdentity(), NoteContent{Color: edit.node.NoteColor, Title: title})
+	note := newNote(edit.node.noteIdentity(), NoteContent{Color: edit.node.NoteColor, Title: title, SkinOverride: edit.note.SkinOverride})
 	if edit.tools.provisional {
 		note = edit.note
 	} else if err := a.store.createNoteWithID(note); err != nil {

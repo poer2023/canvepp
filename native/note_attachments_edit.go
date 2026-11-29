@@ -171,7 +171,7 @@ func (a *desktop) insertNoteAttachments(edit *noteEditSession, mode noteAttachme
 	// canvas until there is a document change.
 	s, id, note := a.store, edit.node.noteIdentity(), edit.note
 	if note.ID == "" {
-		note = newNote(id, NoteContent{Color: edit.node.NoteColor})
+		note = newNote(id, NoteContent{Color: edit.node.NoteColor, SkinOverride: edit.note.SkinOverride})
 		if err := s.createNoteWithID(note); err != nil {
 			edit.tools.busy = false
 			a.noteToolError(edit, "附件未插入", err)
@@ -237,5 +237,5 @@ func (a *desktop) discardUnplacedNote(edit *noteEditSession) {
 	if err != nil {
 		a.noteToolError(edit, "空便签未清除", err)
 	}
-	edit.note, edit.node.NoteID, edit.tools.provisional = Note{}, "", false
+	edit.note, edit.node.NoteID, edit.tools.provisional = Note{SkinOverride: edit.note.SkinOverride}, "", false
 }

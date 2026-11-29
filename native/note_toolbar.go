@@ -58,7 +58,6 @@ var noteBlockChoices = [...]struct {
 }
 
 var noteHighlightLabels = [...]string{"清除底色", "黄色", "玫瑰", "薄荷", "天蓝", "薰衣草", "灰色"}
-var noteColorLabels = [...]string{"奶黄", "玫瑰", "薄荷", "天蓝", "薰衣草", "沙色", "石墨"}
 
 var (
 	// Lucide type and heading levels.
@@ -341,17 +340,14 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 			})
 		case noteColorPanel:
 			panel.Label("便签颜色")
-			var fills [len(noteColors)]ui.Color
-			selected := 0
-			for i, swatch := range noteColors {
-				fill, _ := notePalette(swatch.Name, c.Theme().Dark)
-				fills[i] = ui.Hex(fill)
-				if edit.node.NoteColor == swatch.Name {
-					selected = i
-				}
-			}
-			noteSwatchPanel(c, surface, noteColorLabels[:], fills[:], selected, func(i int) {
-				execute(func() { color(noteColors[i].Name) })
+			a.noteEditorAppearance(c, panel, surface, edit, func(choice noteAppearanceChoice) {
+				execute(func() {
+					if choice.skin {
+						a.setNoteSessionSkin(edit, choice.id)
+					} else {
+						color(choice.id)
+					}
+				})
 			})
 		}
 	})

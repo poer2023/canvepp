@@ -31,6 +31,7 @@ type canvasNoteEditing struct {
 	pointer    bool
 	post       func(func())
 
+	skinTiles    noteSkinTiles
 	toolbarFocus string
 	highlight    notedoc.Highlight
 	images       *noteImages
@@ -225,7 +226,11 @@ func (a *desktop) noteSessionChanged(edit *noteEditSession, body string) {
 		if body == "" {
 			return
 		}
-		if err := edit.canvas.Add([]Node{edit.node}, nil); err != nil {
+		var contents map[string]NoteContent
+		if edit.note.ID == "" && edit.note.SkinOverride != "" {
+			contents = map[string]NoteContent{edit.node.ID: {Color: edit.node.NoteColor, SkinOverride: edit.note.SkinOverride}}
+		}
+		if err := edit.canvas.addNoteCards([]Node{edit.node}, nil, "新建", true, contents); err != nil {
 			a.message(err.Error())
 			return
 		}

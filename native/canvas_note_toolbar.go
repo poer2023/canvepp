@@ -72,45 +72,39 @@ func (a *desktop) noteHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r 
 }
 
 func (a *desktop) canvasNoteColorMenu(c *ui.Context, n *Node) (ui.Element, bool) {
-	const label = "便签颜色"
 	t := c.Theme()
-	before := noteSwatch(a.editor.resolvedNote(*n).NoteColor).Name
-	selected := before
-	sel := ui.SelectBase(c.Key(label), &selected)
-	if selected != before {
-		a.changeCanvasNoteColor(n, selected)
+	note := Note{ID: n.noteIdentity(), Color: noteSwatch(a.editor.resolvedNote(*n).NoteColor).Name}
+	if a.editor.store != nil {
+		saved, _ := a.editor.store.Note(note.ID)
+		note.SkinOverride = saved.SkinOverride
 	}
-	trigger := sel.Trigger.Label(label).Size(30, 30).Center().Radius(6)
-	feedback(c, trigger, ui.Transparent, t.Text).Children(func() {
-		fill, _ := notePalette(selected, t.Dark)
-		ui.Box(c).Size(16, 16).Radius(8).Background(ui.Hex(fill)).Border(1, t.TextMuted)
-	})
-	open := false
-	sel.Popup(func(panel ui.Element) {
-		open = true
-		a.chromeSurface(c, panel, 7).Label(label+"菜单").Width(126).Padding(4).Margin(4, 0, 0)
-		for i, color := range noteColors {
-			chosen := color.Name == selected
-			name := canvasNoteColorLabels[i]
-			item := sel.Item(color.Name).Role(ui.RoleMenuItemRadio).Label(name).Selected(chosen).
-				FillWidth().Height(28).Padding(0, 8).Gap(7).Radius(5).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-			if item.Highlighted() {
-				item.Background(t.SurfaceHover)
+	return a.noteAppearancePicker(c, note, noteToolSurface{Background: t.Surface, Ink: t.Text, chrome: true}, false,
+		func(color string) { a.changeCanvasNoteColor(n, color) },
+		func(override string) { a.changeCanvasNoteSkin(n, override) })
+}
+
+func (a *desktop) changeCanvasNoteSkin(n *Node, override string) {
+	canvas, card := a.editor, *n
+	if !card.isNote() || card.NoteID == "" || !canvas.visible(card) {
+		return
+	}
+	a.claimNoteEdit(card.NoteID, nil, func(err error) {
+		if err == nil {
+			note, loadErr := a.store.Note(card.NoteID)
+			err = loadErr
+			if err == nil && canvas.Node(card.ID) != nil && note.SkinOverride != override {
+				content := note.Content()
+				content.SkinOverride = override
+				_, err = a.updateGlobalNote(note.ID, note.Revision, content, nil, func(delta NoteDelta) {
+					delta.CardID = card.ID
+					canvas.recordNoteDelta(delta, nil)
+				})
 			}
-			item.TextColor(menuText(c, chosen)).Children(func() {
-				fill, _ := notePalette(color.Name, t.Dark)
-				ui.Box(c).Size(14, 14).Shrink(0).Radius(7).Background(ui.Hex(fill)).Border(1, t.TextMuted)
-				ui.Text(c, name).Grow(1).SingleLine().FontSize(12)
-				if chosen {
-					uiIcon(c, "check", 13)
-				}
-			})
+		}
+		if err != nil {
+			a.message("便签皮肤未保存：" + err.Error())
 		}
 	})
-	if !open {
-		commandHint(c, trigger, label)
-	}
-	return trigger, open
 }
 
 func (a *desktop) changeCanvasNoteColor(n *Node, color string) {
