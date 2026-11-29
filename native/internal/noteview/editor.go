@@ -44,8 +44,12 @@ type EditorOptions struct {
 	OnTab func(backwards bool)
 	// OnEditLink asks the host to supply a destination. Applying "" removes
 	// the link. Apply on the UI thread while the session and selection match.
-	OnEditLink func(current string, apply func(destination string))
-	OnOpenLink func(destination string)
+	OnEditLink  func(current string, apply func(destination string))
+	OnOpenLink  func(destination string)
+	OnOpenImage func(notedoc.ImageAttrs)
+	// OnEscape consumes Escape while the host is transferring focus to a modal.
+	OnEscape  func() bool
+	ImageMenu func(*ui.Menu, notedoc.ImageAttrs)
 	// ReadOnlyReferences lets a permanently locked preview follow references.
 	ReadOnlyReferences bool
 	// OnPasteImage enables clipboard images in addition to text.
@@ -64,12 +68,14 @@ type Editor struct {
 	history        notedoc.History
 	sink           ui.TextSinkHandle
 	focused        bool
+	bodyFocused    bool
 	locked         bool
 	selectionEpoch uint64
 	focusGroup     ui.Element
 	keepFocus      func() bool
 	lastHighlight  notedoc.Highlight
 	resize         *editorImageResize
+	contextImage   notedoc.ImageAttrs
 	layoutResize   int
 	redraw         func()
 	markdown       string
@@ -267,6 +273,7 @@ func (e *Editor) selectCaret(caret Caret, extend bool) {
 }
 
 func (e *Editor) onFocus() {
+	e.bodyFocused = true
 	if !e.focused {
 		e.focused, e.reveal = true, true
 		e.history.BreakGroup()
@@ -280,7 +287,7 @@ func (e *Editor) finish(reason CommitReason) {
 	e.history.BreakGroup()
 	if reason != CommitShortcut || !e.options.KeepEditing {
 		e.selectionEpoch++
-		e.focused, e.marked, e.drag, e.resize, e.hasGoalX = false, "", nil, nil, false
+		e.focused, e.bodyFocused, e.marked, e.drag, e.resize, e.hasGoalX = false, false, "", nil, nil, false
 		if reason != CommitBlur {
 			e.sink.Blur()
 		}

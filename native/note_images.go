@@ -30,7 +30,7 @@ type noteImageEntry struct {
 }
 
 // noteImages is shared by all note hosts. Only the UI thread accesses
-// metadata and cached bitmaps. Each worker holds a single full-sized decode.
+// metadata and cached bitmaps.
 type noteImages struct {
 	entries             map[noteImageKey]noteImageEntry
 	pending             map[noteImageKey]bool
@@ -94,14 +94,7 @@ func (a *desktop) noteImageAtSize(view *noteImageView, id, src string) noteview.
 		if attrs.Src != src {
 			continue
 		}
-		w := view.width
-		if attrs.Align != notedoc.AlignFull {
-			if attrs.Width > 0 {
-				w = min(w, float32(attrs.Width))
-			} else if nearest.Width > 0 {
-				w = min(w, float32(nearest.Width))
-			}
-		}
+		w := noteview.ImageDisplayWidth(attrs, view.width, nearest.Width, nearest.Height)
 		long := w
 		if nearest.Width > 0 {
 			long = max(w, w*float32(nearest.Height)/float32(nearest.Width))
@@ -169,23 +162,31 @@ func (c *noteImages) put(key noteImageKey, content noteview.ImageContent, weight
 }
 
 func decodeNoteImage(store *Store, key noteImageKey) (noteview.ImageContent, int64) {
-	data, err := store.ReadNoteAsset(key.note, key.source)
+	asset, data, err := store.readOwnedNoteAsset(key.note, key.source)
 	if err != nil {
 		return noteview.ImageContent{}, 0
 	}
+	im, err := noteThumbnail(data, asset, key.tier)
+	if err != nil {
+		return noteview.ImageContent{}, 0
+	}
+	bounds := im.Bounds()
+	return noteview.ImageContent{Bitmap: ui.NewBitmap(im), Width: asset.Width, Height: asset.Height}, int64(bounds.Dx()) * int64(bounds.Dy()) * 4
+}
+
+func decodeAndScaleNoteThumbnail(data []byte, _ NoteAsset, tier int) (image.Image, error) {
 	im, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return noteview.ImageContent{}, 0
+		return nil, err
 	}
 	w, h := im.Bounds().Dx(), im.Bounds().Dy()
-	long := max(w, h)
-	if long > key.tier {
-		ratio := float64(key.tier) / float64(long)
+	if long := max(w, h); long > tier {
+		ratio := float64(tier) / float64(long)
 		dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(w)*ratio)), max(1, int(float64(h)*ratio))))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), im, im.Bounds(), draw.Src, nil)
-		im = dst
+		return dst, nil
 	}
-	return noteview.ImageContent{Bitmap: ui.NewBitmap(im), Width: w, Height: h}, int64(im.Bounds().Dx()) * int64(im.Bounds().Dy()) * 4
+	return im, nil
 }
 
 func (a *desktop) prepareNoteImages(c *ui.Context) {

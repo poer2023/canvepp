@@ -250,6 +250,9 @@ type desktop struct {
 	locatedTrashKey    string
 
 	previewOpen        bool
+	notePreview        *noteOriginalImage
+	notePreviewLoading bool
+	notePreviewRedraw  func()
 	previewAsset       Asset
 	scrollPans         bool
 	openedAt           time.Time
@@ -741,6 +744,9 @@ func (a *desktop) exportImage(asset Asset) {
 	}()
 }
 func (a *desktop) preview(asset Asset) {
+	if a.notePreview != nil {
+		a.closeNoteImagePreview()
+	}
 	a.commitCanvasNote()
 	a.previewAsset = asset
 	a.previewOpen = true
@@ -972,6 +978,7 @@ func (a *desktop) recoverRun(r NativeRun) {
 }
 
 func (a *desktop) view(c *ui.Context) {
+	a.notePreviewRedraw = c.Invalidate
 	defer beginHints(c)()
 	a.pixelRatio = c.PixelRatio()
 	if a.images != nil {
@@ -1091,6 +1098,8 @@ func (a *desktop) view(c *ui.Context) {
 	a.deleteSessionDialog(c)
 	if a.previewOpen {
 		a.previewModal(c)
+	} else if a.notePreview != nil {
+		a.closeNoteImagePreview()
 	}
 }
 

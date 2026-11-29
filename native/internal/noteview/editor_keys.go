@@ -56,6 +56,22 @@ func (e *Editor) key(key ui.TextKey, at time.Time, write func(string), windows b
 		default:
 			return false
 		}
+	case ui.Cmd | ui.Alt:
+		var level int
+		switch key.Key {
+		case "0":
+			e.edit(e.state.SetBlockKind(notedoc.Paragraph, 0), notedoc.EditOther, at)
+			return true
+		case "1":
+			level = 1
+		case "2":
+			level = 2
+		case "3":
+			level = 3
+		default:
+			return false
+		}
+		e.edit(e.state.SetBlockKind(notedoc.Heading, level), notedoc.EditOther, at)
 	case ui.Cmd | ui.Shift:
 		switch key.Key {
 		case "h":
@@ -93,7 +109,9 @@ func (e *Editor) key(key ui.TextKey, at time.Time, write func(string), windows b
 		case ui.KeyEnter:
 			e.edit(e.state.Enter(), notedoc.EditOther, at)
 		case ui.KeyEscape:
-			e.finish(CommitEscape)
+			if e.options.OnEscape == nil || !e.options.OnEscape() {
+				e.finish(CommitEscape)
+			}
 		default:
 			return false
 		}

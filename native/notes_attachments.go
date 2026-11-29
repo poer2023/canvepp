@@ -126,21 +126,36 @@ func (s *Store) ImportNoteAsset(noteID string, data []byte) (NoteAsset, error) {
 	return a, nil
 }
 
-// ReadNoteAsset verifies ownership and returns the content-addressed bytes.
-func (s *Store) ReadNoteAsset(noteID, src string) ([]byte, error) {
+// noteAsset resolves a source only through an attachment owned by the note.
+func (s *Store) noteAsset(noteID, src string) (NoteAsset, error) {
 	file, ok := strings.CutPrefix(src, "note-asset:")
 	sha, valid := noteAssetName(file)
 	if !ok || !valid {
-		return nil, errors.New("无效便签图片引用")
+		return NoteAsset{}, errors.New("无效便签图片引用")
 	}
+	var asset NoteAsset
+	err := s.DB.QueryRow(`SELECT a.sha,a.file,a.mime,a.width,a.height,a.bytes,a.created_at
+		FROM note_assets a JOIN note_asset_refs r ON r.sha=a.sha
+		WHERE r.note_id=? AND a.sha=? AND a.file=?`, noteID, sha, file).
+		Scan(&asset.SHA, &asset.File, &asset.Mime, &asset.Width, &asset.Height, &asset.Bytes, &asset.CreatedAt)
+	return asset, err
+}
+
+// ReadNoteAsset verifies ownership and returns the content-addressed bytes.
+func (s *Store) ReadNoteAsset(noteID, src string) ([]byte, error) {
+	_, data, err := s.readOwnedNoteAsset(noteID, src)
+	return data, err
+}
+
+func (s *Store) readOwnedNoteAsset(noteID, src string) (NoteAsset, []byte, error) {
 	s.writes.Lock()
 	defer s.writes.Unlock()
-	var exists int
-	if err := s.DB.QueryRow(`SELECT 1 FROM note_assets a JOIN note_asset_refs r ON r.sha=a.sha
-		WHERE r.note_id=? AND a.sha=? AND a.file=?`, noteID, sha, file).Scan(&exists); err != nil {
-		return nil, err
+	asset, err := s.noteAsset(noteID, src)
+	if err != nil {
+		return NoteAsset{}, nil, err
 	}
-	return s.readNoteAsset(file, sha)
+	data, err := s.readNoteAsset(asset.File, asset.SHA)
+	return asset, data, err
 }
 
 func (s *Store) readNoteAsset(file, sha string) ([]byte, error) {

@@ -188,6 +188,15 @@ func (a *desktop) canvasNoteLink(n Node, at Point) string {
 	return ""
 }
 
+func (a *desktop) canvasNoteImage(n Node, at Point) notedoc.ImageAttrs {
+	if entry, layout, local := a.canvasNoteHitLayout(n, at); layout != nil {
+		if i, ok := layout.ImageAt(local); ok {
+			return *entry.doc.Blocks[i].Image
+		}
+	}
+	return notedoc.ImageAttrs{}
+}
+
 func (a *desktop) canvasNoteFileHover(c *ui.Context, canvas ui.Element) {
 	var link, noteID string
 	x, y, over := canvas.PointerPosition()
@@ -196,7 +205,7 @@ func (a *desktop) canvasNoteFileHover(c *ui.Context, canvas ui.Element) {
 		if n := a.editor.Node(a.editor.Hit(point)); n != nil && n.isNote() {
 			link = a.canvasNoteLink(*n, point)
 			noteID = n.noteIdentity()
-			if link != "" {
+			if link != "" || a.canvasNoteImage(*n, point).Src != "" {
 				canvas.Cursor(ui.CursorPointer)
 			}
 		}

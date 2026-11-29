@@ -382,7 +382,13 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 		}
 		a.prepareNoteImages(c)
 		style = a.noteImageStyle(&l.readOnlyImages, style, item.ID, area.W, 1, c.PixelRatio(), view.Images())
-		view.View(c.Key(view), area.W, area.H, style).Absolute().Left(pad).Top(pad)
+		scope := c.DesktopScope()
+		view.SetImageActions(func(attrs notedoc.ImageAttrs) {
+			a.openNoteImage(scope, item.ID, attrs, nil)
+		}, func(m *ui.Menu, attrs notedoc.ImageAttrs) {
+			a.noteImageMenu(m, scope, item.ID, attrs, nil)
+		})
+		view.View(c.Key(view), area.W, area.H, style).Label("便签预览区").Absolute().Left(pad).Top(pad)
 	})
 	c.InvalidateAfterLayout(func() bool {
 		now := box.Bounds()

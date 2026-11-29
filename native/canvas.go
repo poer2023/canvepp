@@ -1,6 +1,7 @@
 package main
 
 import (
+	"canvepp/native/internal/notedoc"
 	"fmt"
 	"image"
 	"image/color"
@@ -102,7 +103,19 @@ func (a *desktop) canvasView(c *ui.Context) {
 		if !a.canvas.Focused(c) {
 			a.space = false
 		}
+		var imageNoteID string
+		var noteImage notedoc.ImageAttrs
 		box.ContextMenu(func(m *ui.Menu) {
+			if !m.HasChoice() {
+				at := e.World(a.pointer)
+				if n := e.Node(e.Hit(at)); n != nil && n.isNote() {
+					noteImage, imageNoteID = a.canvasNoteImage(*n, at), n.noteIdentity()
+				}
+			}
+			if noteImage.Src != "" {
+				a.noteImageMenu(m, c.DesktopScope(), imageNoteID, noteImage, nil)
+				return
+			}
 			if m.Item("新建图片").Shortcut(ui.Cmd, ui.KeyN).Chosen() {
 				a.addNode(e.World(a.pointer))
 			}
@@ -567,6 +580,10 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			return true
 		}
 		if note != nil && note.isNote() && !wasEditing {
+			if image := a.canvasNoteImage(*note, world); image.Src != "" {
+				a.openNoteImage(a.notes.scope, note.noteIdentity(), image, nil)
+				return true
+			}
 			if ev.Clicks == 2 {
 				a.beginCanvasNote(*note, false, &world)
 				return true
@@ -1019,6 +1036,10 @@ func fitPreview(r ui.Rect, asset Asset) Viewport {
 }
 
 func (a *desktop) previewModal(c *ui.Context) {
+	if a.notePreview != nil {
+		a.noteImagePreviewModal(c)
+		return
+	}
 	w, h := c.Size()
 	asset := a.previewAsset
 	close := func() {
@@ -1033,18 +1054,11 @@ func (a *desktop) previewModal(c *ui.Context) {
 	ui.DialogBase(c, &a.previewOpen, close, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, .6))
 		panel.Size(w-40, h-40).Padding(0).Radius(10).Clip().Background(c.Theme().Background).Gap(0).Label("查看原图")
-		ui.Row(c).Height(44).Padding(0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-			name := asset.Name
-			if name == "" {
-				name = imageTitle(asset)
-			}
-			fittingLabel(c, name, 13, 500).Grow(1)
+		originalImagePreview(c, asset, &a.previewView, &a.previewPanning, &a.previewDrag, close, func() {
 			if i, n := a.previewPosition(); n > 1 {
 				ui.Textf(c, "%d / %d", i+1, n).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted)
 			}
-			ui.Textf(c, "%d × %d · %s", asset.Width, asset.Height, imageByteSize(asset.Bytes)).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted)
-			star := "star"
-			starTip := "收藏图片（F）"
+			star, starTip := "star", "收藏图片（F）"
 			if asset.Favorite {
 				star, starTip = "star-fill", "取消收藏（F）"
 			}
@@ -1052,84 +1066,104 @@ func (a *desktop) previewModal(c *ui.Context) {
 			iconButton(c, "next", "下一张（→）", func() { a.previewStep(1) })
 			iconButton(c, star, starTip, a.togglePreviewFavorite)
 			iconButton(c, "download", "下载", func() { a.exportImage(asset) })
-			iconButton(c, "close", "关闭", close)
-		})
-		box := ui.Box(c.Key("large-preview")).Grow(1).FillWidth().Clip().Background(c.Theme().Background).Focusable().Label("原图预览")
-		fit := fitPreview(box.Bounds(), asset)
-		if a.previewView.Zoom <= 0 {
-			a.previewView = fit
-		}
-		dragHint(c, box, a.previewPanning, "拖动平移 · 滚动缩放").HandleInput(func(ev ui.InputEvent) bool {
-			v := &a.previewView
-			if ev.Kind == ui.InputKeyDown && ev.Mods == 0 && !ev.Repeat {
-				switch ev.Key {
-				case ui.Key("f"):
-					a.togglePreviewFavorite()
-					return true
-				case ui.KeyLeft:
-					a.previewStep(-1)
-					return true
-				case ui.KeyRight:
-					a.previewStep(1)
-					return true
-				}
-			}
-			if v.Zoom <= 0 {
-				return false
-			}
-			zoom := func(f float64) {
-				x, y := float64(ev.X), float64(ev.Y)
-				wx, wy := (x-v.X)/v.Zoom, (y-v.Y)/v.Zoom
-				lo, hi := .02, 4.0
-				if fit.Zoom > 0 {
-					lo, hi = min(lo, fit.Zoom), max(hi, fit.Zoom)
-				}
-				v.Zoom = max(lo, min(hi, v.Zoom*f))
-				v.X = x - wx*v.Zoom
-				v.Y = y - wy*v.Zoom
-			}
-			switch ev.Kind {
-			case ui.InputScroll:
-				if ev.Precise && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 {
-					v.X -= float64(ev.DX)
-					v.Y -= float64(ev.DY)
-				} else {
-					zoom(math.Exp(-float64(ev.DY) * .005))
-				}
-			case ui.InputZoom:
-				zoom(float64(ev.Scale))
-			case ui.InputPointerDown:
-				a.previewPanning = true
-				a.previewDrag = Point{float64(ev.X) - v.X, float64(ev.Y) - v.Y}
-			case ui.InputPointerUp:
-				a.previewPanning = false
-			case ui.InputPointerMove:
-				if a.previewPanning {
-					v.X = float64(ev.X) - a.previewDrag.X
-					v.Y = float64(ev.Y) - a.previewDrag.Y
-				}
+		}, func(key ui.Key) bool {
+			switch key {
+			case "f":
+				a.togglePreviewFavorite()
+			case ui.KeyLeft:
+				a.previewStep(-1)
+			case ui.KeyRight:
+				a.previewStep(1)
 			default:
 				return false
 			}
 			return true
-		}).Draw(func(p *ui.Painter, r ui.Rect) {
-			if a.previewView.Zoom <= 0 {
-				a.previewView = fitPreview(r, asset)
+		}, func() *ui.Bitmap {
+			if a.images == nil {
+				return nil
 			}
-			p.Clip(r, 0, func() {
-				if a.images != nil {
-					b := a.images.Get(asset, 0)
-					for i := len(thumbnailTiers) - 1; b == nil && i >= 0; i-- {
-						b = a.images.Get(asset, thumbnailTiers[i])
-					}
-					if b != nil {
-						v := a.previewView
-						p.Image(b, ui.Rect{X: r.X + float32(v.X), Y: r.Y + float32(v.Y), W: float32(float64(asset.Width) * v.Zoom), H: float32(float64(asset.Height) * v.Zoom)}, ui.Contain)
-					}
-				}
-			})
+			b := a.images.Get(asset, 0)
+			for i := len(thumbnailTiers) - 1; b == nil && i >= 0; i-- {
+				b = a.images.Get(asset, thumbnailTiers[i])
+			}
+			return b
 		})
 	})
+}
+
+func originalImagePreview(c *ui.Context, asset Asset, view *Viewport, panning *bool, drag *Point, close, tools func(), key func(ui.Key) bool, bitmap func() *ui.Bitmap) ui.Element {
+	ui.Row(c).Height(44).Padding(0, 16).Gap(8).AlignItems(ui.Center).Children(func() {
+		name := asset.Name
+		if name == "" {
+			name = imageTitle(asset)
+		}
+		fittingLabel(c, name, 13, 500).Grow(1)
+		ui.Textf(c, "%d × %d · %s", asset.Width, asset.Height, imageByteSize(asset.Bytes)).FontFeatures("tnum").FontSize(11).TextColor(c.Theme().TextMuted)
+		if tools != nil {
+			tools()
+		}
+		iconButton(c, "close", "关闭", close)
+	})
+	box := ui.Box(c.Key("large-preview")).Grow(1).FillWidth().Clip().Background(c.Theme().Background).Focusable().Label("原图预览")
+	fit := fitPreview(box.Bounds(), asset)
+	if view.Zoom <= 0 {
+		*view = fit
+	}
+	dragHint(c, box, *panning, "拖动平移 · 滚动缩放").HandleInput(func(ev ui.InputEvent) bool {
+		if key != nil && ev.Kind == ui.InputKeyDown && ev.Mods == 0 && !ev.Repeat && key(ev.Key) {
+			return true
+		}
+		v := view
+		if v.Zoom <= 0 {
+			return false
+		}
+		zoom := func(f float64) {
+			x, y := float64(ev.X), float64(ev.Y)
+			wx, wy := (x-v.X)/v.Zoom, (y-v.Y)/v.Zoom
+			lo, hi := .02, 4.0
+			if fit.Zoom > 0 {
+				lo, hi = min(lo, fit.Zoom), max(hi, fit.Zoom)
+			}
+			v.Zoom = max(lo, min(hi, v.Zoom*f))
+			v.X = x - wx*v.Zoom
+			v.Y = y - wy*v.Zoom
+		}
+		switch ev.Kind {
+		case ui.InputScroll:
+			if ev.Precise && ev.Mods&(ui.Ctrl|ui.Cmd) == 0 {
+				v.X -= float64(ev.DX)
+				v.Y -= float64(ev.DY)
+			} else {
+				zoom(math.Exp(-float64(ev.DY) * .005))
+			}
+		case ui.InputZoom:
+			zoom(float64(ev.Scale))
+		case ui.InputPointerDown:
+			*panning = true
+			*drag = Point{float64(ev.X) - v.X, float64(ev.Y) - v.Y}
+		case ui.InputPointerUp:
+			*panning = false
+		case ui.InputPointerMove:
+			if *panning {
+				v.X = float64(ev.X) - drag.X
+				v.Y = float64(ev.Y) - drag.Y
+			}
+		default:
+			return false
+		}
+		return true
+	}).Draw(func(p *ui.Painter, r ui.Rect) {
+		if view.Zoom <= 0 {
+			*view = fitPreview(r, asset)
+		}
+		p.Clip(r, 0, func() {
+			if b := bitmap(); b != nil {
+				v := *view
+				p.Image(b, ui.Rect{X: r.X + float32(v.X), Y: r.Y + float32(v.Y), W: float32(float64(asset.Width) * v.Zoom), H: float32(float64(asset.Height) * v.Zoom)}, ui.Contain)
+			}
+		})
+	})
+	return box
 }
 
 // tabSelection moves keyboard selection through the nodes in paint order.
