@@ -97,6 +97,7 @@ type Font struct {
 	Size, LineHeight float32
 	Weight           int
 	Family           string
+	Italic           bool
 }
 type Span struct {
 	Text   string
@@ -115,7 +116,7 @@ var hardLineBreaks = strings.NewReplacer(
 )
 
 func (f Font) native() core.Font {
-	return core.Font{Family: f.Family, Size: core.Points(f.Size), Weight: core.FontWeight(f.Weight)}
+	return core.Font{Family: f.Family, Size: core.Points(f.Size), Weight: core.FontWeight(f.Weight), Italic: f.Italic}
 }
 
 func ShapeText(text string, font Font, wrap float32) *TextLayout {
@@ -131,6 +132,15 @@ func (c *Context) ShapeText(text string, font Font, wrap float32) *TextLayout {
 
 func (p *Painter) ShapeText(text string, font Font, wrap float32) *TextLayout {
 	return shapeText(text, font, wrap, p.drawing.TextMetrics)
+}
+
+// TextWidth measures a single, unwrapped run in the same font used by TextFont.
+func (c *Context) TextWidth(text string, font Font) float32 {
+	return c.surface.scope.MeasureText(text, font.native()).Width
+}
+
+func (p *Painter) TextWidth(text string, font Font) float32 {
+	return p.drawing.TextMetrics(text, font.native()).Width
 }
 
 func (l *TextLayout) Size() (float32, float32) {
@@ -150,11 +160,16 @@ func shapeTextWithRuneAdvance(text string, font Font, wrap float32, measure func
 	var seg segmenter.Segmenter
 	for _, line := range strings.Split(hardLineBreaks.Replace(text), "\n") {
 		width := measureWidth(line)
-		if wrap <= 0 || width <= wrap || seg.InitWithString(line) != nil {
+		if wrap <= 0 || width <= wrap {
 			layout.addLine(line, width)
 			continue
 		}
-		layout.wrapLine(line, wrap, &seg, measureWidth, runeAdvance)
+		breaks := TextBreaks(line, &seg)
+		if breaks == nil {
+			layout.addLine(line, width)
+			continue
+		}
+		layout.wrapLine(line, wrap, breaks, measureWidth, runeAdvance)
 	}
 	return layout
 }
@@ -164,13 +179,19 @@ func (l *TextLayout) addLine(line string, width float32) {
 	l.width = max(l.width, width)
 }
 
-func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmenter, width func(string) float32, runeAdvance float32) {
-	type boundary struct {
-		offset int
-		runes  int
-		legal  bool
+// TextBreak is a grapheme boundary. Legal indicates a Unicode line break.
+type TextBreak struct {
+	ByteOffset, RuneOffset int
+	Legal                  bool
+}
+
+// TextBreaks returns the boundaries used to wrap a single line, including
+// the leading offset. seg is caller-owned scratch. Invalid UTF-8 returns nil.
+func TextBreaks(line string, seg *segmenter.Segmenter) []TextBreak {
+	if seg.InitWithString(line) != nil {
+		return nil
 	}
-	breaks := make([]boundary, 1, len(line)/2+1)
+	breaks := make([]TextBreak, 1, len(line)/2+1)
 	words, clusters := seg.LineIterator(), seg.GraphemeIterator()
 	legal := 0
 	for clusters.Next() {
@@ -180,8 +201,12 @@ func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmente
 			part := words.Line()
 			legal = part.OffsetInBytes + part.LengthInBytes
 		}
-		breaks = append(breaks, boundary{end, g.Offset + len(g.Text), end == legal})
+		breaks = append(breaks, TextBreak{end, g.Offset + len(g.Text), end == legal})
 	}
+	return breaks
+}
+
+func (l *TextLayout) wrapLine(line string, wrap float32, breaks []TextBreak, width func(string) float32, runeAdvance float32) {
 	// Native shaping can change earlier advances when a grapheme is
 	// appended. Preserve the first overflowing prefix, even if a later
 	// prefix fits again, and reuse exact widths for repeated prefixes.
@@ -192,13 +217,13 @@ func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmente
 	for start, last := 0, len(breaks)-1; start < last; {
 		fit, word := start, start
 		var fitWidth, wordWidth float32
-		offset := breaks[start].offset
+		offset := breaks[start].ByteOffset
 		for end := start + 1; end <= last; end++ {
 			var w float32
 			if runeAdvance != 0 {
-				w = float32(breaks[end].runes-breaks[start].runes) * runeAdvance
+				w = float32(breaks[end].RuneOffset-breaks[start].RuneOffset) * runeAdvance
 			} else {
-				part := line[offset:breaks[end].offset]
+				part := line[offset:breaks[end].ByteOffset]
 				var ok bool
 				if w, ok = prefixes[part]; !ok {
 					w = width(part)
@@ -209,7 +234,7 @@ func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmente
 				break
 			}
 			fit, fitWidth = end, w
-			if breaks[end].legal {
+			if breaks[end].Legal {
 				word, wordWidth = end, w
 			}
 		}
@@ -218,7 +243,7 @@ func (l *TextLayout) wrapLine(line string, wrap float32, seg *segmenter.Segmente
 		if fit < last && word > start {
 			fit, fitWidth = word, wordWidth
 		}
-		l.addLine(line[offset:breaks[fit].offset], fitWidth)
+		l.addLine(line[offset:breaks[fit].ByteOffset], fitWidth)
 		start = fit
 	}
 }
@@ -294,6 +319,12 @@ func (p *Painter) Text(x, y float32, text string, size float32, color Color) {
 		advance: size * 1.25,
 	}, x, y, color)
 }
+
+// TextFont draws one pre-laid-out run with its top at y.
+func (p *Painter) TextFont(x, y float32, text string, font Font, color Color) {
+	p.drawing.SetTextBaseline(core.BaselineTop).SetFillColor(color.native()).FillText(text, x, y, font.native())
+}
+
 func (p *Painter) TextLayout(layout *TextLayout, x, y float32, color Color) {
 	d := p.drawing.SetTextBaseline(core.BaselineTop).SetFillColor(color.native())
 	for _, line := range layout.lines {
