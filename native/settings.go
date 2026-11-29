@@ -248,6 +248,8 @@ func (a *desktop) dataSettings(c *ui.Context) {
 			"导出备份", "正在导出…", a.backupSettings, func() { a.backup(a.settingsWin) })
 		settingsTaskRow(c, "导入到当前资料库", "upload", "导入新画布，跳过已有画布",
 			"导入画布或备份", "正在导入…", a.importSettings, a.importLegacy)
+		settingsTaskRow(c, "旧便签", "upload", "选择含 notes 目录的旧工作区，将便签导入新画布",
+			"导入便签工作区", "正在导入便签…", a.importNoteSettings, a.importStickyNotes)
 		settingsTaskRow(c, "恢复备份", "database", "将备份恢复到新的资料库并打开",
 			"恢复到新资料库", "正在恢复…", a.restoreSettings, a.restoreBackup)
 		settingsTaskRow(c, "已恢复的资料库", "canvas", "选择之前恢复的资料库目录",

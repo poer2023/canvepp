@@ -185,6 +185,7 @@ type desktop struct {
 	settingsBounds         nsdesk.Rectangle
 	backupSettings         settingsTask
 	importSettings         settingsTask
+	importNoteSettings     settingsTask
 	restoreSettings        settingsTask
 	openLibrarySettings    settingsTask
 	overview               overviewState

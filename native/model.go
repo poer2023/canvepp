@@ -49,6 +49,7 @@ type Node struct {
 	TextSize       Point           `json:"textSize,omitzero"`
 	NoteColor      string          `json:"noteColor,omitempty"`
 	NoteSize       Point           `json:"noteSize,omitzero"`
+	LegacyNoteID   string          `json:"legacyNoteId,omitempty"`
 	CanvasScale    float64         `json:"canvasScale,omitempty"` // Preserve 0.6.3 backup data when saving an existing canvas.
 	ConfigVersion  int             `json:"configVersion"`
 	Config         Config          `json:"config"`
