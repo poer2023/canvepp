@@ -15,6 +15,7 @@ const (
 	noteToolSize       = 30
 	noteToolHeight     = 38
 	noteToolArrowWidth = 20
+	noteToolChromePad  = 4
 )
 
 type noteEditorTools struct {
@@ -131,7 +132,7 @@ func (a *desktop) noteToolCommands(edit *noteEditSession, color func(string)) []
 }
 
 func noteToolbarWidth(count int) float32 {
-	width := count*noteToolSize + 8
+	width := count*noteToolSize + 2*noteToolChromePad
 	if count > 1 {
 		width -= noteToolSize - noteToolArrowWidth
 	}
@@ -140,10 +141,7 @@ func noteToolbarWidth(count int) float32 {
 
 type noteToolSurface struct {
 	Background, Ink ui.Color
-}
-
-func tintedNoteToolSurface(background, ink ui.Color) noteToolSurface {
-	return noteToolSurface{Background: background.Mix(ink, .07), Ink: ink}
+	chrome          bool
 }
 
 type noteToolPanel uint8
@@ -166,22 +164,22 @@ func (a *desktop) lastNoteHighlight() notedoc.Highlight {
 // note color, and a zero surface uses the workspace chrome.
 func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float32, color func(string), surface noteToolSurface) ui.Element {
 	commands := a.noteToolCommands(edit, color)
-	fullWidth := noteToolbarWidth(len(commands))
+	surface.chrome = surface == (noteToolSurface{})
+	padding := float32(0)
+	if surface.chrome {
+		padding = noteToolChromePad
+	}
+	fullWidth := noteToolbarWidth(len(commands)) - 2*(noteToolChromePad-padding)
 	narrow := fullWidth > width
 	w := fullWidth
 	if narrow {
-		w = noteToolbarWidth(1)
+		w = noteToolSize + 2*padding
 	}
 	bar := ui.Row(c.Key("note-tools")).Label("便签编辑工具栏").
-		Size(w, noteToolHeight).Padding(4).AlignItems(ui.Center).Shrink(0)
-	if surface.Background.A == 0 {
+		Size(w, noteToolHeight).Padding(4, padding).AlignItems(ui.Center).Shrink(0)
+	if surface.chrome {
 		a.chromeSurface(c, bar, 6)
-		surface.Background = c.Theme().Surface
-	} else {
-		bar.Background(surface.Background).Radius(6)
-	}
-	if surface.Ink.A == 0 {
-		surface.Ink = c.Theme().Text
+		surface.Background, surface.Ink = c.Theme().Surface, c.Theme().Text
 	}
 	background, ink := surface.Background, surface.Ink
 	palette := noteview.DefaultStyle(c.Theme()).Colors.Highlights
@@ -229,7 +227,7 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 			b.Width(noteToolArrowWidth)
 		case noteColorPanel:
 			fill, _ := notePalette(edit.node.NoteColor, c.Theme().Dark)
-			b.Draw(func(p *ui.Painter, r ui.Rect) { paintNoteSwatch(p, r, ui.Hex(fill), ink, false) })
+			b.Draw(func(p *ui.Painter, r ui.Rect) { paintNoteSwatch(p, r, ui.Hex(fill), surface, false) })
 		}
 		if tool.icon != nil {
 			b.Children(func() {
@@ -282,7 +280,11 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 		return bar
 	}
 	ui.PopoverWithCancel(c, anchor, &tools.popupOpen, edit.input.Focus, func(panel ui.Element) {
-		panel.Background(background).Border(1, background.Mix(ink, .24)).Radius(6).Padding(4).Margin(4, 0, 0, 0)
+		border := ink
+		if surface.chrome {
+			border = background.Mix(ink, .24)
+		}
+		panel.Background(background).Border(1, border).Radius(6).Padding(4).Margin(4, 0, 0, 0)
 		switch tools.popup {
 		case noteOverflowPanel:
 			panel.Label("更多编辑工具").Width(188).Gap(1)
