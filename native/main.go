@@ -32,6 +32,7 @@ func main() {
 	}
 	dir := flag.String("data-dir", defaultDir, "本地数据目录")
 	legacy := flag.String("import-legacy", "", "首次导入的旧版数据目录")
+	stickyNotes := flag.String("import-sticky-notes", "", "导入含 notes 目录的旧便签工作区")
 	receipt := flag.String("receipt", "", "关闭时保存原生性能记录")
 	shortcutTrace := flag.String("shortcut-trace", "", "限时两分钟的快捷键事件诊断，不含输入内容")
 	windowSize := flag.String("window-size", "1440x900", "窗口初始尺寸")
@@ -77,7 +78,7 @@ func main() {
 		name += " " + digest([]byte(profileDir))[:16]
 	}
 	if *importOnly {
-		if err := importLegacy(*dir, *legacy); err != nil {
+		if err := importStartupData(*dir, *legacy, *stickyNotes); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -89,7 +90,7 @@ func main() {
 		}
 		installAppLog(store.Dir)
 		nsdesk.ApplicationScope().Cleanup(func() { _ = store.Close() })
-		if err := importInto(store, *legacy); err != nil {
+		if err := store.importStartupData(*legacy, *stickyNotes); err != nil {
 			log.Fatal(err)
 		}
 		registerSpatialFonts()
@@ -201,7 +202,7 @@ func main() {
 				win.Hide()
 				return
 			}
-			if a.backupSettings.busy || a.importSettings.busy || a.restoreSettings.busy || a.openLibrarySettings.busy {
+			if a.backupSettings.busy || a.importSettings.busy || a.importNoteSettings.busy || a.restoreSettings.busy || a.openLibrarySettings.busy {
 				a.exitFromTray = false
 				revealWorkspace()
 				a.message("资料库操作完成后即可关闭")
@@ -279,13 +280,25 @@ func main() {
 	}, append(pinterestNativeOptions(), nsdesk.OpenLinkSchemes("canvepp", generationNoticeScheme(*dir))...)...)
 }
 
-func importLegacy(dir, source string) error {
+func importStartupData(dir, legacy, stickyNotes string) error {
 	store, err := openStore(dir)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
-	return importInto(store, source)
+	return store.importStartupData(legacy, stickyNotes)
+}
+
+func (s *Store) importStartupData(legacy, stickyNotes string) error {
+	if err := importInto(s, legacy); err != nil || stickyNotes == "" {
+		return err
+	}
+	report, err := s.importStickyNotes(stickyNotes)
+	if err != nil {
+		return fmt.Errorf("旧便签导入失败: %w", err)
+	}
+	fmt.Println(string(encode(report)))
+	return nil
 }
 
 func importInto(store *Store, source string) error {

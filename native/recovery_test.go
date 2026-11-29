@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
 func TestMain(m *testing.M) {
@@ -18,7 +20,7 @@ func TestMain(m *testing.M) {
 		runRPCFixture()
 		return
 	}
-	os.Exit(m.Run())
+	nsgotest.Main(m)
 }
 
 func runRPCFixture() {
