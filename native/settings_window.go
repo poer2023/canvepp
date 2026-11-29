@@ -82,6 +82,7 @@ func (a *desktop) settingsWindowBounds() nsdesk.Rectangle {
 }
 
 func (a *desktop) closeSettings() {
+	a.recordNoteHotkey(false)
 	if w := a.settingsWin; w != nil {
 		w.Close()
 		return

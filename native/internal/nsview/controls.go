@@ -108,7 +108,9 @@ func (e Element) OnTextKey(fn func(TextKey) bool, keys ...string) Element {
 	e.textKey, e.textKeys = fn, keys
 	return e
 }
-func (e Element) HandleInput(fn func(InputEvent) bool) Element { e.handleInput = fn; return e }
+func (e Element) HandleInput(fn func(InputEvent) bool) Element  { e.handleInput = fn; return e }
+func (e Element) OnKeyDown(fn func(core.KeyEvent) bool) Element { e.onKeyDown = fn; return e }
+func (e Element) OnBlur(fn func()) Element                      { e.onBlur = fn; return e }
 func (e Element) OnShortcut(mods Modifiers, key Key, fn func()) Element {
 	e.context.OnShortcut(mods, key, func() {
 		if e.Focused() {
@@ -302,6 +304,10 @@ func (s *Surface) event(get func() Element, ev InputEvent) bool {
 }
 
 func (s *Surface) keys(get func() Element, event core.KeyEvent) bool {
+	if fn := get().onKeyDown; fn != nil && fn(event) {
+		s.Invalidate()
+		return true
+	}
 	key, mods := Key(event.Key), modifiers(event.Modifiers)
 	if fn := get().textKey; fn != nil && fn(TextKey{Key: key, Mods: mods, Repeat: event.Repeat}) {
 		s.Invalidate()
@@ -432,6 +438,9 @@ func (s *Surface) nativeView(get func() Element, ref *core.Ref, layout func(core
 		OnFocus: func() { state.focused = true; s.Invalidate() },
 		OnBlur: func() {
 			state.focused, state.keyboardFocused, state.pressed = false, false, false
+			if fn := get().onBlur; fn != nil {
+				fn()
+			}
 			s.Invalidate()
 		},
 	}

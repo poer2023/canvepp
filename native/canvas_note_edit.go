@@ -168,6 +168,9 @@ func (a *desktop) noteSessionChanged(edit *noteEditSession, body string) {
 		if w == nil || w.edit != edit {
 			return
 		}
+		if edit.placing && !a.placeFloatingNote(w, body) {
+			return
+		}
 	}
 	if edit.placing {
 		if body == "" {

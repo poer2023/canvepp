@@ -103,6 +103,7 @@ func freezePane(e Element) Element {
 	copy.label, copy.description = "", ""
 	copy.onClick, copy.onChange, copy.onSubmit = nil, nil, nil
 	copy.handleInput, copy.textKey, copy.contextMenu, copy.menu = nil, nil, nil, nil
+	copy.onKeyDown, copy.onBlur = nil, nil
 	if e.state.focused {
 		e.state.ref.Blur()
 	}

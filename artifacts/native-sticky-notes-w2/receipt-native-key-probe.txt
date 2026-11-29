@@ -1,0 +1,10 @@
+exclusive Carbon registration = 0
+exclusive Carbon registration = -9878
+2026/11/29 19:36:55 Input Monitoring preflight in the test app: true
+2026/11/29 19:36:55 Carbon state: taken
+2026/11/29 19:36:55 W2_READY conflicting process mapped to 被占用
+2026/11/29 19:36:56 W2_READY shortcut registered; main window hidden (has tray=false)
+System event post exit=0:
+2026/11/29 19:36:56 W2_READY focused floating note, main hidden, no node yet, firstResponder=NsgoTextView window={X:1480 Y:492 Move:true Width:240 Height:200 Animated:false}
+System event post to focused receipt: 232.3 ms
+2026/11/29 19:37:02 an immediate key did not reach the floating editor

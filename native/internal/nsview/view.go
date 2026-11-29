@@ -309,6 +309,8 @@ type element struct {
 	fit                                                                Fit
 	onClick, onChange, onSubmit                                        func()
 	handleInput                                                        func(InputEvent) bool
+	onKeyDown                                                          func(core.KeyEvent) bool
+	onBlur                                                             func()
 	textKey                                                            func(TextKey) bool
 	textSink                                                           *TextSinkCallbacks
 	onFileDrop                                                         func([]string)
