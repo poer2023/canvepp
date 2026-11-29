@@ -639,6 +639,9 @@ func (s *Surface) nativeInput(get func() Element, layout func(core.Bounds)) core
 			if s.activeTextKeys.GetUntracked() == binding {
 				s.activeTextKeys.Set(nil)
 			}
+			if fn := get().onBlur; fn != nil {
+				fn()
+			}
 			s.Invalidate()
 		},
 		OnLayout: layout,

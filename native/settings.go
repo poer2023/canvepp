@@ -38,6 +38,8 @@ func (a *desktop) settingsView(c *ui.Context) {
 								a.dataSettings(c)
 							case 2:
 								a.shortcutSettings(c)
+							case 3:
+								a.stickyNoteSettings(c)
 							}
 						})
 					})
@@ -58,7 +60,7 @@ func (a *desktop) settingsSidebar(c *ui.Context) {
 		})
 		ui.Column(c).FillWidth().Padding(2, 9, 6, 9).Gap(1).Children(func() {
 			for i, tab := range []struct{ name, icon string }{
-				{"通用", "sliders"}, {"数据", "database"}, {"快捷键", "keyboard"},
+				{"通用", "sliders"}, {"数据", "database"}, {"快捷键", "keyboard"}, {"便签", "sticky-note"},
 			} {
 				selected := a.settingsTab == i
 				button := sidebarNavRow(c, tab.icon, tab.name, "设置："+tab.name, "", selected, false, func() {
@@ -98,16 +100,7 @@ func (a *desktop) generalSettings(c *ui.Context) {
 			})
 		})
 	}
-	settingsGroup(c, "便签", func() {
-		settingsRow(c, "恢复桌面便签", "sticky-note", func() {
-			enabled := !a.noteWindows.skipRestore
-			sw := flatSwitch(c, &enabled, "恢复桌面便签")
-			if registerHint(c, sw, "启动时恢复上次打开的便签窗口", false, true).Changed() {
-				a.setRestoreNoteWindows(enabled)
-			}
-		})
-		a.quickNoteSettings(c)
-	})
+	settingsGroup(c, "快速记录", func() { a.quickNoteSettings(c) })
 	settingsGroup(c, "账户与助手", func() {
 		a.accountSettings(c)
 		settingsRow(c, "助手输入条", "chat", func() {
@@ -355,7 +348,7 @@ func settingsGroup(c *ui.Context, title string, body func()) {
 		line = line.Mix(t.Background, .4)
 	}
 	ui.Column(c.Key(title)).FillWidth().Gap(5).Children(func() {
-		sectionTitle(c, title).FontSize(14).FontWeight(600).Role(ui.RoleHeading).Level(2)
+		sectionTitle(c, title).TextColor(t.Text).FontSize(14).FontWeight(600).Role(ui.RoleHeading).Level(2)
 		// Only the spaces between rows expose the divider color.
 		ui.Column(c).FillWidth().Gap(1).Background(line).Children(body)
 	})
@@ -366,7 +359,7 @@ func settingsLabel(c *ui.Context, title, icon string) {
 		if icon != "" {
 			uiIcon(c, icon, 16).TextColor(c.Theme().TextMuted)
 		}
-		ui.Text(c, title).MinWidth(0).FontSize(13).FontWeight(400)
+		ui.Text(c, title).MinWidth(0).FontSize(13).FontWeight(400).TextColor(c.Theme().Text)
 	})
 }
 

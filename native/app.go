@@ -210,6 +210,11 @@ type desktop struct {
 	hotkeyEpoch            uint64
 	localSpace             tripleSpace
 
+	notesLibrary              notesLibrary
+	noteLibraryCanvasRevision uint64
+	notePreferences           notePreferences
+	notePreferenceError       string
+
 	purgeOpen          bool
 	purgeBusy          bool
 	purgeKey           string
@@ -338,9 +343,11 @@ func newDesktop(s *Store) (*desktop, error) {
 			}
 		}
 	}
+	a.applyNotePreferences(s.loadNotePreferences())
 	return a, nil
 }
 func (a *desktop) reload() error {
+	a.noteLibraryCanvasRevision++
 	projects, err := a.store.Projects()
 	if err != nil {
 		return err
@@ -456,6 +463,7 @@ func (a *desktop) publish(fn func()) {
 	}
 }
 func (a *desktop) changed(e *Editor) {
+	a.noteLibraryCanvasRevision++
 	a.discardMissingCanvasNotes(e)
 	if len(a.canvasIndex.query) > 0 {
 		a.canvasIndex.ids = nil
@@ -472,10 +480,20 @@ type noticeUndo struct {
 	revision int
 }
 type noticeItem struct {
-	text  string
-	until time.Time
-	count int
-	undo  *noticeUndo
+	text   string
+	until  time.Time
+	count  int
+	undo   *noticeUndo
+	action *noticeAction
+}
+
+type noticeAction struct {
+	icon, label string
+	run         func()
+}
+
+func (a *desktop) pushNoticeAction(text, icon, label string, run func()) {
+	a.appendNotice(noticeItem{text: text, count: 1, until: time.Now().Add(7 * time.Second), action: &noticeAction{icon, label, run}})
 }
 
 func (a *desktop) message(s string) { a.pushNotice(s, nil) }
@@ -485,13 +503,17 @@ func (a *desktop) message(s string) { a.pushNotice(s, nil) }
 func (a *desktop) pushNotice(s string, undo *noticeUndo) {
 	now := time.Now()
 	for i := range a.notices {
-		if a.notices[i].text == s && a.notices[i].undo == nil && undo == nil {
+		if a.notices[i].text == s && a.notices[i].undo == nil && a.notices[i].action == nil && undo == nil {
 			a.notices[i].count++
 			a.notices[i].until = now.Add(7 * time.Second)
 			return
 		}
 	}
-	a.notices = append(a.notices, noticeItem{text: s, until: now.Add(7 * time.Second), count: 1, undo: undo})
+	a.appendNotice(noticeItem{text: s, until: now.Add(7 * time.Second), count: 1, undo: undo})
+}
+
+func (a *desktop) appendNotice(n noticeItem) {
+	a.notices = append(a.notices, n)
 	if len(a.notices) > 3 {
 		a.notices = a.notices[len(a.notices)-3:]
 	}
@@ -527,6 +549,10 @@ func (a *desktop) undoNotice(i int) {
 	a.message("已恢复选中内容")
 }
 func (a *desktop) createCanvas() {
+	if a.left == allNotes && a.notes.library != nil {
+		a.leaveNotesLibrary(a.createCanvas)
+		return
+	}
 	a.commitCanvasText()
 	a.commitCanvasNote()
 	a.textPlacing = false
@@ -1001,6 +1027,8 @@ func (a *desktop) view(c *ui.Context) {
 						a.canvasTimelinePage(c)
 					case allPictures, generatedPictures:
 						a.overviewPage(c)
+					case allNotes:
+						a.notesLibraryPage(c)
 					case "画布":
 						ui.Row(c).Fill().Children(func() {
 							a.canvasView(c)
@@ -1038,6 +1066,14 @@ func (a *desktop) view(c *ui.Context) {
 							text = fmt.Sprintf("%s ×%d", text, n.count)
 						}
 						ui.Text(c, text).TextColor(t.InverseText).MaxLines(3)
+						if n.action != nil {
+							iconButton(c, n.action.icon, n.action.label, func() {
+								if i < len(a.notices) && a.notices[i].action == n.action {
+									a.notices = append(a.notices[:i], a.notices[i+1:]...)
+									n.action.run()
+								}
+							}).Background(t.Inverse).TextColor(t.InverseText)
+						}
 						if noticeCanUndo(n, a.editor) {
 							iconButton(c, "undo", "撤销移入回收站", func() { a.undoNotice(i) }).Background(t.Inverse).TextColor(t.InverseText)
 						}
@@ -1059,6 +1095,10 @@ func (a *desktop) view(c *ui.Context) {
 }
 
 func (a *desktop) openWorkspace(page string) {
+	if a.left == allNotes && page != allNotes && a.notes.library != nil {
+		a.leaveNotesLibrary(func() { a.openWorkspace(page) })
+		return
+	}
 	a.commitCanvasText()
 	a.commitCanvasNote()
 	a.textPlacing = false

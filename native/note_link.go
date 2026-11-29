@@ -314,8 +314,9 @@ func (a *desktop) saveLatestAssistantReply() {
 		}
 	}
 	center := e.World(Point{a.canvasW / 2, a.canvasH / 2})
-	center.X -= defaultNoteWidth / 2
-	center.Y -= defaultNoteHeight / 2
+	size := currentNoteSize()
+	center.X -= size.X / 2
+	center.Y -= size.Y / 2
 	a.saveAssistantReplyNote(b, e, b.chat.Reply, assistantNoteDestination{ids, center})
 }
 

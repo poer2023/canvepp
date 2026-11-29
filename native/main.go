@@ -188,13 +188,13 @@ func main() {
 				return
 			}
 			ev.PreventDefault()
-			if a.closing {
+			if a.closing || a.notesLibrary.switching {
 				return
 			}
 			if (tray != nil || len(a.noteWindows.open) > 0) && !a.exitFromTray {
 				a.closing = true
 				a.commitCanvasText()
-				a.afterCanvasNoteCommits(func(err error) {
+				a.afterWorkspaceNoteCommits(func(err error) {
 					a.closing = false
 					if err != nil {
 						a.exitFromTray = false
@@ -210,7 +210,7 @@ func main() {
 				})
 				return
 			}
-			if a.backupSettings.busy || a.importSettings.busy || a.importNoteSettings.busy || a.restoreSettings.busy || a.openLibrarySettings.busy {
+			if a.backupSettings.busy || a.importSettings.busy || a.importNoteSettings.busy || a.restoreSettings.busy || a.openLibrarySettings.busy || a.notesLibrary.export.busy {
 				a.exitFromTray = false
 				revealWorkspace()
 				a.message("资料库操作完成后即可关闭")
@@ -243,7 +243,7 @@ func main() {
 				exitFailed(err)
 				return
 			}
-			a.afterCanvasNoteCommits(func(noteErr error) {
+			a.afterWorkspaceNoteCommits(func(noteErr error) {
 				if noteErr == nil {
 					noteErr = a.flushNoteWindowFrames()
 				}

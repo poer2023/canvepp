@@ -12,7 +12,7 @@ const pageInset float32 = 20
 func pageHeader(c *ui.Context, title, backLabel string, back func(), meta func()) {
 	ui.Row(c).FillWidth().Height(workspaceHeaderHeight).Padding(0, pageInset).Gap(8).AlignItems(ui.Center).Children(func() {
 		iconButton(c, "back", backLabel, back)
-		fittingLabel(c, title, 18, 500).Grow(1)
+		fittingLabel(c, title, 18, 500).TextColor(c.Theme().Text).Grow(1)
 		if meta != nil {
 			meta()
 		}
