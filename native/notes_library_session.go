@@ -1,8 +1,6 @@
 package main
 
 import (
-	"strings"
-
 	"canvepp/native/internal/noteview"
 )
 
@@ -20,6 +18,7 @@ func (a *desktop) selectLibraryNote(id string, focusBody bool) {
 	a.leaveNotesLibrary(func() {
 		l.selected, l.purgeID, l.purgeOpen = id, "", false
 		l.titleID, l.editorErr, l.saveErr = "", nil, nil
+		l.preview, l.titleFocus = nil, false
 		if focusBody {
 			a.focusLibraryNoteBody()
 		}
@@ -28,12 +27,11 @@ func (a *desktop) selectLibraryNote(id string, focusBody bool) {
 
 func (a *desktop) startLibraryNote(item NoteListEntry) *noteEditSession {
 	l := &a.notesLibrary
-	if a.notes.library != nil || l.switching || item.DeletedAt != "" || item.Pinned {
+	if a.notes.library != nil || l.switching || item.DeletedAt != "" {
 		return a.notes.library
 	}
-	edit, err := a.BeginGlobalNoteEdit(item.ID, noteview.EditorOptions{
+	options := noteview.EditorOptions{
 		OnCommit: func(reason noteview.CommitReason) {
-			a.saveLibraryNote()
 			if reason != noteview.CommitBlur {
 				l.focusRow = item.ID
 			}
@@ -45,7 +43,17 @@ func (a *desktop) startLibraryNote(item NoteListEntry) *noteEditSession {
 				l.focusRow = item.ID
 			}
 		},
-	})
+	}
+	if l.preview != nil && l.preview.note.ID == item.ID {
+		return l.preview
+	}
+	if a.noteEditOwner(item.ID) != nil {
+		l.preview = a.newLibraryNoteEdit(item.ID, options)
+		l.preview.passive = true
+		l.preview.input.SetLocked(true)
+		return l.preview
+	}
+	edit, err := a.BeginGlobalNoteEdit(item.ID, options)
 	l.editorErr = err
 	return edit
 }
@@ -54,23 +62,15 @@ func (a *desktop) focusLibraryNoteBody() {
 	l := &a.notesLibrary
 	if index := l.rowIndex(l.selected); index >= 0 {
 		if edit := a.startLibraryNote(l.entries[index]); edit != nil && !l.switching {
-			edit.input.Focus()
+			a.useNoteEditor(edit, edit.input.Focus)
 		}
 	}
 }
 
-// End saves the two fields before navigation. Keep the editor mounted and
-// retain its draft if either write fails.
 func (a *desktop) finishLibraryNote(end bool, done func(error)) {
 	l := &a.notesLibrary
 	if l.switching {
-		return
-	}
-	if l.saving {
-		l.saveAgain = true
-		if end {
-			l.next = done
-		}
+		done(errNoteEditPending)
 		return
 	}
 	if a.notes.library == nil {
@@ -79,48 +79,23 @@ func (a *desktop) finishLibraryNote(end bool, done func(error)) {
 	}
 	l.switching, l.saving = end, true
 	edit := a.notes.library
-	id, rawTitle := edit.note.ID, l.title
-	title := strings.TrimSpace(rawTitle)
 	complete := func(err error) {
 		l.switching, l.saving = false, false
 		l.saveErr = err
-		if a.win != nil {
-			a.win.Invalidate()
+		if end && err == nil {
+			edit.passive = true
+			edit.tools.linkEdit = nil
+			edit.input.Reload(edit.note.Body)
+			l.preview = edit
 		}
-		next, again := l.next, l.saveAgain
-		l.next, l.saveAgain = nil, false
+		a.refreshNotePreview(edit)
 		done(err)
-		if next != nil {
-			if err != nil {
-				next(err)
-			} else {
-				a.finishLibraryNote(true, next)
-			}
-		} else if err == nil && again && !end {
-			a.saveLibraryNote()
-		}
 	}
-	a.CommitGlobalNoteEdit(func(err error) {
-		if err == nil && l.titleID == id {
-			if title != strings.TrimSpace(l.savedTitle) {
-				current := edit.note
-				content := current.Content()
-				content.Title = title
-				_, err = a.UpdateGlobalNote(id, current.Revision, content)
-			}
-			if err == nil {
-				l.savedTitle = title
-				if l.title == rawTitle {
-					l.title = title
-				}
-			}
-		}
-		if err == nil && end {
-			a.EndGlobalNoteEdit(complete)
-			return
-		}
-		complete(err)
-	})
+	if end {
+		a.EndGlobalNoteEdit(complete)
+	} else {
+		a.CommitGlobalNoteEdit(complete)
+	}
 }
 
 func (a *desktop) saveLibraryNote() {

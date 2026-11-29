@@ -91,12 +91,15 @@ func (a *desktop) noteLibraryMenu(c *ui.Context, m *ui.Menu, item NoteListEntry)
 }
 
 func (a *desktop) changeLibraryNoteColor(id, color string) {
-	a.leaveNotesLibrary(func() {
-		n, err := a.store.Note(id)
-		if err == nil && n.Color != color {
-			content := n.Content()
+	edit := a.notes.library
+	if edit == nil || edit.note.ID != id {
+		return
+	}
+	a.CommitGlobalNoteEdit(func(err error) {
+		if err == nil && a.notes.library == edit && !edit.ending && edit.note.Color != color {
+			content := edit.note.Content()
 			content.Color = color
-			_, err = a.UpdateGlobalNote(id, n.Revision, content)
+			_, err = a.UpdateGlobalNote(id, edit.note.Revision, content)
 			if err == nil {
 				a.rememberNoteWindowColor(color)
 			}

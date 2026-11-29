@@ -3,6 +3,9 @@ package main
 import (
 	"errors"
 	"time"
+	"unicode/utf8"
+
+	"canvepp/native/internal/notedoc"
 
 	"canvepp/native/internal/noteview"
 	"canvepp/native/internal/nsdesk"
@@ -47,6 +50,9 @@ type floatingNote struct {
 	stopOpening              func() bool
 	closing                  bool
 	resizeAt                 *Point
+	titleDrag                noteTitleDrag
+	countedBody              string
+	characters               int
 	colorButton, closeButton ui.Handle
 }
 
@@ -88,7 +94,15 @@ func (a *desktop) pinGlobalNote(canvas *Editor, node Node) error {
 		return err
 	}
 	if a.notes.library != nil && a.notes.library.node.noteIdentity() == noteID {
-		return errors.New("请先结束当前便签编辑")
+		a.finishLibraryNote(true, func(err error) {
+			if err == nil {
+				err = a.pinGlobalNote(canvas, node)
+			}
+			if err != nil {
+				a.message(err.Error())
+			}
+		})
+		return nil
 	}
 	if edit := a.notes.active; edit != nil && edit.node.noteIdentity() == noteID {
 		a.commitCanvasNote()
@@ -171,6 +185,10 @@ func (a *desktop) createNoteWindow(scope *core.Scope, canvas *Editor, node Node,
 	w := a.newFloatingNote(canvas, node, frame)
 	w.opening = true
 	w.edit.placing, w.edit.newNote = placing, placing
+	if !placing && a.noteEditOwner(noteID) != nil {
+		w.edit.passive = true
+		w.edit.input.SetLocked(true)
+	}
 	if focus {
 		w.edit.input.Focus()
 	}
@@ -241,7 +259,7 @@ func (a *desktop) newFloatingNote(canvas *Editor, node Node, frame NoteWindow) *
 			}
 		},
 		OnCommit: func(noteview.CommitReason) {
-			if a.placePendingNoteWindow(w) == nil {
+			if !w.edit.ending && !w.edit.passive && a.placePendingNoteWindow(w) == nil {
 				a.commitNoteSession(w.edit)
 				a.settleCanvasNoteCommits()
 			}
@@ -273,8 +291,12 @@ func (a *desktop) placeFloatingNote(w *floatingNote, body, title string) bool {
 }
 
 func (a *desktop) placePendingNoteWindow(w *floatingNote) error {
-	if w.edit.placing && w.edit.body != "" {
-		a.noteSessionChanged(w.edit, w.edit.body)
+	if w.edit.placing {
+		if w.edit.body != "" {
+			a.noteSessionChanged(w.edit, w.edit.body)
+		} else if title := a.noteSessionTitle(w.edit); title != "" {
+			a.placeFloatingNote(w, "", title)
+		}
 		a.invalidateNoteWindow(w.record.NoteID)
 		return w.edit.err
 	}
@@ -332,6 +354,7 @@ func (a *desktop) noteWindowFrameChanged(w *floatingNote, frame core.WindowFrame
 		observeNoteWindowBlur(w.win, func() {
 			w.win.Update(func() {
 				if a.noteWindows.open[w.record.NoteID] == w && !w.win.IsFocused() {
+					w.titleDrag = noteTitleDrag{}
 					w.edit.input.Blur()
 					a.commitNoteSession(w.edit)
 					a.settleCanvasNoteCommits()
@@ -380,7 +403,7 @@ func (a *desktop) saveNoteWindowFrame(w *floatingNote) {
 // CloseNoteWindow commits the floating session and records a deliberate close.
 func (a *desktop) CloseNoteWindow(nodeID string) {
 	w := a.noteWindows.open[nodeID]
-	if w == nil || w.closing || a.closing {
+	if w == nil || w.closing || a.closing || w.edit.ending {
 		return
 	}
 	if a.placePendingNoteWindow(w) != nil {
@@ -406,7 +429,7 @@ func (a *desktop) CloseNoteWindow(nodeID string) {
 			w.record.Open = true
 		}
 		w.closing = false
-		w.edit.input.SetLocked(false)
+		w.edit.input.SetLocked(w.edit.passive)
 		a.invalidateNoteWindow(nodeID)
 	})
 }
@@ -450,7 +473,11 @@ func (a *desktop) syncNoteWindows(canvas *Editor) {
 }
 
 func (a *desktop) syncFloatingNoteContent(w *floatingNote, note Note) {
-	a.syncNoteSessionContent(w.edit, note)
+	if w.edit.passive {
+		a.syncPassiveNote(w.edit, note)
+	} else {
+		a.syncNoteSessionContent(w.edit, note)
+	}
 	if w.color != note.Color {
 		w.color = note.Color
 	}
@@ -559,7 +586,7 @@ func (a *desktop) restoreNoteWindow(record NoteWindow) {
 func (a *desktop) lockNoteWindows(locked bool) error {
 	var firstErr error
 	for _, w := range a.noteWindows.open {
-		w.edit.input.SetLocked(locked || w.closing)
+		w.edit.input.SetLocked(locked || w.closing || w.edit.passive)
 		if locked {
 			if err := a.placePendingNoteWindow(w); err == nil {
 				a.commitNoteSession(w.edit)
@@ -608,6 +635,14 @@ func paintNoteWindowPin(p *ui.Painter, n Node, rect, viewport ui.Rect) {
 	if badge.X < viewport.X+viewport.W && badge.Y < viewport.Y+viewport.H &&
 		badge.X+badge.W > viewport.X && badge.Y+badge.H > viewport.Y {
 		p.Fill(badge, bg, 2)
-		p.Icon(noteWindowPinGlyph, ui.Rect{X: badge.X + 2, Y: badge.Y, W: 11, H: 11}, style.Colors.Text)
+		p.Icon(noteDesktopGlyph, ui.Rect{X: badge.X + 2, Y: badge.Y, W: 11, H: 11}, style.Colors.Text)
 	}
+}
+
+func (w *floatingNote) characterCount() int {
+	if w.countedBody != w.edit.body {
+		w.countedBody = w.edit.body
+		w.characters = utf8.RuneCountInString(notedoc.Parse(w.countedBody).PlainText())
+	}
+	return w.characters
 }

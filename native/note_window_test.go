@@ -30,10 +30,6 @@ func TestNoteWindowCommitsToItsOwnHistory(t *testing.T) {
 	a, e := f.a, f.e
 	w := attachTestNoteWindow(t, f)
 	id := w.record.NoteID
-	a.beginCanvasNote(*e.Node(id), false, nil)
-	if a.notes.active != nil || !a.IsNoteWindowOpen(id) {
-		t.Fatal("canvas did not reuse the floating editor")
-	}
 	a.createCanvas()
 	other := a.editor
 	a.noteSessionChanged(w.edit, "第一轮")
@@ -312,7 +308,8 @@ func TestNativeNoteWindowEditingKeys(t *testing.T) {
 	if !app.Find("label:便签颜色").Focused {
 		t.Fatal("the note toolbar is not keyboard reachable")
 	}
-	f.wait(t, app, func() bool { return len(a.notes.pending) == 0 })
+	app.Advance(50 * time.Millisecond)
+	f.wait(t, app, func() bool { return f.savedBody(t, id) == "原稿修改接着失焦" })
 	if n := mustNote(t, f.store, id); n.Body != "原稿修改接着失焦" || len(w.history.undo) != 3 || len(e.undo) != 0 ||
 		a.editor == e || len(a.editor.undo) != 0 {
 		t.Fatal("leaving the editor did not commit a distinct undo step", n.Body, len(w.history.undo))

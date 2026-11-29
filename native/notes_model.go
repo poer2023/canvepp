@@ -115,9 +115,11 @@ func (s *Store) ApplyNoteDelta(d NoteDelta, forward bool) error {
 
 type noteHistory struct {
 	undo, redo []NoteDelta
+	group      *noteEditSession
 }
 
 func (h *noteHistory) push(d NoteDelta) {
+	h.group = nil
 	if len(h.undo) == undoLimit {
 		h.undo = slices.Delete(h.undo, 0, 1)
 	}
@@ -125,7 +127,20 @@ func (h *noteHistory) push(d NoteDelta) {
 	h.redo = nil
 }
 
+func (h *noteHistory) recordEdit(edit *noteEditSession, d NoteDelta) {
+	if h.group == edit && len(h.undo) > 0 {
+		last := &h.undo[len(h.undo)-1]
+		if last.After == d.Before {
+			last.After = d.After
+			return
+		}
+	}
+	h.push(d)
+	h.group = edit
+}
+
 func (h *noteHistory) apply(s *Store, redo bool) (string, error) {
+	h.group = nil
 	from, to := &h.undo, &h.redo
 	if redo {
 		from, to = to, from
@@ -248,19 +263,151 @@ func (a *desktop) PlaceNoteOnCanvas(noteID, projectID string, at Point) (Node, e
 	return e.PlaceNote(noteID, at)
 }
 
-func (a *desktop) noteEditBusy(id string) bool {
-	if a.notes.active != nil && a.notes.active.node.noteIdentity() == id || a.notes.library != nil && a.notes.library.node.noteIdentity() == id {
-		return true
-	}
-	for _, p := range a.notes.pending {
-		if p.node.noteIdentity() == id && !p.discarded {
-			return true
+// noteEditOwner includes draining canvas edits so their draft cannot be
+// overwritten by a host taking over before the commit completes.
+func (a *desktop) noteEditOwner(id string) *noteEditSession {
+	for _, edit := range []*noteEditSession{a.notes.active, a.notes.library} {
+		if edit != nil && !edit.discarded && edit.node.noteIdentity() == id {
+			return edit
 		}
 	}
-	if w := a.noteWindows.open[id]; w != nil {
-		return w.edit.body != w.edit.note.Body || w.edit.writing || len(w.edit.commits) != 0
+	if w := a.noteWindows.open[id]; w != nil && !w.edit.passive && !w.edit.discarded {
+		return w.edit
 	}
-	return false
+	for _, edit := range a.notes.pending {
+		if edit.node.noteIdentity() == id && !edit.discarded {
+			return edit
+		}
+	}
+	return nil
+}
+
+func (a *desktop) noteEditBusy(id string) bool {
+	edit := a.noteEditOwner(id)
+	return edit != nil && (a.notes.active == edit || a.notes.library == edit ||
+		edit.body != edit.note.Body || a.noteSessionTitle(edit) != edit.note.Title ||
+		edit.writing || len(edit.commits) != 0 || edit.ending)
+}
+
+var errNoteEditPending = errors.New("当前便签操作尚未完成")
+
+// claimNoteEdit serializes a handoff through the originating host's save
+// queue. A failed save leaves the source mounted and able to retry.
+func (a *desktop) claimNoteEdit(id string, target *noteEditSession, done func(error)) {
+	if a.closing || a.closed {
+		done(errNoteWindowBusy)
+		return
+	}
+	owner := a.noteEditOwner(id)
+	if owner == nil || owner == target {
+		done(nil)
+		return
+	}
+	if owner.ending || owner.tools.busy || owner.tools.file.busy {
+		done(errNoteEditPending)
+		return
+	}
+	if owner == a.notes.library {
+		a.finishLibraryNote(true, done)
+		return
+	}
+	w := a.noteWindows.open[id]
+	if w != nil && w.edit == owner && w.closing {
+		done(errors.New("正在关闭便签窗口"))
+		return
+	}
+	owner.ending = true
+	owner.input.SetLocked(true)
+	a.afterNoteSessionCommit(owner, func(err error) {
+		owner.ending = false
+		if err != nil {
+			owner.input.SetLocked(false)
+		} else {
+			switch {
+			case a.notes.active == owner:
+				a.notes.active = nil
+			case w != nil && w.edit == owner:
+				owner.passive = true
+				w.history.group = nil
+				owner.tools.title = nil
+				owner.tools.linkEdit = nil
+				owner.input.Reload(owner.note.Body)
+			}
+		}
+		done(err)
+		a.refreshNotePreview(owner)
+	})
+}
+
+// useNoteEditor runs a focus or toolbar gesture in the host that requested it.
+func (a *desktop) useNoteEditor(edit *noteEditSession, action func()) {
+	if a.closing || a.closed || edit.ending || edit.discarded || edit.tools.busy {
+		return
+	}
+	if !edit.passive {
+		if a.noteSessionLive(edit) {
+			action()
+		}
+		return
+	}
+	id := edit.node.noteIdentity()
+	a.claimNoteEdit(id, edit, func(err error) {
+		l := &a.notesLibrary
+		w := a.noteWindows.open[id]
+		if err == nil {
+			note, loadErr := a.store.Note(id)
+			if loadErr != nil || note.DeletedAt != "" || a.closing || a.closed {
+				return
+			}
+			if w == nil || w.edit != edit || w.closing {
+				if l.preview != edit || l.selected != id || l.switching || a.notes.library != nil {
+					return
+				}
+				a.notes.library, l.preview = edit, nil
+				l.saveErr, l.editorErr = nil, nil
+			}
+			edit.note, edit.body, edit.node.Config.Text = note, note.Body, note.Body
+			edit.node.NoteColor = note.Color
+			edit.input.Reload(note.Body)
+			edit.baseline = edit.input.Markdown()
+			edit.passive, edit.historyError = false, nil
+			edit.input.SetLocked(false)
+			action()
+		} else if w != nil && w.edit == edit {
+			edit.historyError = err
+		} else {
+			l.editorErr = err
+		}
+		a.refreshNotePreview(edit)
+	})
+}
+
+func (a *desktop) syncPassiveNote(edit *noteEditSession, note Note) {
+	edit.note, edit.node.Config.Text, edit.node.NoteColor = note, note.Body, note.Color
+	body := a.noteWithLiveBody(note).Body
+	if edit.body != body {
+		edit.body = body
+		edit.input.Reload(body)
+		edit.baseline = edit.input.Markdown()
+	}
+}
+
+// The persisted revision drives indexes. Only read-only surfaces use the
+// current editor's uncommitted Markdown, including during a failed handoff.
+func (a *desktop) refreshNotePreview(edit *noteEditSession) {
+	a.invalidateNoteTools(edit)
+	if preview := a.notesLibrary.preview; preview != nil && preview.note.ID == edit.note.ID {
+		if preview.tools.editor.Valid() {
+			preview.tools.editor.Invalidate()
+		}
+	}
+}
+
+func (a *desktop) noteWithLiveBody(note Note) Note {
+	if edit := a.noteEditOwner(note.ID); edit != nil && !edit.placing {
+		note.Body = edit.body
+	}
+	return note
 }
 
 // refreshGlobalNote reconciles an application-originated commit with every
@@ -344,17 +491,26 @@ func (a *desktop) PurgeGlobalNote(id string, revision int) error {
 // BeginGlobalNoteEdit reserves the note for the library editor. The session
 // stays reserved until EndGlobalNoteEdit has saved its last snapshot.
 func (a *desktop) BeginGlobalNoteEdit(id string, options noteview.EditorOptions) (*noteEditSession, error) {
-	if a.closing || a.closed || a.notes.library != nil || a.noteEditBusy(id) || a.noteWindows.open[id] != nil {
+	if a.closing || a.closed || a.notes.library != nil || a.noteEditOwner(id) != nil {
 		return nil, errors.New("便签正在编辑")
 	}
 	if err := a.store.activeNote(id); err != nil {
 		return nil, err
 	}
+	edit := a.newLibraryNoteEdit(id, options)
+	a.notes.library = edit
+	return edit, nil
+}
+
+func (a *desktop) newLibraryNoteEdit(id string, options noteview.EditorOptions) *noteEditSession {
 	node := newNoteNode("", Point{}, "")
 	node.ID, node.NoteID = id, id
 	var edit *noteEditSession
 	onCommit := options.OnCommit
 	options.OnCommit = func(reason noteview.CommitReason) {
+		if a.notes.library != edit || edit.ending {
+			return
+		}
 		a.commitNoteSession(edit)
 		a.settleCanvasNoteCommits()
 		if onCommit != nil {
@@ -363,8 +519,7 @@ func (a *desktop) BeginGlobalNoteEdit(id string, options noteview.EditorOptions)
 	}
 	edit = a.newNoteEditSession(nil, node, options)
 	edit.committed = &a.notes.libraryHistory
-	a.notes.library = edit
-	return edit, nil
+	return edit
 }
 
 func (a *desktop) CommitGlobalNoteEdit(done func(error)) {
@@ -381,14 +536,18 @@ func (a *desktop) EndGlobalNoteEdit(done func(error)) {
 		done(nil)
 		return
 	}
+	edit.ending = true
 	edit.input.SetLocked(true)
-	a.afterNoteSessionCommit(edit, func(err error) {
+	a.CommitGlobalNoteEdit(func(err error) {
+		edit.ending = false
 		if err == nil {
 			a.notes.library = nil
+			a.notes.libraryHistory.group = nil
 		} else {
 			edit.input.SetLocked(false)
 		}
 		done(err)
+		a.refreshNotePreview(edit)
 	})
 }
 
@@ -401,7 +560,7 @@ func (a *desktop) UpdateGlobalNote(id string, revision int, content NoteContent)
 	old, next, err := a.store.changeNote(id, content, revision, nil, nil)
 	if err == nil && old != next {
 		history := &a.notes.libraryHistory
-		if w := a.noteWindows.open[id]; w != nil {
+		if w := a.noteWindows.open[id]; w != nil && (edit == nil || edit.note.ID != id) {
 			history = &w.history
 		}
 		history.push(NoteDelta{NoteID: id, Before: old.Content(), After: next.Content()})

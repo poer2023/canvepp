@@ -10,22 +10,82 @@ import (
 
 const (
 	noteWindowHeaderHeight = 36
-	noteWindowErrorHeight  = 30
+	noteWindowStatusHeight = 30
 )
 
 var (
 	noteWindowPinGlyph   = glyph(`<path d="m16 3 5 5-4 1-3 4v4l-2 2-7-7 2-2h4l4-3 1-4zM9 15l-6 6"/>`)
 	noteWindowUnpinGlyph = glyph(`<path d="m16 3 5 5-4 1-2 3m-3 7-7-7 2-2h3m-1 5-6 6M3 3l18 18"/>`)
+	noteDesktopGlyph     = glyph(`<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/>`)
 	noteWindowColorGlyph = glyph(`<circle cx="12" cy="12" r="7"/>`)
 )
 
-func noteWindowButton(c *ui.Context, icon *ui.SVG, label string, color ui.Color) ui.Element {
-	button := ui.ButtonBase(c.Key(label)).Label(label).Size(30, 30).
+func noteToolButton(c *ui.Context, icon *ui.SVG, label string, surface noteToolSurface, selected, disabled bool) ui.Element {
+	button := ui.ButtonBase(c.Key(label)).Label(label).Selected(selected).Size(30, 30).
 		Center().Padding(0).Radius(6).Border(0, ui.Transparent)
-	feedback(c, button, ui.Transparent, color).Children(func() {
-		ui.Icon(c, icon).Size(16, 16)
-	})
+	ink := surface.Ink
+	if surface == (noteToolSurface{}) {
+		base := ui.Transparent
+		if selected {
+			base = c.Theme().SurfacePressed
+		}
+		feedback(c, button, base, c.Theme().Text)
+	} else {
+		base := ui.Transparent
+		switch {
+		case disabled:
+			ink = surface.Background.Mix(ink, .48)
+		case button.Pressed():
+			base = surface.Background.Mix(ink, .26)
+		case selected:
+			base = surface.Background.Mix(ink, .19)
+		case button.Hovered() || button.FocusVisible():
+			base = surface.Background.Mix(ink, .12)
+		}
+		button.Background(base).TextColor(ink).Cursor(ui.CursorPointer)
+	}
+	disable(button, disabled).Children(func() { ui.Icon(c, icon).Size(16, 16) })
 	return commandHint(c, button, label)
+}
+
+func (a *desktop) noteBodyTakeover(c *ui.Context, edit *noteEditSession, area ui.Rect) {
+	focus := func() { a.useNoteEditor(edit, edit.input.Focus) }
+	if edit.tools.editor.FocusWithin() {
+		c.DesktopScope().Post(func() {
+			if edit.passive && edit.tools.editor.FocusWithin() {
+				edit.input.Blur()
+				focus()
+			}
+		})
+	}
+	button := ui.ButtonBase(c.Key("edit-note-body")).Label("编辑便签正文").Absolute().Size(area.W, area.H).
+		Left(area.X).Top(area.Y).Border(0, ui.Transparent).Background(ui.Transparent).Cursor(ui.CursorPointer)
+	link := ui.Local(button, "pressed-link", func() string { return "" })
+	button.HandleInput(func(event ui.InputEvent) bool {
+		if event.Kind == ui.InputPointerDown && event.Button == 0 {
+			*link = edit.input.LinkAt(event.X, event.Y)
+		} else if event.Kind == ui.InputKeyDown {
+			*link = ""
+		}
+		return false
+	}).OnClick(func() {
+		if *link != "" {
+			dest := *link
+			*link = ""
+			a.openNoteLink(edit.tools.scope, edit.node.noteIdentity(), dest, func(err error) { a.message(err.Error()) })
+		} else {
+			focus()
+		}
+	})
+}
+
+func (a *desktop) noteWindowHistoryMenu(m *ui.Menu, w *floatingNote) {
+	if m.Item("撤销").Disabled(len(w.history.undo) == 0).Chosen() {
+		a.useNoteEditor(w.edit, func() { a.changeNoteSessionHistory(w.edit, false) })
+	}
+	if m.Item("重做").Disabled(len(w.history.redo) == 0).Chosen() {
+		a.useNoteEditor(w.edit, func() { a.changeNoteSessionHistory(w.edit, true) })
+	}
 }
 
 func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
@@ -35,57 +95,80 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 	background, style := canvasNoteStyle(theme, w.color)
 	ink := style.Colors.Text
 	width, height := c.Size()
-	errorText := w.errorText()
-	status := "便签未保存"
-	if errorText == "" && w.edit.historyError != nil {
-		errorText, status = w.edit.historyError.Error(), "便签撤销状态"
+	edit := w.edit
+	if edit.passive {
+		a.syncPassiveNote(edit, edit.note)
 	}
-	editorHeight := height - noteWindowHeaderHeight - noteToolHeight - 2*canvasNotePadding
-	if errorText != "" {
-		editorHeight -= noteWindowErrorHeight
+	errorText, status := w.errorText(), "已保存"
+	owner := a.noteEditOwner(w.record.NoteID)
+	retry := errorText != "" || owner != nil && owner.err != nil
+	if errorText == "" && retry {
+		errorText = owner.err.Error()
 	}
+	switch {
+	case retry:
+		status = "保存失败"
+	case edit.historyError != nil:
+		errorText, status = edit.historyError.Error(), "便签状态"
+	case owner != nil && owner.saving():
+		status = "保存中"
+	case edit.placing:
+		status = "未保存"
+	}
+	header := noteToolSurface{Background: background, Ink: ink}
+	editorHeight := max(1, height-noteWindowHeaderHeight-noteToolHeight-noteWindowStatusHeight-2*canvasNotePadding)
 	ui.Column(c).Fill().Radius(8).Clip().Background(background).
 		Border(1, background.Mix(ink, .26)).Children(func() {
-		ui.Row(c).FillWidth().Height(noteWindowHeaderHeight).Shrink(0).Padding(0, 4).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("drag")).Width(14).Shrink(0).FillHeight().DragWindow().Cursor(ui.CursorGrab).Label("拖动便签窗口").ContextMenu(func(m *ui.Menu) {
-				if m.Item("撤销").Disabled(len(w.history.undo) == 0).Chosen() {
-					a.changeNoteSessionHistory(w.edit, false)
-				}
-				if m.Item("重做").Disabled(len(w.history.redo) == 0).Chosen() {
-					a.changeNoteSessionHistory(w.edit, true)
-				}
-			})
+		ui.Row(c).FillWidth().Height(noteWindowHeaderHeight).Shrink(0).Padding(0, 4).AlignItems(ui.Center).
+			DragWindow().Cursor(ui.CursorGrab).Children(func() {
+			ui.Box(c.Key("drag")).Width(14).Shrink(0).FillHeight().DragWindow().Cursor(ui.CursorGrab).
+				Label("拖动便签窗口").ContextMenu(func(m *ui.Menu) { a.noteWindowHistoryMenu(m, w) })
 			a.noteWindowTitle(c, w, ink)
-			noteWindowButton(c, noteWindowColorGlyph, "便签颜色", ink).Bind(&w.colorButton).Menu(func(m *ui.Menu) {
+			noteToolButton(c, noteWindowColorGlyph, "便签颜色", header, false, edit.ending).Bind(&w.colorButton).Menu(func(m *ui.Menu) {
 				a.noteWindowColorMenu(m, w)
 			})
 			pin, label := noteWindowPinGlyph, "置顶"
 			if w.record.Pinned {
 				pin, label = noteWindowUnpinGlyph, "取消置顶"
 			}
-			noteWindowButton(c, pin, label, ink).OnClick(func() { a.toggleNoteWindowPin(w) })
-			e, _ := a.noteWindowCard(w.record.NoteID, w.edit.canvas, w.edit.node.ID)
-			disable(noteWindowButton(c, icons["canvas"], "回到画布", ink).OnClick(func() { a.revealNoteWindowCanvas(w) }), e == nil)
-			noteWindowButton(c, icons["close"], "关闭便签窗口", ink).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
+			noteToolButton(c, pin, label, header, w.record.Pinned, false).OnClick(func() { a.toggleNoteWindowPin(w) })
+			e, _ := a.noteWindowCard(w.record.NoteID, edit.canvas, edit.node.ID)
+			noteToolButton(c, icons["canvas"], "回到画布", header, false, e == nil).OnClick(func() { a.revealNoteWindowCanvas(w) })
+			noteToolButton(c, icons["close"], "关闭便签窗口", header, false, false).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
 		})
 		ui.Column(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			a.NoteToolbar(c, w.edit, width-8, func(color string) { a.applyNoteWindowColor(w, color) }).Margin(0, 4, 0, 4)
+			a.NoteToolbar(c, edit, width-8, func(color string) { a.applyNoteWindowColor(w, color) },
+				tintedNoteToolSurface(background, ink)).Margin(0, 4, 0, 4)
 			area := ui.Rect{X: canvasNotePadding, Y: noteToolHeight + canvasNotePadding, W: width - 2*canvasNotePadding, H: editorHeight}
-			a.NoteEditor(c.Key("editor"), w.edit, area.W, area.H, style).
+			a.NoteEditor(c.Key("editor"), edit, area.W, area.H, style).
 				Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)
-			a.NoteEditorOverlays(c, w.edit, width, editorHeight+noteToolHeight+2*canvasNotePadding, area)
+			if edit.passive {
+				a.noteBodyTakeover(c, edit, area)
+			} else {
+				a.NoteEditorOverlays(c, edit, width, editorHeight+noteToolHeight+2*canvasNotePadding, area)
+			}
+		})
+		ui.Row(c.Key("note-window-status")).Role(ui.RoleStatus).Label(status).FillWidth().Height(noteWindowStatusHeight).
+			Shrink(0).Padding(0, 8).Gap(4).AlignItems(ui.Center).Children(func() {
+			label := status
+			if errorText != "" {
+				label += " · " + errorText
+			}
+			flatTip(c, ui.Text(c, label).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(ink), label)
+			if retry {
+				noteToolButton(c, icons["refresh"], "重试保存便签", header, false, false).OnClick(func() {
+					if edit.passive && w.errorText() == "" && owner != nil {
+						a.afterNoteSessionCommit(owner, func(error) { a.refreshNotePreview(owner) })
+					} else {
+						a.retryNoteWindow(w)
+					}
+				})
+			} else {
+				ui.Textf(c, "%d 字", w.characterCount()).FontSize(11).TextColor(ink)
+			}
 		})
 		if runtime.GOOS == "windows" {
 			a.noteWindowResizeGrip(c, w, width, height, ink)
-		}
-		if errorText != "" {
-			ui.Row(c.Key("save-error")).Role(ui.RoleStatus).Label(status).FillWidth().Height(noteWindowErrorHeight).
-				Padding(0, 6).Gap(4).AlignItems(ui.Center).Children(func() {
-				flatTip(c, ui.Text(c, errorText).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(ink), errorText)
-				if status == "便签未保存" {
-					noteWindowButton(c, icons["refresh"], "重试保存便签", ink).OnClick(func() { a.retryNoteWindow(w) })
-				}
-			})
 		}
 	})
 }
@@ -158,7 +241,7 @@ func (a *desktop) toggleNoteWindowPin(w *floatingNote) {
 func (a *desktop) noteWindowColorMenu(m *ui.Menu, w *floatingNote) {
 	for i, swatch := range noteColors {
 		if m.Item(noteColorLabels[i]).Checked(w.color == swatch.Name).Chosen() {
-			a.applyNoteWindowColor(w, swatch.Name)
+			a.useNoteEditor(w.edit, func() { a.applyNoteWindowColor(w, swatch.Name) })
 		}
 	}
 }
@@ -193,11 +276,12 @@ func (a *desktop) setFloatingNoteColor(w *floatingNote, color string) {
 }
 
 func (a *desktop) rememberNoteWindowColor(color string) {
-	if _, err := a.store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES(?,?)", canvasNoteColorKey, color); err != nil {
-		a.message("便签颜色偏好未保存：" + err.Error())
-		return
-	}
 	a.notes.color = color
+	if a.store != nil {
+		if _, err := a.store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES(?,?)", canvasNoteColorKey, color); err != nil {
+			a.message("便签颜色偏好未保存：" + err.Error())
+		}
+	}
 }
 
 func (a *desktop) revealNoteWindowCanvas(w *floatingNote) {
@@ -246,22 +330,25 @@ func (a *desktop) setRestoreNoteWindows(enabled bool) {
 func (a *desktop) noteWindowTitle(c *ui.Context, w *floatingNote, ink ui.Color) {
 	edit := w.edit
 	if edit.tools.title == nil {
-		name := edit.note.DisplayName()
+		name := a.noteWithLiveBody(edit.note).DisplayName()
 		title := ui.Row(c.Key("title")).Grow(1).MinWidth(0).FillHeight().AlignItems(ui.Center).
-			Focusable().Label("便签标题").Description(name).Cursor(ui.CursorPointer)
+			Focusable().Label("便签标题").Description(name).Cursor(ui.CursorGrab)
+		if w.titleDrag.active {
+			title.Cursor(ui.CursorGrabbing)
+		}
 		begin := func() {
-			if !edit.tools.busy {
+			a.useNoteEditor(edit, func() {
 				value := edit.note.Title
 				edit.tools.title = &value
-			}
+			})
 		}
+		scope := c.DesktopScope()
 		title.HandleInput(func(event ui.InputEvent) bool {
-			if event.Kind == ui.InputPointerDown && event.Button == 0 && event.Clicks == 2 {
-				begin()
-				return true
-			}
-			return false
-		}).OnKeyDown(func(event core.KeyEvent) bool {
+			return w.titleDrag.handle(event, begin, func(dx, dy float32) {
+				frame := scope.Env().WindowFrame()
+				scope.SetWindowFrame(core.WindowFrame{X: frame.X + core.Points(dx), Y: frame.Y + core.Points(dy), Move: true})
+			})
+		}).ContextMenu(func(m *ui.Menu) { a.noteWindowHistoryMenu(m, w) }).OnKeyDown(func(event core.KeyEvent) bool {
 			if event.Key == "enter" {
 				begin()
 				return true
@@ -274,42 +361,65 @@ func (a *desktop) noteWindowTitle(c *ui.Context, w *floatingNote, ink ui.Color) 
 		return
 	}
 	value := edit.tools.title
-	cancel := func() {
-		edit.tools.title = nil
-		edit.input.Focus()
-	}
-	c.OnShortcut(0, ui.KeyEscape, cancel)
-	submit := func() {
-		if edit.tools.titleBusy || edit.tools.title == nil {
+	submit := func(focusBody bool) {
+		if edit.ending || edit.tools.title != value {
 			return
 		}
 		if edit.placing {
 			title := strings.TrimSpace(*value)
-			if title == "" || a.placeFloatingNote(w, "", title) {
-				cancel()
-			}
-			return
-		}
-		edit.tools.titleBusy = true
-		a.afterNoteSessionCommit(edit, func(err error) {
-			edit.tools.titleBusy = false
-			if !a.noteSessionLive(edit) || edit.tools.title != value {
+			if title != "" && !a.placeFloatingNote(w, "", title) {
 				return
 			}
-			if err == nil {
-				content := edit.note.Content()
-				content.Title = strings.TrimSpace(*value)
-				_, err = a.UpdateGlobalNote(edit.note.ID, edit.note.Revision, content)
+		}
+		a.afterNoteSessionCommit(edit, func(err error) {
+			if err == nil && edit.tools.title == value && strings.TrimSpace(*value) == edit.note.Title {
+				edit.tools.title = nil
+				if focusBody {
+					edit.input.Focus()
+				}
 			}
-			if err == nil {
-				cancel()
-			} else {
-				a.noteToolError(edit, "便签标题未保存", err)
-			}
-			a.invalidateNoteTools(edit)
+			a.refreshNotePreview(edit)
 		})
 	}
-	ui.TextInput(c.Key("title-input"), value).Label("编辑便签标题").Placeholder("便签标题").
-		Grow(1).MinWidth(0).Height(27).Padding(3, 5).FontSize(12).TextColor(ink).AutoFocus().OnSubmit(submit).
-		OnTextKey(func(ui.TextKey) bool { cancel(); return true }, "escape")
+	field := ui.TextInput(c.Key("title-input"), value).Label("编辑便签标题").Placeholder("便签标题").
+		Grow(1).MinWidth(0).Height(27).Padding(3, 5).FontSize(12).TextColor(ink).AutoFocus().
+		OnChange(func() { a.scheduleNoteAutosave(edit) }).OnBlur(func() { submit(false) }).OnSubmit(func() { submit(true) }).
+		OnTextKey(func(key ui.TextKey) bool {
+			submit(true)
+			return true
+		}, "escape", "mod+enter")
+	disable(field, edit.ending || w.closing)
+}
+
+type noteTitleDrag struct {
+	at              ui.Point
+	active, pressed bool
+}
+
+func (drag *noteTitleDrag) handle(event ui.InputEvent, rename func(), move func(dx, dy float32)) bool {
+	switch event.Kind {
+	case ui.InputPointerDown:
+		if event.Button != 0 {
+			return false
+		}
+		*drag = noteTitleDrag{at: ui.Point{X: event.PageX, Y: event.PageY}, pressed: event.Clicks != 2}
+		if event.Clicks == 2 {
+			rename()
+		}
+	case ui.InputPointerMove:
+		if !drag.pressed {
+			return false
+		}
+		dx, dy := event.PageX-drag.at.X, event.PageY-drag.at.Y
+		if !drag.active && dx*dx+dy*dy < 9 {
+			return false
+		}
+		drag.active = true
+		move(dx, dy)
+	case ui.InputPointerUp:
+		*drag = noteTitleDrag{}
+	default:
+		return false
+	}
+	return true
 }

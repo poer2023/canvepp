@@ -5,7 +5,7 @@ import ui "canvepp/native/internal/nsview"
 const canvasNoteToolbarButtons = 4
 
 func init() {
-	icons["note-pin"], icons["note-unpin"] = noteWindowPinGlyph, noteWindowUnpinGlyph
+	icons["note-pin"], icons["note-unpin"] = noteDesktopGlyph, noteDesktopGlyph
 }
 
 // Labels are in noteColors order.
@@ -114,26 +114,29 @@ func (a *desktop) canvasNoteColorMenu(c *ui.Context, n *Node) (ui.Element, bool)
 }
 
 func (a *desktop) changeCanvasNoteColor(n *Node, color string) {
-	if !n.isNote() || !a.editor.visible(*n) || a.noteEditBusy(n.noteIdentity()) {
+	canvas, node := a.editor, *n
+	if !node.isNote() || !canvas.visible(node) {
 		return
 	}
-	current := a.editor.resolvedNote(*n)
-	if current.NoteColor == color {
-		return
-	}
-	updated := current
-	updated.NoteColor = color
-	if err := a.editor.Edit(updated); err != nil {
-		a.message(err.Error())
-		return
-	}
-	a.notes.color = color
-	if a.store != nil {
-		if _, err := a.store.DB.Exec(`INSERT INTO native_meta VALUES(?,?)
-			ON CONFLICT(key) DO UPDATE SET value=excluded.value`, canvasNoteColorKey, color); err != nil {
-			a.message("便签颜色偏好未保存：" + err.Error())
+	a.claimNoteEdit(node.noteIdentity(), nil, func(err error) {
+		if err != nil {
+			a.message(err.Error())
+			return
 		}
-	}
+		current := canvas.Node(node.ID)
+		if current == nil || !canvas.visible(*current) {
+			return
+		}
+		updated := canvas.resolvedNote(*current)
+		if updated.NoteColor != color {
+			updated.NoteColor = color
+			if err := canvas.Edit(updated); err != nil {
+				a.message(err.Error())
+				return
+			}
+			a.rememberNoteWindowColor(color)
+		}
+	})
 }
 
 func (a *desktop) canvasNotePinButton(c *ui.Context, e *Editor, id string) ui.Element {

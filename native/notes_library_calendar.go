@@ -115,14 +115,17 @@ func (a *desktop) noteLibraryCalendarView(c *ui.Context) {
 			}
 		})
 	}
-	thinScroll(ui.Scroll(c.Key(state.view)), nil).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		for i := 0; i < len(days); i += columns {
-			ui.Row(c.Key(days[i].DateKey)).FillWidth().Shrink(0).Children(func() {
-				for _, day := range days[i:min(i+columns, len(days))] {
-					a.noteLibraryCalendarDay(c, day, state)
-				}
-			})
-		}
+	thinScroll(ui.Scroll(c.Key(state.view)), nil).Label("便签日历日期").Grow(1).MinHeight(0).FillWidth().Children(func() {
+		ui.Column(c.Key("calendar-grid")).FillWidth().Shrink(0).
+			BorderWidth(0, 0, 1, 1).BorderColor(t.Border).Children(func() {
+			for i := 0; i < len(days); i += columns {
+				ui.Row(c.Key(days[i].DateKey)).FillWidth().Shrink(0).Children(func() {
+					for _, day := range days[i:min(i+columns, len(days))] {
+						a.noteLibraryCalendarDay(c, day, state)
+					}
+				})
+			}
+		})
 	})
 }
 
