@@ -100,7 +100,7 @@ func (a *desktop) archiveOverviewPicture(item libraryEntry) {
 	if placement != nil {
 		n.Config = placement.Config
 	}
-	e.Trash = append(e.Trash, Trash{ID: uuid(), ProjectID: e.Project.ID, Node: n, Assets: []string{asset.ID}, Display: asset.ID, DeletedAt: timestamp()})
+	e.addTrash(Trash{ID: uuid(), ProjectID: e.Project.ID, Node: n, Assets: []string{asset.ID}, Display: asset.ID, DeletedAt: timestamp()})
 	e.recordCommand(command{Label: "删除", Nodes: []nodeDelta{{Before: &n}}}, "")
 	e.changed()
 	a.message("已将图片移入回收站")

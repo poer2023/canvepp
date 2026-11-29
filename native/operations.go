@@ -110,7 +110,23 @@ func (e *Editor) recordCommand(c command, prefix string) {
 			o.Text = "重做：" + title
 		}
 	}
+	e.appendOperation(o, true)
+}
+
+func (e *Editor) appendOperation(o Operation, pending bool) {
 	e.Events = append(e.Events, o)
+	if pending {
+		c := &e.saveChanges
+		c.mu.Lock()
+		c.events = append(c.events, o)
+		c.mu.Unlock()
+	}
+}
+
+func (e *Editor) showRunOperation(o Operation, pending bool) {
+	if !slices.ContainsFunc(e.Events, func(old Operation) bool { return old.ID == o.ID }) {
+		e.appendOperation(o, pending)
+	}
 }
 
 func (s *Store) Operations(project string) ([]Operation, error) {
@@ -167,7 +183,9 @@ func cancelOperation(r NativeRun) Operation {
 }
 func saveOperations(tx *sql.Tx, events []Operation) error {
 	for _, o := range events {
-		if _, err := tx.Exec("INSERT INTO operation_events VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body WHERE rtrim(json_extract(excluded.body,'$.updatedAt'),'Z') >= rtrim(json_extract(operation_events.body,'$.updatedAt'),'Z')", o.ID, o.ProjectID, string(encode(o))); err != nil {
+		if _, err := tx.Exec(`INSERT INTO operation_events VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body
+			WHERE operation_events.body <> excluded.body
+			AND rtrim(json_extract(excluded.body,'$.updatedAt'),'Z') >= rtrim(json_extract(operation_events.body,'$.updatedAt'),'Z')`, o.ID, o.ProjectID, string(encode(o))); err != nil {
 			return err
 		}
 	}

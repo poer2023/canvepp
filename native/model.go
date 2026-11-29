@@ -179,6 +179,7 @@ type Editor struct {
 	retryingSave bool
 	Events       []Operation
 	Purged       map[string]bool
+	saveChanges  canvasSaveChanges
 }
 
 func newEditor(p Project, assets []Asset, trash []Trash) *Editor {
@@ -390,7 +391,7 @@ func (e *Editor) apply(c command, forward bool) {
 						ids = append(ids, a.ID)
 					}
 				}
-				e.Trash = append(e.Trash, Trash{uuid(), e.Project.ID, n, edges, ids, n.Asset, timestamp()})
+				e.addTrash(Trash{uuid(), e.Project.ID, n, edges, ids, n.Asset, timestamp()})
 				e.Project.Graph.Nodes = slices.DeleteFunc(e.Project.Graph.Nodes, func(n Node) bool { return n.ID == from.ID })
 				delete(e.Selection, from.ID)
 				e.reindex()
@@ -429,6 +430,20 @@ func (e *Editor) apply(c command, forward bool) {
 	}
 	e.Project.Graph.Edges = slices.DeleteFunc(e.Project.Graph.Edges, func(x Edge) bool { return e.Node(x.Source) == nil || e.Node(x.Target) == nil })
 }
+func (e *Editor) addTrash(t Trash) {
+	e.Trash = append(e.Trash, t)
+	e.trackTrash(t)
+}
+
+func (e *Editor) trackTrash(t Trash) {
+	// A late result can append another asset to this trash entry during a save.
+	t.Assets = slices.Clone(t.Assets)
+	c := &e.saveChanges
+	c.mu.Lock()
+	c.trash = append(c.trash, t)
+	c.mu.Unlock()
+}
+
 func (e *Editor) Add(nodes []Node, edges []Edge) { e.AddNamed(nodes, edges, "新建") }
 func (e *Editor) AddNamed(nodes []Node, edges []Edge, label string) {
 	e.addNamed(nodes, edges, label, true)

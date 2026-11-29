@@ -7,7 +7,6 @@ import (
 	"log"
 	"math"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -16,11 +15,6 @@ import (
 	ui "canvepp/native/internal/nsview"
 )
 
-type saveSnapshot struct {
-	Project Project
-	Trash   []Trash
-	Events  []Operation
-}
 type saveQueue struct {
 	store     *Store
 	mu        sync.Mutex
@@ -44,7 +38,7 @@ func (q *saveQueue) Put(e *Editor) {
 	p.Graph = cloneGraph(p.Graph)
 	p.Graph.View = e.View
 	q.mu.Lock()
-	q.pending[p.ID] = saveSnapshot{p, slices.Clone(e.Trash), slices.Clone(e.Events)}
+	q.pending[p.ID] = e.saveSnapshot(p)
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
@@ -95,7 +89,7 @@ func (q *saveQueue) loop() {
 			}
 			q.active = true
 			q.mu.Unlock()
-			err := q.store.SaveWithOperations(next.Project, next.Trash, next.Events)
+			err := next.save(q.store)
 			q.mu.Lock()
 			if err == nil {
 				delete(q.errors, next.Project.ID)
@@ -307,7 +301,7 @@ func newDesktop(s *Store) (*desktop, error) {
 							r.Status, r.Error, r.Result = "succeeded", "", img.ID
 							if reconcileResults(e, []NativeRun{*r}) {
 								e.Project.Revision++
-								if err := s.Save(e.Project, e.Trash); err != nil {
+								if err := e.saveSnapshot(e.Project).save(s); err != nil {
 									return nil, err
 								}
 							}
@@ -393,8 +387,12 @@ func (a *desktop) reload() error {
 	a.lineage = nil
 	for _, e := range a.editors {
 		if reconcileResults(e, a.runs) {
+			if a.saves != nil {
+				e.changed()
+				continue
+			}
 			e.Project.Revision++
-			if err = a.store.Save(e.Project, e.Trash); err != nil {
+			if err = e.saveSnapshot(e.Project).save(a.store); err != nil {
 				return err
 			}
 		}
@@ -857,8 +855,11 @@ func (a *desktop) failQueuedGeneration(runs []NativeRun, reason string, canvasSa
 		r.Status, r.Error, r.UpdatedAt = "failed", reason, timestamp()
 		if canvasSaved {
 			if err := a.store.SaveRun(r); err != nil {
+				r.operationPending = true
 				log.Printf("记录未提交的生成任务：%v", err)
 			}
+		} else {
+			r.operationPending = true
 		}
 		a.receiveRun(r, nil)
 	}
@@ -870,9 +871,7 @@ func (a *desktop) receiveRun(r NativeRun, asset *Asset) {
 		defer a.finishGenerationNotice(r, asset)
 		if e := a.editors[r.ProjectID]; e != nil {
 			if o := runOperation(r); o != nil {
-				if !slices.ContainsFunc(e.Events, func(old Operation) bool { return old.ID == o.ID }) {
-					e.Events = append(e.Events, *o)
-				}
+				e.showRunOperation(*o, r.operationPending)
 			}
 		}
 		a.runRevision++

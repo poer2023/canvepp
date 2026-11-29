@@ -149,6 +149,9 @@ func (s *Store) Trashed(project string) ([]Trash, error) {
 	return out, rows.Err()
 }
 func (s *Store) Save(p Project, trash []Trash) error { return s.SaveWithOperations(p, trash, nil) }
+
+// SaveWithOperations rewrites the canvas and applies the supplied trash and
+// history changes in the same transaction.
 func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -205,7 +208,8 @@ func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation)
 		if purgedSet[t.Node.ID] {
 			continue
 		}
-		if _, err = tx.Exec("INSERT INTO canvas_trash VALUES(?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET body=excluded.body", t.ID, p.ID, t.Node.ID, string(encode(t))); err != nil {
+		if _, err = tx.Exec(`INSERT INTO canvas_trash VALUES(?,?,?,?,NULL) ON CONFLICT(id) DO UPDATE SET body=excluded.body
+			WHERE canvas_trash.body <> excluded.body`, t.ID, p.ID, t.Node.ID, string(encode(t))); err != nil {
 			return err
 		}
 	}
