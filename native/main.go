@@ -311,7 +311,7 @@ func main() {
 		})
 		a.restoreNoteWindows()
 		a.startNoteHotkey()
-	}, append(pinterestNativeOptions(), nsdesk.OpenLinkSchemes("canvepp", generationNoticeScheme(*dir))...)...)
+	}, pinterestNativeOptions()...)
 }
 
 func importStartupData(dir, legacy, stickyNotes string) error {

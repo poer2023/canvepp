@@ -108,20 +108,22 @@ func TestInspectorActionsAndDrawerFollowViewportWithoutMutatingDraft(t *testing.
 	}
 	const trigger = "label:选择比例 · 16:9"
 	const popup = "label:画幅比例"
-	app.Scroll(prompt, 65)
+	// NSGo treats the multiline prompt as a scroll target itself.
+	// The ratio control selects the surrounding form's scroll view.
+	app.Scroll(trigger, 65)
 	app.Press(trigger)
 	app.Advance(200 * time.Millisecond)
 	anchorBeforeScroll, popupBeforeScroll := app.Find(trigger).Bounds(), app.Find(popup).Bounds()
 	if popupBeforeScroll.Origin.Y+popupBeforeScroll.Size.Height+4 != anchorBeforeScroll.Origin.Y {
 		t.Fatalf("short viewport should flip the popup while keeping the gap, got %v beside %v", popupBeforeScroll, anchorBeforeScroll)
 	}
-	app.Scroll(prompt, 15)
+	app.Scroll(trigger, 15)
 	anchorAfterScroll, popupAfterScroll := app.Find(trigger).Bounds(), app.Find(popup).Bounds()
 	if anchorBeforeScroll.Origin.Y-anchorAfterScroll.Origin.Y != 15 || popupBeforeScroll.Origin.Y-popupAfterScroll.Origin.Y != 15 {
 		t.Fatal("ratio popover did not follow its scroll anchor", anchorBeforeScroll, anchorAfterScroll, popupBeforeScroll, popupAfterScroll)
 	}
 	app.Key("escape")
-	app.Scroll(prompt, 250)
+	app.Scroll(trigger, 250)
 	app.Advance(250 * time.Millisecond)
 	panel, after := app.Find("label:悬浮图片设置").Bounds(), app.Find(generate).Bounds()
 	if after.Origin.Y < panel.Origin.Y+core.Points(imagePanelHeaderHeight) || after.Origin.Y+after.Size.Height > panel.Origin.Y+panel.Size.Height+1 {

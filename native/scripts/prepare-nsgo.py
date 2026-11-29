@@ -14,8 +14,8 @@ module = json.loads(subprocess.check_output(
     ["go", "list", "-m", "-json", "github.com/nsgo-dev/nsgo"],
     cwd=project,
 ))
-if module["Version"] != "v0.2.0" or "Replace" in module:
-    raise SystemExit("The NSGo desktop patches require the pinned v0.2.0 SDK.")
+if module["Version"] != "v0.4.0" or "Replace" in module:
+    raise SystemExit("The NSGo desktop patches require the pinned v0.4.0 SDK.")
 sdk = work / "nsgo"
 shutil.copytree(module["Dir"], sdk)
 for directory, _, _ in os.walk(sdk):

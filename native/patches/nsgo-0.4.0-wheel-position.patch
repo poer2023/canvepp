@@ -1,6 +1,7 @@
+diff --git a/internal/platform/macos/wheel.go b/internal/platform/macos/wheel.go
 --- a/internal/platform/macos/wheel.go
 +++ b/internal/platform/macos/wheel.go
-@@ -333,6 +333,15 @@
+@@ -511,6 +511,15 @@ func (s *surface) wheelTaken(event objc.ID) bool {
  		return false
  	}
  	ev := v.pointer(driver.EventWheel, event)

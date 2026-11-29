@@ -1,0 +1,19 @@
+diff --git a/cmd/nsgo/build.go b/cmd/nsgo/build.go
+index affa9f9..a49bf9f 100644
+--- a/cmd/nsgo/build.go
++++ b/cmd/nsgo/build.go
+@@ -1052,7 +1052,13 @@ func buildMacApp(ctx context.Context, p *project, dir, arch string) (string, err
+ 	}
+ 	app := filepath.Join(dir, p.Name+".app")
+ 	bin := filepath.Join(app, "Contents", "MacOS", p.Name)
+-	if err := goBuildWith(ctx, p, bin, []string{"GOOS=darwin", "GOARCH=" + arch, "CGO_ENABLED=0"}, buildExtra{target: "macos_" + goArchName(arch)}, "-macos="+minimum); err != nil {
++	cgo := "0"
++	// Canvepp's native build explicitly enables cgo for its Apple bridges.
++	// Keep cross-builds and other targets on the default toolchain.
++	if runtime.GOOS == "darwin" && runtime.GOARCH == arch && os.Getenv("CGO_ENABLED") == "1" {
++		cgo = "1"
++	}
++	if err := goBuildWith(ctx, p, bin, []string{"GOOS=darwin", "GOARCH=" + arch, "CGO_ENABLED=" + cgo}, buildExtra{target: "macos_" + goArchName(arch)}, "-macos="+minimum); err != nil {
+ 		return "", err
+ 	}
+ 	stage(ctx, "bundling the app")
