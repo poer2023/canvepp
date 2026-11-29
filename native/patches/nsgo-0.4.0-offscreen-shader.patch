@@ -1,0 +1,13 @@
+diff --git a/core/offscreen.go b/core/offscreen.go
+--- a/core/offscreen.go
++++ b/core/offscreen.go
+@@ -161,6 +161,9 @@ func (o *OffscreenImage) record() {
+ 	}
+ 	if o.tree != nil {
+ 		o.tree.pickDrawingScales(d)
++		if d.Shaded() {
++			o.tree.enableCanvasShaders()
++		}
+ 		if o.tree.rt.restricted {
+ 			o.tree.refuseDrawingImagesOwner(o.owner, d)
+ 		}

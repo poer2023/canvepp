@@ -20,7 +20,9 @@
 
 NSGo 0.4.0 的 `core/canvas.go` 在外层 `Drawing.Shaded()` 为真时启用 canvas shader 后端。`core/offscreen.go` 的 `OffscreenImage.record` 记录了嵌套 shader 指令，外层 `DrawImageFrom` 的 `Shaded()` 仍为假。AppKit 回放进入 `internal/platform/apple/canvasshade.go` 时，`shadeCanvas` 尚未设置。增加直接 shader 的对照组能初始化后端，证明贴片记录、采样和回放路径在初始化后能运行。
 
-K-2 在此验收门暂停。产品实现及资料库迁移尚未交付。
+在暂存 SDK 中加入 `nsgo-0.4.0-offscreen-shader.patch` 后，重新启动一个 AppKit 测试进程，仅运行 `standalone` 子用例。该用例退出 0。补丁前同一独立条件退出 1。Windows x64 补丁 SDK 交叉编译退出 0，生成 PE32+ x86-64 测试程序。
+
+补丁在 `OffscreenImage.record` 的 `pickDrawingScales` 后检测 `Drawing.Shaded()`，有树时启用 canvas shader。它沿用普通画布和窗口外渲染的启用路径，可以提交上游。构建脚本使用现有 `prepare-nsgo.py` 自动发现并以 `git apply` 校验补丁。
 
 ## 复现命令
 
@@ -30,13 +32,13 @@ K-2 在此验收门暂停。产品实现及资料库迁移尚未交付。
 k2_stage=$(mktemp -d)
 k2_mod=$(python3 scripts/prepare-nsgo.py "$k2_stage/sdk")
 CGO_ENABLED=1 GOFLAGS="-modfile=$k2_mod -tags=canvepp_desktop,canvepp_note_skin_probe" \
-  go tool nsgo test -target macos -run '^TestNativeNoteSkinOffscreen$' -json .
+  go tool nsgo test -target macos -run '^TestNativeNoteSkinOffscreen/standalone$' -json .
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
   GOFLAGS="-modfile=$k2_mod -tags=canvepp_desktop,canvepp_note_skin_probe" \
   go test -c -o "$k2_stage/k2-windows.test.exe" .
 ```
 
-macOS 探针退出 1，独立组失败、直接着色对照组通过。Windows 命令退出 0，生成 PE32+ x86-64 测试二进制。
+暂存补丁后运行上述命令。复现补丁前结果时，用未包含 `offscreen-shader` 的 SDK 暂存目录，去掉 `/standalone` 后缀以同时查看直接着色对照组。
 
 ## 基线检查
 

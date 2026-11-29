@@ -16,6 +16,8 @@
 
 macOS 打包新增 `macos-cgo-build` 补丁。v0.4.0 的打包器会校验 CGO 禁用时被排除的源文件。Canvepp 的构建脚本现在显式启用 CGO，并由 NSGo 直接编译、打包，保留 Apple 事件、Adobe、Pinterest 与 PDF 桥以及 NSGo 生成的打包元数据。同架构 macOS 运行器才接受显式启用，其他目标沿用上游默认值。
 
+K-2 增加 `offscreen-shader` 补丁。离屏录制发现着色指令时，与普通画布一样启用 SDK 的 canvas shader 后端。补丁由 `prepare-nsgo.py` 自动发现和校验，两端打包均使用同一暂存机制。该修复可以提交上游。 [冷启动探针](native-skins-k2-verification.md)
+
 `nsgo.yaml` 的 `licenses.allow` 限于两个已有模块。`modernc.org/memory` 的 `LICENSE-LOGO` 是图片归属链接，`modernc.org/sqlite` 的 `LICENSE-SQLITE` 是 SQLite 公有领域声明。两份文件触发新版分类器的未知许可错误。其他许可策略和直接依赖版本沿用升级前的配置。
 
 ## 构建与测试
@@ -38,7 +40,7 @@ GOFLAGS="-modfile=$mod -tags=canvepp_desktop" go test -race ./...
 ./scripts/build-windows.sh
 ```
 
-新版工具的依赖由第二个 `go get` 补齐。`prepare-nsgo.py` 逐份用 `git apply` 干净应用七份 v0.4.0 补丁。保留 Inspector 的三次滚动与全部断言，测试从新版可独立滚动的多行输入框改为定位外层表单。绘图单测用 SDK 的 `DrawOp.Equal` 保留逐操作比较，兼容新版字体轴与特性字段。
+新版工具的依赖由第二个 `go get` 补齐。`prepare-nsgo.py` 逐份用 `git apply` 干净应用当时的七份 v0.4.0 补丁。保留 Inspector 的三次滚动与全部断言，测试从新版可独立滚动的多行输入框改为定位外层表单。绘图单测用 SDK 的 `DrawOp.Equal` 保留逐操作比较，兼容新版字体轴与特性字段。
 
 普通和补丁模式的 `go vet ./...` 与 `go test -race ./...` 均通过。两套竞态测试的主包分别耗时 207.071 秒和 206.133 秒。macOS arm64 和 Windows x64 打包脚本均返回 0。已核对 macOS ZIP、Windows NSIS 安装器和 Windows ZIP，后者包含 x86-64 GUI 可执行文件。
 
