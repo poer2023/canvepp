@@ -84,6 +84,11 @@ func runRPCFixture() {
 			_ = json.Unmarshal(req.Params, &p)
 			out = map[string]any{"thread": map[string]any{"id": threadID, "ephemeral": p.Ephemeral}, "modelProvider": "openai"}
 		case "turn/start":
+			if path := os.Getenv("CANVEPP_RPC_TURN_LOG"); path != "" {
+				if err := os.WriteFile(path, req.Params, 0600); err != nil {
+					os.Exit(4)
+				}
+			}
 			if os.Getenv("CANVEPP_RPC_DISCONNECT") == "1" {
 				os.Exit(0)
 			}

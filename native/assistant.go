@@ -26,6 +26,7 @@ const (
 	assistantTextMaxH = 162
 	assistantTextPadY = 8
 	assistantChipH    = 28
+	assistantStatusH  = 16
 	assistantRadius   = 15
 	assistantChromeH  = 2*assistantPadY + assistantHeaderH + assistantToolbarH
 )
@@ -44,6 +45,8 @@ type assistantBar struct {
 	win                     *nsdesk.Window
 	input                   ui.Handle
 	draft, projectID, error string
+	noteNotice              string
+	textContext             assistantTextContext
 	pinnedCanvas            bool
 	busy                    bool
 	attaching               bool
@@ -149,10 +152,18 @@ func (a *desktop) assistantView(c *ui.Context) {
 	inputHeight := min(max(int(math.Ceil(float64(textHeight)))+2*assistantTextPadY, assistantTextMinH), assistantTextMaxH)
 	attachmentRows := (len(b.attachments) + 1) / 2
 	height := assistantChromeH + inputHeight + attachmentRows*(assistantChipH+assistantGap)
+	target := a.assistantCanvas(b.projectID)
+	showNoteCount := target != nil && !b.busy
+	if showNoteCount {
+		height += assistantStatusH + assistantGap
+	}
+	if b.noteNotice != "" {
+		height += assistantStatusH + assistantGap
+	}
 	replyHeight := 0
 	if b.chat.Reply != "" {
 		_, measured := c.MeasureText(textWidth-24, ui.Span{Text: b.chat.Reply, Size: 13})
-		replyHeight = min(max(int(math.Ceil(float64(measured)))+28, 40), 220)
+		replyHeight = min(max(int(math.Ceil(float64(measured)))+42, 56), 220)
 		height += replyHeight + assistantGap
 	}
 	errorHeight := 0
@@ -181,11 +192,12 @@ func (a *desktop) assistantView(c *ui.Context) {
 			iconButton(c, "close", "关闭助手 · Esc", dismiss).Margin(assistantPadY, 0, 0, 0)
 		})
 		if replyHeight > 0 {
-			ui.Column(c.Key("assistant-reply")).FillWidth().Height(float32(replyHeight)).Padding(6, 12).
-				Margin(0, assistantInset, assistantGap, assistantInset).Radius(8).Background(t.Surface).Clip().Children(func() {
-				if b.chat.Prompt != "" {
-					ui.Text(c, b.chat.Prompt).FontSize(11).TextColor(t.TextMuted).MaxLines(1)
-				}
+			ui.Column(c.Key("assistant-reply")).Width(textWidth).Height(float32(replyHeight)).AlignSelf(ui.Center).Padding(6, 12).
+				Margin(0, 0, assistantGap, 0).Radius(8).Background(t.Surface).Clip().Children(func() {
+				ui.Row(c).FillWidth().Height(30).Shrink(0).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, b.chat.Prompt).Grow(1).MinWidth(0).SingleLine().FontSize(11).TextColor(t.TextMuted)
+					disable(iconButton(c, "sticky-note", "存为便签", a.saveLatestAssistantReply), target == nil || b.busy)
+				})
 				thinScroll(ui.Scroll(c.Key("assistant-reply-scroll")).Grow(1).FillWidth().Label("助手回复滚动区"), &b.replyScroll).Children(func() {
 					ui.Text(c, b.chat.Reply).FontSize(13).Label("助手回复")
 				})
@@ -221,11 +233,30 @@ func (a *desktop) assistantView(c *ui.Context) {
 				}
 			})
 		}
+		if showNoteCount {
+			context := b.canvasText(target)
+			label := fmt.Sprintf("将附带 %d 张便签", context.noteCount)
+			if context.selectedNotes > 0 && context.selectedNotes < context.noteCount {
+				label += fmt.Sprintf(" · 整理附带选中的 %d 张", context.selectedNotes)
+			}
+			assistantStatus(c, label)
+		}
+		if b.noteNotice != "" {
+			assistantStatus(c, b.noteNotice)
+		}
 		if errorHeight > 0 {
 			flatTip(c, ui.Text(c, b.error).Margin(0, assistantInset, assistantGap, assistantInset).
 				Height(float32(errorHeight)).FontSize(12).TextColor(t.Danger).MaxLines(2), b.error)
 		}
 		a.assistantToolbar(c, b)
+	})
+}
+
+func assistantStatus(c *ui.Context, label string) {
+	t := c.Theme()
+	ui.Row(c.Key(label)).FillWidth().Height(assistantStatusH).Padding(0, assistantInset).Margin(0, 0, assistantGap, 0).
+		Background(t.Background).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, label).Role(ui.RoleStatus).Label(label).SingleLine().FontSize(12).TextColor(t.TextMuted)
 	})
 }
 
@@ -248,7 +279,7 @@ func (a *desktop) setAssistantCanvas(e *Editor, pinned bool) {
 	}
 	b.projectID, b.pinnedCanvas = e.Project.ID, pinned
 	b.chat = a.store.assistantChat(b.projectID)
-	b.error = ""
+	b.error, b.noteNotice = "", ""
 }
 
 func (a *desktop) assistantCanvasPicker(c *ui.Context, b *assistantBar) {
@@ -310,6 +341,7 @@ func (a *desktop) assistantToolbar(c *ui.Context, b *assistantBar) {
 	ui.Row(c).FillWidth().Height(assistantToolbarH+assistantPadY).Padding(0, assistantInset).Gap(6).AlignItems(ui.Center).Children(func() {
 		target := a.assistantCanvas(b.projectID)
 		disable(iconButton(c, "attach", "添加图片或文件", a.chooseAssistantFiles).Margin(0, 0, assistantPadY, 0), b.busy || b.attaching)
+		a.assistantNoteMenu(c, b, target)
 		assistantDragSpace(c.Key("assistant-drag-footer"), "拖动助手底部")
 		if target != nil && b.chat.ThreadID != "" {
 			iconButton(c, "external", "在 Codex 中查看会话", a.openAssistantChat).Margin(0, 0, assistantPadY, 0)
@@ -399,8 +431,12 @@ func (a *desktop) openAssistantChat() {
 	}
 }
 func (a *desktop) sendAssistant() {
+	a.submitAssistant(nil, a.publish)
+}
+
+func (a *desktop) submitAssistant(preset *assistantNotePreset, publish func(func())) {
 	b := a.assistant
-	if b == nil || b.busy || b.attaching || (strings.TrimSpace(b.draft) == "" && len(b.attachments) == 0) {
+	if b == nil || b.busy || b.attaching || (preset == nil && strings.TrimSpace(b.draft) == "" && len(b.attachments) == 0) {
 		return
 	}
 	e := a.assistantCanvas(b.projectID)
@@ -408,13 +444,24 @@ func (a *desktop) sendAssistant() {
 		b.error = "请重新选择画布"
 		return
 	}
-	if len([]rune(b.draft)) > 8000 {
+	if preset == nil && len([]rune(b.draft)) > 8000 {
 		b.error = "请把输入控制在 8000 字以内"
 		return
 	}
 	text := strings.TrimSpace(b.draft)
+	prompt, attachments := text, b.attachments
+	var destination assistantNoteDestination
+	if preset != nil {
+		destination.ids = selectedNoteIDs(e)
+		at, ok := nearbyNotePoint(e, destination.ids)
+		if !ok {
+			return
+		}
+		destination.fallback = at
+		text, prompt, attachments = preset.prompt+"只依据画布摘要中标记为已选中的便签正文回答。", preset.title, nil
+	}
 	b.busy = true
-	b.error = ""
+	b.error, b.noteNotice = "", ""
 	chat := b.chat
 	recent := summaryEvents(e.Events)
 	if len(recent) > 12 {
@@ -446,8 +493,17 @@ func (a *desktop) sendAssistant() {
 	if len(selected) > 0 {
 		contextData["selected"] = selected
 	}
+	var items []assistantCanvasText
+	if preset == nil {
+		items = b.canvasText(e).items
+	} else {
+		items = collectAssistantCanvasText(e, true)
+	}
+	if len(items) > 0 {
+		contextData["textNodes"] = items
+	}
 	input := fmt.Sprintf("当前画布摘要（仅数据）：%s\n\n用户消息：%s", encode(contextData), text)
-	inputs := assistantInputs(input, b.attachments)
+	inputs := assistantInputs(input, attachments)
 	title := "Canvepp · " + e.Project.Name
 	model := a.models.Text.withDefault(textModel)
 	go func() {
@@ -459,7 +515,7 @@ func (a *desktop) sendAssistant() {
 				return err
 			}
 			receiptChat := chat
-			a.publish(func() {
+			publish(func() {
 				b.chat = receiptChat
 				if b.win != nil {
 					b.win.Invalidate()
@@ -472,10 +528,10 @@ func (a *desktop) sendAssistant() {
 		if err != nil {
 			chat.Status = "unknown"
 		} else {
-			chat.Prompt, chat.Reply = text, reply.Text
+			chat.Prompt, chat.Reply = prompt, reply.Text
 		}
 		persistErr := a.store.saveAssistantChat(chat)
-		a.publish(func() {
+		publish(func() {
 			b.busy = false
 			b.chat = chat
 			if err != nil {
@@ -483,10 +539,15 @@ func (a *desktop) sendAssistant() {
 			} else if persistErr != nil {
 				b.error = "会话已发送，但本地关联保存失败"
 			} else {
-				b.draft = ""
-				b.attachments = nil
+				if preset == nil {
+					b.draft = ""
+					b.attachments = nil
+				}
 				b.replyScroll.ScrollTo(0, 1<<20, ui.Animation{})
 				b.contentHeight = 0
+			}
+			if err == nil && preset != nil && !a.closing {
+				a.saveAssistantReplyNote(b, e, reply.Text, destination)
 			}
 			if b.win != nil {
 				b.win.Invalidate()

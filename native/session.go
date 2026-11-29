@@ -18,8 +18,9 @@ func (a *desktop) chooseSession(e *Editor) {
 	a.rememberCanvasOpen(e)
 }
 
-func (a *desktop) sessionRow(c *ui.Context, e *Editor) {
+func (a *desktop) sessionRow(c *ui.Context, e *Editor, nodeID string) {
 	name := e.Project.Name
+	icon, action := canvasSearchTarget(e, nodeID)
 	selected := e == a.editor && a.left == "画布" && !a.settingsOpen
 	row := ui.Row(c.Key(e.Project.ID)).FillWidth().Height(sidebarCanvasRowHeight).Radius(5).AlignItems(ui.Center)
 	active := row.Hovered() || row.FocusWithin()
@@ -30,8 +31,16 @@ func (a *desktop) sessionRow(c *ui.Context, e *Editor) {
 		bg = c.Theme().Background
 	}
 	row.Background(bg).Children(func() {
-		button := ui.ButtonBase(c.Key("open")).Label("打开画布："+name).Selected(selected).Grow(1).MinWidth(0).FillHeight().Justify(ui.Start).Padding(0, 8).Border(0, ui.Transparent).Background(ui.Transparent).TextColor(menuText(c, selected)).Cursor(ui.CursorPointer)
-		button.Children(func() { ui.Text(c, name).Grow(1).SingleLine().MinWidth(0).FontSize(11.5).FontWeight(400) }).OnClick(func() { a.chooseSession(e) }).ContextMenu(func(m *ui.Menu) { a.sessionMenu(m, e) })
+		button := ui.ButtonBase(c.Key("open")).Label(action+"："+name).Selected(selected).Grow(1).MinWidth(0).FillHeight().Justify(ui.Start).Padding(0, 8).Gap(5).Border(0, ui.Transparent).Background(ui.Transparent).TextColor(menuText(c, selected)).Cursor(ui.CursorPointer)
+		if icon != "" {
+			commandHint(c, button, action)
+		}
+		button.Children(func() {
+			ui.Text(c, name).Grow(1).SingleLine().MinWidth(0).FontSize(11.5).FontWeight(400)
+			if icon != "" {
+				uiIcon(c, icon, 13)
+			}
+		}).OnClick(func() { a.openCanvasSearchResult(e, nodeID) }).ContextMenu(func(m *ui.Menu) { a.sessionMenu(m, e) })
 		tail := ui.Box(c).Size(30, 30).Center()
 		tail.Children(func() {
 			more := ui.ButtonBase(c.Key("more")).Label("更多："+name).Absolute().Fill().Center().Padding(0).Radius(5).Border(0, ui.Transparent)

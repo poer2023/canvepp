@@ -68,6 +68,7 @@ func (a *desktop) rememberCanvasOpen(e *Editor) {
 type canvasTimelineCard struct {
 	editor *Editor
 	date   time.Time
+	nodeID string
 }
 
 type canvasTimelineRow struct {
@@ -83,7 +84,8 @@ func (a *desktop) canvasTimelineCards() []canvasTimelineCard {
 	for _, id := range a.order {
 		e := a.editors[id]
 		p := &e.Project
-		if p.DeletedAt != "" || !query.matches(p.Name) {
+		nodeID, matched := e.matchCanvas(query)
+		if !matched {
 			continue
 		}
 		var date time.Time
@@ -95,7 +97,7 @@ func (a *desktop) canvasTimelineCards() []canvasTimelineCard {
 		default:
 			date, _ = time.Parse(time.RFC3339Nano, p.UpdatedAt)
 		}
-		cards = append(cards, canvasTimelineCard{editor: e, date: date})
+		cards = append(cards, canvasTimelineCard{editor: e, date: date, nodeID: nodeID})
 	}
 	if t.order == timelineName {
 		names := collate.New(language.SimplifiedChinese, collate.IgnoreCase, collate.Numeric)
@@ -163,7 +165,7 @@ func (a *desktop) canvasTimelinePage(c *ui.Context) {
 	width = max(1, width-a.sidebarWidth()-contentInset-2*pageInset)
 	columns, cardWidth := timelineGrid(width)
 
-	ui.Column(c.Key(allCanvases)).Fill().Radius(10).Clip().Background(c.Theme().Background).Label("全部画布画廊").Children(func() {
+	ui.Column(c.Key(allCanvases)).Fill().Radius(10).Clip().Background(c.Theme().Background).TextColor(c.Theme().Text).Label("全部画布画廊").Children(func() {
 		var cards []canvasTimelineCard
 		pageHeader(c, allCanvases, "返回当前画布", func() { a.openWorkspace("画布") }, func() {
 			searchWidth := min(float32(164), max(float32(76), width-150))
@@ -219,15 +221,23 @@ func (a *desktop) canvasTimelineCard(c *ui.Context, card canvasTimelineCard, wid
 	} else if a.canvasTimeline.order == timelineOpened {
 		date = "未记录打开时间"
 	}
-	b := ui.ButtonBase(c.Key(p.ID)).Label("查看画布："+p.Name).Column().Width(width).Shrink(0).Padding(0, 0, 4, 0).Gap(2).Radius(7)
-	commandHint(c, feedback(c, b, ui.Transparent, c.Theme().TextMuted), "打开画布").Children(func() {
+	icon, action := canvasSearchTarget(e, card.nodeID)
+	label := "查看画布"
+	if icon != "" {
+		label = action
+	}
+	b := ui.ButtonBase(c.Key(p.ID)).Label(label+"："+p.Name).Column().Width(width).Shrink(0).Padding(0, 0, 4, 0).Gap(2).Radius(7)
+	commandHint(c, feedback(c, b, ui.Transparent, c.Theme().TextMuted), action).Children(func() {
 		a.canvasTimelineCover(c, e, width/1.56)
 		ui.Row(c).FillWidth().Height(23).Padding(0, 3).Gap(6).AlignItems(ui.Center).Children(func() {
 			fittingLabel(c, p.Name, 12, 500).Grow(1)
+			if icon != "" {
+				uiIcon(c, icon, 13).TextColor(c.Theme().TextMuted)
+			}
 			ui.Text(c, fmt.Sprintf("%d 张", p.imageNodeCount())).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 		})
 		ui.Text(c, date).SingleLine().FillWidth().Padding(0, 3).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-	}).OnClick(func() { a.chooseSession(e) })
+	}).OnClick(func() { a.openCanvasSearchResult(e, card.nodeID) })
 }
 
 func (a *desktop) canvasTimelineCover(c *ui.Context, e *Editor, height float32) {

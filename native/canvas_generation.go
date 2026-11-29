@@ -117,6 +117,7 @@ type generationRequest struct {
 	Count         int      // 1–4
 	References    []string // node IDs of existing images, at most 8
 	Slots         []string // empty node IDs that receive the results
+	Placement     *Point   // optional origin for new, reference-free result nodes
 	Batch         string   // 委托批次标识，桌面界面请求留空
 	Origin        string   // 来源标记，如 mobile、delegate
 	Quality       string   // 生成质量，留空默认 high
@@ -128,6 +129,10 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 	}
 	e := a.editor
 	req := generationRequest{ProjectID: e.Project.ID, Prompt: a.prompt, Width: int(a.width), Height: int(a.height), Count: a.count, Quality: a.quality}
+	if n := a.notePromptNode(); n != nil {
+		r := nodeRect(*n, e.Assets)
+		req.Placement = &Point{r.X + r.W + 120, r.Y}
+	}
 	for _, n := range e.selectedImages() {
 		if n.Asset == "" {
 			req.Slots = append(req.Slots, n.ID)
@@ -146,7 +151,7 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 	if len(runs) == 0 {
 		return nil
 	}
-	if len(req.References) > 0 {
+	if len(req.References) > 0 || req.Placement != nil {
 		clear(e.Selection)
 		for _, r := range runs {
 			e.Selection[r.NodeID] = true
@@ -189,12 +194,13 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 		sources = append(sources, asset)
 	}
 	count := max(1, min(4, req.Count))
+	newResults := len(references) > 0 || req.Placement != nil
 	switch {
 	case len(references) > 8:
 		return nil, fmt.Errorf("最多选择 8 张参考图片")
-	case len(references) > 0 && len(e.Project.Graph.Nodes)+count > e.Project.nodeLimit():
+	case newResults && len(e.Project.Graph.Nodes)+count > e.Project.nodeLimit():
 		return nil, fmt.Errorf("画布图片数量超过限制")
-	case len(references) == 0 && len(slots) == 0:
+	case !newResults && len(slots) == 0:
 		return nil, nil
 	}
 
@@ -204,7 +210,7 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 	}
 	params := Params{fmt.Sprintf("%dx%d", req.Width, req.Height), quality, 1}
 	ids := make([]string, 0, count)
-	if len(references) == 0 {
+	if !newResults {
 		c := command{Label: "生成", GenerationCount: count}
 		for _, before := range slots[:min(count, len(slots))] {
 			after := before
@@ -216,15 +222,21 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 		}
 		e.Do(c)
 	} else {
-		right, top := math.Inf(-1), math.Inf(1)
-		for _, n := range references {
-			r := nodeRect(n, e.Assets)
-			right, top = max(right, r.X+r.W), min(top, r.Y)
+		var origin Point
+		if req.Placement != nil {
+			origin = *req.Placement
+		} else {
+			right, top := math.Inf(-1), math.Inf(1)
+			for _, n := range references {
+				r := nodeRect(n, e.Assets)
+				right, top = max(right, r.X+r.W), min(top, r.Y)
+			}
+			origin = Point{right + 120, top}
 		}
 		var nodes []Node
 		var edges []Edge
 		for i := range count {
-			n := newNode(e.Project.ID, Point{right + 120 + float64(i%2)*300, top + float64(i/2)*340})
+			n := newNode(e.Project.ID, Point{origin.X + float64(i%2)*300, origin.Y + float64(i/2)*340})
 			n.Name = fmt.Sprintf("生成结果 %d", i+1)
 			n.Config = Config{Text: prompt, Params: params}
 			nodes = append(nodes, n)

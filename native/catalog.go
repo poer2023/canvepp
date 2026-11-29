@@ -222,6 +222,7 @@ type canvasDirectoryIndex struct {
 	query        string
 	order, count int
 	ids          []string
+	nodes        map[string]string
 }
 
 func (a *desktop) filteredCanvases() []string {
@@ -231,10 +232,13 @@ func (a *desktop) filteredCanvases() []string {
 	}
 	query := parseLibraryQuery(a.canvasQuery)
 	ids := make([]string, 0, len(a.order))
+	nodes := make(map[string]string)
 	for _, id := range a.order {
-		p := a.editors[id].Project
-		if p.DeletedAt == "" && (len(query) == 0 || query.matches(p.Name)) {
+		if node, matched := a.editors[id].matchCanvas(query); matched {
 			ids = append(ids, id)
+			if node != "" {
+				nodes[id] = node
+			}
 		}
 	}
 	switch a.canvasSort {
@@ -255,7 +259,7 @@ func (a *desktop) filteredCanvases() []string {
 		}
 		return 1
 	})
-	*index = canvasDirectoryIndex{query: a.canvasQuery, order: a.canvasSort, count: len(a.order), ids: ids}
+	*index = canvasDirectoryIndex{query: a.canvasQuery, order: a.canvasSort, count: len(a.order), ids: ids, nodes: nodes}
 	return ids
 }
 

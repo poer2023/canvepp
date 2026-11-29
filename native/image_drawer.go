@@ -100,7 +100,7 @@ func imageTime(raw string) string {
 }
 
 func (a *desktop) inspector(c *ui.Context) {
-	if a.editor == nil || len(a.draftSelection) == 0 {
+	if a.editor == nil || len(a.draftSelection) == 0 && a.notePromptNode() == nil {
 		ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 			uiIcon(c, "canvas", 25).TextColor(c.Theme().TextMuted)
 			ui.Text(c, "未选中图片").FontSize(13)
@@ -205,7 +205,9 @@ func (a *desktop) imageActions(c *ui.Context, asset Asset, generate bool) {
 	}
 	row.Children(func() {
 		if generate || source {
-			iconButton(c, "trash", "移入回收站", a.moveSelectionToTrash)
+			if a.notePromptNode() == nil {
+				iconButton(c, "trash", "移入回收站", a.moveSelectionToTrash)
+			}
 		} else {
 			iconButton(c, "spark", "开始新创作", a.openCreation)
 		}
