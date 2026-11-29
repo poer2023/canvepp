@@ -114,6 +114,11 @@ func (a *desktop) canvasView(c *ui.Context) {
 				if n := e.Node(id); n.isText() && m.Item("编辑文字").Chosen() {
 					a.beginCanvasText(n.Position, n)
 				}
+				if n := e.Node(id); n.isNote() && len(e.Selection) == 1 && e.Selection[id] {
+					if m.Item("用作提示词").Chosen() {
+						a.useNoteAsPrompt(e, n)
+					}
+				}
 				if m.Item(a.nodeLockLabel(e.Node(id))).Disabled(e.Project.LayoutLocked).Chosen() {
 					e.toggleNodeLock(id)
 				}
@@ -193,7 +198,7 @@ func (a *desktop) canvasView(c *ui.Context) {
 			iconButton(c, "chat", "打开助手输入条", a.showAssistant, "打开助手 · ⌘ ⇧ Space")
 			iconButton(c.Key("zoom-fit"), "expand", "适应画布", func() { e.Fit(a.canvasW, a.canvasH) })
 		})
-		if !a.textPlacing && a.textEdit == nil && a.notes.active == nil && (len(e.Selection) == 0 || len(a.draftSelection) > 0) {
+		if !a.textPlacing && a.textEdit == nil && a.notes.active == nil && (len(e.Selection) == 0 || len(a.draftSelection) > 0 || a.notePromptNode() != nil) {
 			a.floatingInspector(c)
 		}
 		a.canvasTextEditor(c)

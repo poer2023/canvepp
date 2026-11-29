@@ -1,0 +1,12 @@
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · macos_arm64
+
+  building macos_arm64…
+  ✓ built macos_arm64 (7.0s, 31.0 MB)
+    → /tmp/canvepp-nsgo-build.q7rBSw/Canvepp Native-0.6.13-macos_arm64
+# canvepp/native
+ld: warning: ignoring duplicate libraries: '-lobjc'
+/Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/native/build/runtime/darwin-arm64
+/tmp/canvepp-nsgo-build.q7rBSw/Canvepp Native-0.6.13-macos_arm64/Canvepp Native.app: replacing existing signature
+
+./scripts/build-macos.sh exited 0

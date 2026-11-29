@@ -1,0 +1,3 @@
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+ok  	canvepp/native	0.635s

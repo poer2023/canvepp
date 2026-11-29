@@ -215,6 +215,7 @@ type desktop struct {
 	status             string
 	notices            []noticeItem
 	prompt             string
+	notePromptID       string
 	draftKey           string
 	draftSelectedCount int
 	draftEditor        *Editor
@@ -451,6 +452,9 @@ func (a *desktop) publish(fn func()) {
 }
 func (a *desktop) changed(e *Editor) {
 	a.discardMissingCanvasNotes(e)
+	if len(a.canvasIndex.query) > 0 {
+		a.canvasIndex.ids = nil
+	}
 	a.status = "保存中…"
 	if a.saves != nil {
 		a.saves.Put(e)
@@ -561,6 +565,9 @@ func (a *desktop) syncDraft() {
 	// their IDs again. Selection identities change only at selection boundaries;
 	// read the current node by ID when displaying its content.
 	unchanged := a.draftKey != "" && a.draftEditor == a.editor && a.draftSelectedCount == len(a.editor.Selection)
+	if a.notePromptID != "" && a.notePromptNode() == nil {
+		unchanged = false
+	}
 	if unchanged {
 		for _, id := range a.draftSelection {
 			if !a.editor.Selection[id] {
@@ -585,7 +592,7 @@ func (a *desktop) syncDraft() {
 	if len(a.draftSelection) > 0 {
 		a.panel.Open = true
 	}
-	a.prompt = ""
+	a.prompt, a.notePromptID = "", ""
 	a.width, a.height = 1024, 1024
 	a.count = 1
 	a.quality = "high"
@@ -954,6 +961,7 @@ func (a *desktop) view(c *ui.Context) {
 		a.syncDraft()
 		a.syncImageDrawer()
 	}
+	a.refreshAssistantTextContext()
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeySpace, a.showAssistant)
 	c.OnShortcut(ui.Cmd, ui.KeyComma, a.toggleSettings)
 	if a.dockVisible() && a.dock.active == dockPinterest && a.materials != nil && a.materials.showNativePins {
@@ -1107,7 +1115,7 @@ func ratioFor(w, h float64) int {
 }
 func (a *desktop) creationForm(c *ui.Context) {
 	ui.Column(c.Key("image-settings")).Grow(1).FillWidth().Children(func() {
-		if a.editor == nil || len(a.editor.Selection) == 0 {
+		if a.editor == nil || len(a.draftSelection) == 0 && a.notePromptNode() == nil {
 			ui.Column(c).Grow(1).Center().Gap(12).Children(func() {
 				emptyIcon(c, "canvas")
 				ui.Text(c, "未选中图片").TextColor(c.Theme().TextMuted)

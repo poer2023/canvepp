@@ -233,10 +233,7 @@ func (a *desktop) locateOperationTarget(e *Editor, target operationTarget) {
 	}
 	if e.Node(target.id) != nil {
 		a.openWorkspace("画布")
-		clear(e.Selection)
-		e.Selection[target.id] = true
-		a.focusNodeID, a.fitNext, a.draftKey = target.id, false, ""
-		a.canvas.Focus()
+		a.selectLocatedCanvasNode(e, target.id)
 		return
 	}
 	if target.trashID == "" {
@@ -251,6 +248,13 @@ func (a *desktop) locateOperationTarget(e *Editor, target operationTarget) {
 			return
 		}
 	}
+}
+
+func (a *desktop) selectLocatedCanvasNode(e *Editor, id string) {
+	clear(e.Selection)
+	e.Selection[id] = true
+	a.focusNodeID, a.fitNext, a.draftKey = id, false, ""
+	a.canvas.Focus()
 }
 
 func (a *desktop) operationRow(c *ui.Context, e *Editor, o Operation) {

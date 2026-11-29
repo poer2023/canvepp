@@ -183,7 +183,7 @@ func (a *desktop) floatingInspector(c *ui.Context) {
 		}
 		panel.Left(r.X).Top(y).Height(height)
 	}
-	creating := len(a.draftSelection) > 0 && a.imageDrawer == "creation" && a.creationEditing
+	creating := (len(a.draftSelection) > 0 || a.notePromptNode() != nil) && a.imageDrawer == "creation" && a.creationEditing
 	toolSurface(c, panel, 16)
 	if creating {
 		t := c.Theme()
@@ -194,7 +194,7 @@ func (a *desktop) floatingInspector(c *ui.Context) {
 	} else {
 		a.ratioMenuOpen = false
 	}
-	panel.Clip().Cache().Label("悬浮图片设置").Children(func() {
+	panel.Clip().Cache().TextColor(c.Theme().Text).Label("悬浮图片设置").Children(func() {
 		ui.Row(c).Height(imagePanelHeaderHeight).Shrink(0).Padding(0, 7, 0, 10).Gap(2).AlignItems(ui.Center).Children(func() {
 			header := ui.Row(c.Key("panel-drag-handle")).Grow(1).FillHeight().Gap(7).AlignItems(ui.Center).Cursor(ui.CursorGrab).Label("拖动图片设置").Bind(&a.panelHandle)
 			dragHint(c, header, a.panelDragging, "拖动图片面板，靠边吸附").HandleInput(a.panelInput).Children(func() {

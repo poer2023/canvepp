@@ -205,6 +205,7 @@ type Editor struct {
 	index        map[string]int
 	drag         map[string]Point
 	textLayouts  canvasTextLayouts
+	textSearch   canvasTextSearch
 	noteLayouts  map[string]*canvasNoteLayout
 	notePaintOps int
 	noteResize   canvasNoteResize

@@ -33,7 +33,12 @@ func (q libraryQuery) matches(raw string) bool {
 	if len(q) == 0 {
 		return true
 	}
-	text := strings.ToLower(norm.NFKC.String(raw))
+	return q.matchesNormalized(normalizeSearchText(raw))
+}
+
+func normalizeSearchText(raw string) string { return strings.ToLower(norm.NFKC.String(raw)) }
+
+func (q libraryQuery) matchesNormalized(text string) bool {
 	for _, term := range q {
 		if strings.Contains(text, term) || reversedWords(text, term) {
 			continue

@@ -174,14 +174,18 @@ func (a *desktop) canvasDirectory(c *ui.Context) {
 		a.libraryList.KeepOffset = true
 		a.libraryList.EstimatedRowHeight = sidebarCanvasRowHeight
 		thinScroll(ui.List(c.Key("canvas-directory"), &a.libraryList, len(ids), func(i int) {
-			a.sessionRow(c, a.editors[ids[i]])
+			a.sessionRow(c, a.editors[ids[i]], a.canvasIndex.nodes[ids[i]])
 		}).Label("画布目录滚动区"), nil).Grow(1).Margin(0, 7, 0, 0).Padding(0, 2, 0, 9).Gap(1)
 	})
 }
 
 func (a *desktop) canvasSearchPopover(c *ui.Context) {
 	s := &a.canvasSearch
-	openResult := func(e *Editor) { a.chooseSession(e); s.open = false; a.canvasQuery = "" }
+	openResult := func(id string) {
+		a.openCanvasSearchResult(a.editors[id], a.canvasIndex.nodes[id])
+		s.open = false
+		a.canvasQuery = ""
+	}
 	resetResults := func() { a.searchResults.ScrollTo(0, ui.Start); a.libraryList.ScrollTo(0, ui.Start) }
 	anchor := choiceIcon(c, "search", "搜索画布", a.canvasQuery != "" || s.open, func() { s.open = !s.open })
 	ui.PopoverBase(c, anchor, &s.open, func(panel ui.Element) {
@@ -191,12 +195,12 @@ func (a *desktop) canvasSearchPopover(c *ui.Context) {
 			panel.AttachTo(anchor, ui.AnchorRight, ui.AnchorLeft).MarginStart(7)
 		}
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			f := editHint(c, ui.TextInput(c.Key("rail-query"), &a.canvasQuery).Label("画布搜索词"), "按名称搜索画布").
-				Bind(&s.input).AutoFocus().Placeholder("搜索画布").Grow(1).Shrink(1).Basis(0).MinWidth(0).Height(30).Border(0, ui.Transparent).Background(c.Theme().Background)
+			f := editHint(c, ui.TextInput(c.Key("rail-query"), &a.canvasQuery).Label("画布搜索词"), "搜索画布名称、便签或文字").
+				Bind(&s.input).AutoFocus().Placeholder("搜索画布").Grow(1).Shrink(1).Basis(0).MinWidth(0).Height(30).Border(0, ui.Transparent).TextColor(c.Theme().Text).Background(c.Theme().Background)
 			if a.rail.Collapsed {
 				f.OnSubmit(func() {
 					if ids := a.filteredCanvases(); len(ids) > 0 {
-						openResult(a.editors[ids[0]])
+						openResult(ids[0])
 					}
 				})
 			}
@@ -218,9 +222,16 @@ func (a *desktop) canvasSearchPopover(c *ui.Context) {
 				a.searchResults.Key = func(i int) any { return ids[i] }
 				a.searchResults.EstimatedRowHeight = sidebarCanvasRowHeight
 				thinScroll(ui.List(c.Key("rail-search-results"), &a.searchResults, len(ids), func(i int) {
-					e := a.editors[ids[i]]
-					b := ui.ButtonBase(c.Key(e.Project.ID)).Label("搜索结果："+e.Project.Name).Height(sidebarCanvasRowHeight).FillWidth().Justify(ui.Start).Padding(0, 8).Radius(5).Cursor(ui.CursorPointer)
-					feedback(c, b, ui.Transparent, menuText(c, false)).Children(func() { ui.Text(c, e.Project.Name).SingleLine().FontSize(12) }).OnClick(func() { openResult(e) })
+					id := ids[i]
+					e := a.editors[id]
+					icon, action := canvasSearchTarget(e, a.canvasIndex.nodes[id])
+					b := ui.ButtonBase(c.Key(id)).Label(action+"："+e.Project.Name).Height(sidebarCanvasRowHeight).FillWidth().Justify(ui.Start).Padding(0, 8).Gap(5).Radius(5).Cursor(ui.CursorPointer)
+					feedback(c, commandHint(c, b, action), ui.Transparent, menuText(c, false)).Children(func() {
+						ui.Text(c, e.Project.Name).Grow(1).MinWidth(0).SingleLine().FontSize(12)
+						if icon != "" {
+							uiIcon(c, icon, 13)
+						}
+					}).OnClick(func() { openResult(id) })
 				}), nil).Height(float32(min(7, len(ids)) * sidebarCanvasRowHeight)).FillWidth()
 			})
 		}

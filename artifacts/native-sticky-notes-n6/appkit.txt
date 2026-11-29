@@ -1,0 +1,16 @@
+  building the tests for macos…
+  ✓ built the tests for macos (8.6s)
+  ✓ TestNativeCanvasNoteLinkScreenshots (10.18s)
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1000x680-light-search.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1000x680-light-prompt.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1000x680-light-assistant.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1000x680-dark-search.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1000x680-dark-prompt.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1000x680-dark-assistant.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1440x900-light-search.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1440x900-light-prompt.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1440x900-light-assistant.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1440x900-dark-search.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1440x900-dark-prompt.png
+    → /Users/hao/.t3/worktrees/canvepp/t3-6d9ab59c-4e717c8057fb5fc7/artifacts/native-sticky-notes-n6/1440x900-dark-assistant.png
+  1 passed, 0 failed, 0 skipped
