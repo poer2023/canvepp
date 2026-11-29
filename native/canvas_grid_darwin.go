@@ -39,6 +39,16 @@ import (
 func rasterCanvasGrid(bitmap *image.RGBA, count int, pitch, dot, x, y float32, ink, paper ui.Color) {
 	C.canvasGridMask((*C.uchar)(unsafe.Pointer(&bitmap.Pix[0])), C.int(bitmap.Rect.Dx()), C.int(count),
 		C.double(pitch), C.double(dot), C.double(x), C.double(y))
+	if paper.A == 0 {
+		for i := 0; i < len(bitmap.Pix); i += 4 {
+			alpha := int(bitmap.Pix[i+3]) * int(ink.A) / 255
+			bitmap.Pix[i+0] = uint8(int(ink.R) * alpha / 255)
+			bitmap.Pix[i+1] = uint8(int(ink.G) * alpha / 255)
+			bitmap.Pix[i+2] = uint8(int(ink.B) * alpha / 255)
+			bitmap.Pix[i+3] = uint8(alpha)
+		}
+		return
+	}
 	r, g, b := int(paper.R), int(paper.G), int(paper.B)
 	dr, dg, db := int(ink.R)-r, int(ink.G)-g, int(ink.B)-b
 	// The native paths are composited over the opaque canvas by a separate

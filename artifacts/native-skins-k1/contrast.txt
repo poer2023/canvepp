@@ -1,0 +1,16 @@
+light paper luma 0.83936–1.00000, body 13.48:1, secondary/icon 5.09:1
+light grain luma 0.83880–1.00000, body 13.47:1, secondary/icon 5.09:1
+light dots luma 0.87137–1.00000, body 13.96:1, secondary/icon 5.27:1
+light soft-light luma 0.88080–1.00000, body 14.10:1, secondary/icon 5.33:1
+light aurora luma 0.87336–1.00000, body 13.99:1, secondary/icon 5.28:1
+light fluid luma 0.88974–1.00000, body 14.24:1, secondary/icon 5.38:1
+light lights luma 0.90056–1.00000, body 14.40:1, secondary/icon 5.44:1
+light caustics luma 0.85517–1.00000, body 13.72:1, secondary/icon 5.18:1
+dark paper luma 0.01444–0.03690, body 10.89:1, secondary/icon 5.83:1
+dark grain luma 0.01298–0.03689, body 10.89:1, secondary/icon 5.83:1
+dark dots luma 0.01444–0.03071, body 11.72:1, secondary/icon 6.27:1
+dark soft-light luma 0.01444–0.03341, body 11.34:1, secondary/icon 6.07:1
+dark aurora luma 0.01444–0.03505, body 11.13:1, secondary/icon 5.95:1
+dark fluid luma 0.01505–0.02994, body 11.84:1, secondary/icon 6.34:1
+dark lights luma 0.01444–0.02880, body 12.01:1, secondary/icon 6.43:1
+dark caustics luma 0.01444–0.03646, body 10.94:1, secondary/icon 5.86:1
