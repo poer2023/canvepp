@@ -1,0 +1,410 @@
+diff --git a/core/element.go b/core/element.go
+--- a/core/element.go
++++ b/core/element.go
+@@ -30,6 +30,12 @@ type Group []Node
+ // Render implements Node.
+ func (g Group) Render(*Scope) Node { return g }
+ 
++// DataDropEvent carries bounded desktop drop formats and their surface position.
++type DataDropEvent struct {
++	Formats      map[string]string
++	PagePosition Point
++}
++
+ // View is a container. Its look is its style; it has none of its own.
+ type View struct {
+ 	// Class is Tailwind CSS classes ("flex-row gap-4 p-4 bg-white
+@@ -161,7 +167,12 @@ type View struct {
+ 	PinchValue    *AnimatedValue
+ 	RotationValue *AnimatedValue
+ 	// OnFileDrop receives the URLs of files dropped on the view from another app, on desktops and the web: file: URLs on desktops, and on the web, which hides paths, blob: URLs with each file's name as the fragment; FileFromURL opens either. OnFileDragEnter and OnFileDragLeave follow them while they are dragged over it. The innermost view with OnFileDrop under the pointer takes them, unless it is Disabled.
+-	OnFileDrop      func(uris []string)
++	OnFileDrop func(uris []string)
++	// OnDataDrop receives desktop drops carrying text, HTML, or a link.
++	// Canvepp adds this capability for its Pinterest material pane.
++	OnDataDrop func(DataDropEvent)
++	// DataDropAllowed can restrict the additional formats as content changes.
++	DataDropAllowed func() bool
+ 	OnFileDragEnter func()
+ 	OnFileDragLeave func()
+ 	// IOS, Android and Desktop hold the props only iOS, Android or the
+diff --git a/core/ops.go b/core/ops.go
+--- a/core/ops.go
++++ b/core/ops.go
+@@ -180,6 +180,9 @@ func (t *Tree) setView(n *node, v View) {
+ 	t.bindAccessibility(nil, n, a11y{actions: v.AccessibilityActions, actionsFunc: v.AccessibilityActionsFunc, accessible: v.Accessible,
+ 		important: v.ImportantForAccessibility})
+ 	p := *n.props
++	if v.OnDataDrop != nil && v.DataDropAllowed != nil {
++		p.AcceptDataDrop = v.DataDropAllowed()
++	}
+ 	p.Href = v.Web.href(n.owner)
+ 	p.Label = readText(v.Label, v.LabelFunc)
+ 	p.Hint = readText(v.Hint, v.HintFunc)
+diff --git a/core/tree.go b/core/tree.go
+--- a/core/tree.go
++++ b/core/tree.go
+@@ -512,6 +512,7 @@ type handlers struct {
+ 	wheel                                func(WheelEvent)
+ 	fileEnter, fileLeave                 func()
+ 	fileDrop                             func([]string)
++	dataDrop                             func(DataDropEvent)
+ 	action                               func(string)
+ 	canvasAction                         func(CanvasActionEvent)
+ 	transitionEnd                        func()
+@@ -535,7 +536,7 @@ func (h *handlers) empty() bool {
+ 		h.progress == nil && h.load == nil && h.loadError == nil &&
+ 		h.pan == nil && h.pinch == nil && h.rotation == nil &&
+ 		h.wheel == nil &&
+-		h.fileEnter == nil && h.fileLeave == nil && h.fileDrop == nil &&
++		h.fileEnter == nil && h.fileLeave == nil && h.fileDrop == nil && h.dataDrop == nil &&
+ 		h.action == nil && h.canvasAction == nil && h.transitionEnd == nil
+ }
+ 
+@@ -2023,6 +2025,9 @@ func (t *Tree) mountView(cx *Scope, parent *node, v View) {
+ 	t.bindClasses(cx, n, v.Class, v.ClassFunc)
+ 	t.bindStyle(cx, n, v.Style, v.StyleFunc)
+ 	t.setViewParts(n, v)
++	if v.OnDataDrop != nil && v.DataDropAllowed != nil {
++		t.bindBool(cx, n, v.DataDropAllowed, &n.ownProps().AcceptDataDrop)
++	}
+ 	t.bindAccessibility(cx, n, a11y{labelFunc: v.LabelFunc, hintFunc: v.HintFunc, descriptionFunc: v.AccessibilityDescriptionFunc, value: v.AccessibilityValue, expanded: v.Expanded, expandable: v.Expandable,
+ 		hidden: v.AccessibilityElementsHidden, actions: v.AccessibilityActions, actionsFunc: v.AccessibilityActionsFunc, accessible: v.Accessible,
+ 		important: v.ImportantForAccessibility})
+@@ -2124,7 +2129,7 @@ func (t *Tree) setViewParts(n *node, v View) {
+ 		textSelection: v.OnTextSelection,
+ 		layout:        v.OnLayout, contextMenu: v.OnContextMenu, touch: v.OnTouch, touchCapture: v.OnTouchCapture,
+ 		pan: v.OnPan, pinch: v.OnPinch, rotation: v.OnRotation, wheel: v.OnWheel,
+-		fileEnter: v.OnFileDragEnter, fileLeave: v.OnFileDragLeave, fileDrop: v.OnFileDrop,
++		fileEnter: v.OnFileDragEnter, fileLeave: v.OnFileDragLeave, fileDrop: v.OnFileDrop, dataDrop: v.OnDataDrop,
+ 		focus: v.OnFocus, blur: v.OnBlur, keyDown: v.OnKeyDown, keyUp: v.OnKeyUp, transitionEnd: v.OnTransitionEnd,
+ 		action: v.OnAccessibilityAction})
+ 	if v.Responder != nil || n.nodeExtra != &zeroExtra {
+@@ -2136,7 +2141,7 @@ func (t *Tree) setViewParts(n *node, v View) {
+ 	n.setProps(driver.ViewProps{Role: v.Role, Label: v.Label, Hint: v.Hint, Description: v.AccessibilityDescription,
+ 		LiveRegion: liveRegion(v.Role, v.LiveRegion), TestID: v.TestID, MultiSelectable: v.MultiSelectable, WindowDrag: v.Desktop.WindowDrag, SelectionArea: v.Selectable, PointerEvents: v.PointerEvents, HitSlop: v.HitSlop,
+ 		DelayLongPress: v.DelayLongPress, NoFocus: v.NoFocus, Ripple: v.Android.Ripple,
+-		PanActivation: v.PanActivation, PanScrollHandoff: v.PanScrollHandoff})
++		PanActivation: v.PanActivation, PanScrollHandoff: v.PanScrollHandoff, AcceptDataDrop: v.OnDataDrop != nil})
+ 	if v.IOS.BackdropMaterial != 0 || v.Android.Elevation != 0 || n.nodeExtra != &zeroExtra {
+ 		ex := n.ownExtra()
+ 		ex.material, ex.elevation = v.IOS.BackdropMaterial, v.Android.Elevation
+@@ -3062,8 +3071,12 @@ func (t *Tree) Dispatch(ev driver.Event) {
+ 	case driver.EventFileDragLeave:
+ 		call(h.fileLeave)
+ 	case driver.EventFileDrop:
+-		if h.fileDrop != nil && !n.labelProps().Disabled {
+-			t.within(n.owner, func() { h.fileDrop(ev.URIs) })
++		if !n.labelProps().Disabled {
++			if formats, ok := ev.Data.(map[string]string); ok && h.dataDrop != nil {
++				t.within(n.owner, func() { h.dataDrop(DataDropEvent{Formats: formats, PagePosition: ev.Page}) })
++			} else if h.fileDrop != nil && len(ev.URIs) > 0 {
++				t.within(n.owner, func() { h.fileDrop(ev.URIs) })
++			}
+ 		}
+ 	case driver.EventLoadStart:
+ 		call(h.loadStart)
+@@ -3432,7 +3445,7 @@ func (n *node) events() driver.EventMask {
+ 	bit(driver.EventWheel, h.wheel != nil)
+ 	bit(driver.EventFileDragEnter, h.fileEnter != nil)
+ 	bit(driver.EventFileDragLeave, h.fileLeave != nil)
+-	bit(driver.EventFileDrop, h.fileDrop != nil)
++	bit(driver.EventFileDrop, h.fileDrop != nil || h.dataDrop != nil)
+ 	bit(driver.EventAccessibilityAction, h.action != nil || h.canvasAction != nil)
+ 	if n.native != nil {
+ 		bit(driver.EventNative, n.native.event != nil)
+diff --git a/internal/driver/mount.go b/internal/driver/mount.go
+--- a/internal/driver/mount.go
++++ b/internal/driver/mount.go
+@@ -1117,6 +1119,8 @@ type ViewProps struct {
+ 	// LabelFor is the control this visible label activates. LabelPress says EventPress exists only to forward that activation: backends must not infer a button role or a Tab stop from it.
+ 	LabelFor   NodeID
+ 	LabelPress bool
++	// AcceptDataDrop allows a drop of bounded text or HTML into this view.
++	AcceptDataDrop bool
+ 	// Description says more about the element, read after its name, as
+ 	// ARIA's aria-description; Hint says what activating it does.
+ 	Description string
+diff --git a/internal/platform/macos/media.go b/internal/platform/macos/media.go
+--- a/internal/platform/macos/media.go
++++ b/internal/platform/macos/media.go
+@@ -83,8 +83,42 @@ func nativeView(view any) objc.ID {
+ 
+ var pasteboardFileURL = "public.file-url"
+ 
++var dragTypes = []struct {
++	pasteboard, mime string
++	limit            uint
++}{
++	{"public.url", "text/uri-list", 8192},
++	{"public.html", "text/html", 1 << 20},
++	{"public.utf8-plain-text", "text/plain", 8192},
++}
++
++func dragData(pb objc.ID, read bool) map[string]string {
++	out := make(map[string]string)
++	for _, format := range dragTypes {
++		key := apple.NSString(format.pasteboard)
++		if read {
++			data := pb.Send(sel("dataForType:"), key)
++			n := objc.Send[uint](data, sel("length"))
++			if n == 0 || n > format.limit {
++				continue
++			}
++			text := apple.GoString(pb.Send(sel("stringForType:"), key))
++			if text != "" && uint(len(text)) <= format.limit {
++				out[format.mime] = text
++			}
++		} else if objc.Send[bool](pb.Send(sel("types")), sel("containsObject:"), key) {
++			out[format.mime] = ""
++		}
++	}
++	return out
++}
++
+ func (s *surface) acceptFiles() {
+-	types := objc.ID(apple.Class("NSArray")).Send(sel("arrayWithObject:"), apple.NSString(pasteboardFileURL))
++	types := objc.ID(apple.Class("NSMutableArray")).Send(sel("array"))
++	types.Send(sel("addObject:"), apple.NSString(pasteboardFileURL))
++	for _, f := range dragTypes {
++		types.Send(sel("addObject:"), apple.NSString(f.pasteboard))
++	}
+ 	s.native.Send(sel("registerForDraggedTypes:"), types)
+ }
+ 
+@@ -164,11 +198,14 @@ func draggingUpdated(self objc.ID, _ objc.SEL, info objc.ID) uint {
+ 	}
+ 	s := sv.surface
+ 	defer s.measuring(false)()
+-	if !s.dragFiles || !dragAllowsCopy(info) {
++	if !dragAllowsCopy(info) {
+ 		s.enter(nil)
+ 		return 0
+ 	}
+ 	v := s.dropTarget(info)
++	if !s.acceptsDrag(v, info) {
++		v = nil
++	}
+ 	s.enter(v)
+ 	if v == nil {
+ 		return 0
+@@ -194,7 +231,11 @@ func prepareForDrag(self objc.ID, _ objc.SEL, info objc.ID) bool {
+ 	}
+ 	s := sv.surface
+ 	defer s.measuring(false)()
+-	return s.dragFiles && dragAllowsCopy(info) && s.dropTarget(info) != nil
++	return dragAllowsCopy(info) && s.acceptsDrag(s.dropTarget(info), info)
++}
++
++func (s *surface) acceptsDrag(v *view, info objc.ID) bool {
++	return v != nil && (s.dragFiles || v.props.AcceptDataDrop && len(dragData(info.Send(sel("draggingPasteboard")), false)) > 0)
+ }
+ 
+ func performDrag(self objc.ID, _ objc.SEL, info objc.ID) bool {
+@@ -210,13 +251,26 @@ func performDrag(self objc.ID, _ objc.SEL, info objc.ID) bool {
+ 		return false
+ 	}
+ 	v := s.dropTarget(info)
+-	uris := droppedFiles(info)
+-	if v == nil || len(uris) == 0 {
++	if v == nil {
+ 		s.enter(nil)
+ 		return false
+ 	}
++	ev := driver.Event{Kind: driver.EventFileDrop, URIs: droppedFiles(info)}
++	if len(ev.URIs) == 0 {
++		if !v.props.AcceptDataDrop {
++			s.enter(nil)
++			return false
++		}
++		formats := dragData(info.Send(sel("draggingPasteboard")), true)
++		if len(formats) == 0 {
++			s.enter(nil)
++			return false
++		}
++		loc := objc.Send[apple.CGPoint](info, sel("draggingLocation"))
++		ev.Data, ev.Page = formats, v.page(loc)
++	}
+ 	s.enter(v)
+-	v.report(driver.Event{Kind: driver.EventFileDrop, URIs: uris})
++	v.report(ev)
+ 	s.enter(nil)
+ 	return true
+ }
+diff --git a/internal/platform/windows/drop.go b/internal/platform/windows/drop.go
+--- a/internal/platform/windows/drop.go
++++ b/internal/platform/windows/drop.go
+@@ -15,12 +15,14 @@ package windows
+ // apartment, which OleInitialize makes, as WebView2 needs anyway.
+ 
+ import (
++	"bytes"
+ 	"log"
+ 	"net/url"
+ 	"path/filepath"
+ 	"strings"
+ 	"sync/atomic"
+ 	"syscall"
++	"unicode/utf16"
+ 	"unsafe"
+ 
+ 	"github.com/nsgo-dev/nsgo/internal/driver"
+@@ -76,6 +78,7 @@ type dropTarget struct {
+ 	// offered is whether the drag in progress carries files; target is
+ 	// the view it would drop them on.
+ 	offered bool
++	rich    bool
+ 	target  *view
+ }
+ 
+@@ -96,7 +99,7 @@ func dropAddRef(t *dropTarget) uintptr { return uintptr(t.refs.Add(1)) }
+ func dropRelease(t *dropTarget) uintptr { return uintptr(t.refs.Add(-1)) }
+ 
+ func dropLeave(t *dropTarget) uintptr {
+-	t.offered = false
++	t.offered, t.rich = false, false
+ 	t.setTarget(nil)
+ 	return sOK
+ }
+@@ -106,6 +109,10 @@ func dropLeave(t *dropTarget) uintptr {
+ func (t *dropTarget) enter(data *comObject, at point, effect *uint32) uintptr {
+ 	f := hdropFormat()
+ 	t.offered = data != nil && data.call(dataQueryGetData, uintptr(unsafe.Pointer(&f))) == sOK
++	t.rich = false
++	if !t.offered && data != nil {
++		t.rich = offersDragData(data)
++	}
+ 	t.over(at, effect)
+ 	return sOK
+ }
+@@ -118,9 +125,12 @@ func (t *dropTarget) over(at point, effect *uint32) uintptr {
+ 		return sOK
+ 	}
+ 	var dest *view
+-	if t.offered && *effect&dropEffectCopy != 0 {
++	if (t.offered || t.rich) && *effect&dropEffectCopy != 0 {
+ 		screenToClient.Call(t.w.hwnd, uintptr(unsafe.Pointer(&at)))
+ 		dest = t.w.dropTargetAt(t.w.point(at.X, at.Y))
++		if t.rich && (dest == nil || !dest.props.AcceptDataDrop) {
++			dest = nil
++		}
+ 	}
+ 	if dest != nil {
+ 		*effect = dropEffectCopy
+@@ -135,21 +145,110 @@ func (t *dropTarget) over(at point, effect *uint32) uintptr {
+ // then has the drag leave.
+ func (t *dropTarget) drop(data *comObject, at point, effect *uint32) uintptr {
+ 	t.over(at, effect)
+-	var uris []string
++	var delivered bool
+ 	if dest := t.target; dest != nil && data != nil {
+-		uris = droppedFiles(data)
+-		if len(uris) > 0 {
+-			t.w.engine.Dispatch(driver.Event{Kind: driver.EventFileDrop, ID: dest.id, URIs: uris})
++		uris := droppedFiles(data)
++		ev := driver.Event{Kind: driver.EventFileDrop, ID: dest.id, URIs: uris}
++		delivered = len(uris) > 0
++		if !delivered && t.rich && dest.props.AcceptDataDrop {
++			formats := readDragData(data)
++			screenToClient.Call(t.w.hwnd, uintptr(unsafe.Pointer(&at)))
++			ev.Data, ev.Page = formats, t.w.point(at.X, at.Y)
++			delivered = len(formats) > 0
++		}
++		if delivered {
++			t.w.engine.Dispatch(ev)
+ 		}
+ 	}
+-	if len(uris) == 0 && effect != nil {
++	if !delivered && effect != nil {
+ 		*effect = dropEffectNone
+ 	}
+-	t.offered = false
++	t.offered, t.rich = false, false
+ 	t.setTarget(nil)
+ 	return sOK
+ }
+ 
++type dragFormat struct {
++	name  string
++	id    uint16
++	limit uintptr
++	wide  bool
++}
++
++func dragFormats() []dragFormat {
++	htmlName, _ := syscall.UTF16PtrFromString("HTML Format")
++	linkName, _ := syscall.UTF16PtrFromString("UniformResourceLocatorW")
++	html, _, _ := registerClipboardFormatW.Call(uintptr(unsafe.Pointer(htmlName)))
++	link, _, _ := registerClipboardFormatW.Call(uintptr(unsafe.Pointer(linkName)))
++	return []dragFormat{
++		{"text/uri-list", uint16(link), 16 << 10, true},
++		{"text/html", uint16(html), 1 << 20, false},
++		{"text/plain", cfUnicodeText, 16 << 10, true},
++	}
++}
++
++func (f dragFormat) descriptor() formatEtc {
++	return formatEtc{format: f.id, aspect: dvAspectContent, index: -1, tymed: tymedHGlobal}
++}
++
++func offersDragData(data *comObject) bool {
++	for _, format := range dragFormats() {
++		if format.id == 0 {
++			continue
++		}
++		f := format.descriptor()
++		if data.call(dataQueryGetData, uintptr(unsafe.Pointer(&f))) == sOK {
++			return true
++		}
++	}
++	return false
++}
++
++func readDragData(data *comObject) map[string]string {
++	out := make(map[string]string)
++	for _, format := range dragFormats() {
++		if format.id != 0 {
++			if value := readDragFormat(data, format); value != "" {
++				out[format.name] = value
++			}
++		}
++	}
++	return out
++}
++
++func readDragFormat(data *comObject, format dragFormat) string {
++	f := format.descriptor()
++	var m stgMedium
++	if data.call(dataGetData, uintptr(unsafe.Pointer(&f)), uintptr(unsafe.Pointer(&m))) != sOK {
++		return ""
++	}
++	defer releaseStgMedium.Call(uintptr(unsafe.Pointer(&m)))
++	if m.tymed != tymedHGlobal || m.handle == 0 {
++		return ""
++	}
++	size, _, _ := globalSize.Call(m.handle)
++	if size == 0 || size > format.limit {
++		return ""
++	}
++	addr, _, _ := globalLock.Call(m.handle)
++	if addr == 0 {
++		return ""
++	}
++	defer globalUnlock.Call(m.handle)
++	if !format.wide {
++		data := unsafe.Slice((*byte)(unsafe.Pointer(addr)), int(size))
++		return string(bytes.TrimRight(data, "\x00"))
++	}
++	units := unsafe.Slice((*uint16)(unsafe.Pointer(addr)), int(size/2))
++	for i, unit := range units {
++		if unit == 0 {
++			units = units[:i]
++			break
++		}
++	}
++	return string(utf16.Decode(units))
++}
++
+ // setTarget makes next the destination, telling the old one the files
+ // left and the new one they entered, where they listen.
+ func (t *dropTarget) setTarget(next *view) {

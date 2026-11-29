@@ -1,0 +1,53 @@
+diff --git a/core/window.go b/core/window.go
+--- a/core/window.go
++++ b/core/window.go
+@@ -327,6 +327,14 @@ func (w *Window) command(c driver.WindowCommand) {
+ 	t.changed = true
+ }
+ 
++// WithNative schedules fn on this window's platform thread on Windows.
++// It runs after earlier pending window operations and receives the HWND.
++func (w *Window) WithNative(fn func(uintptr)) {
++	if w != nil && !w.closed && fn != nil {
++		w.command(driver.WindowCommand{Action: driver.WindowRunNative, Native: fn})
++	}
++}
++
+ // Show shows the window: a window without taking the focus from another app; a panel where ShowAt or MoveTo last placed it, else at its platform's default spot, taking the keyboard, without activating the app where the platform can, unless PanelOptions.NoActivate keeps it from the keyboard.
+ func (w *Window) Show() {
+ 	if w == nil || w.closed {
+diff --git a/internal/driver/services.go b/internal/driver/services.go
+--- a/internal/driver/services.go
++++ b/internal/driver/services.go
+@@ -186,6 +186,8 @@ const (
+ 	WindowFitSize
+ 	// WindowSetFullScreen enters or leaves full screen (On, DisplayID).
+ 	WindowSetFullScreen
++	// WindowRunNative runs a callback on the Windows window thread.
++	WindowRunNative
+ )
+ 
+ // SurfaceKind is what an opened surface shows in.
+@@ -301,6 +303,8 @@ type WindowCommand struct {
+ 	DisplayID string
+ 	// On is what WindowSetTransparent, WindowSetShadow, WindowSetSkipTaskbar and WindowSetFullScreen set.
+ 	On bool
++	// Native is in-process only and never part of a serialized commit.
++	Native func(uintptr) `json:"-"`
+ }
+ 
+ // WindowControlsStyle chooses the appearance of caption buttons a desktop backend draws in a hidden title bar.
+diff --git a/internal/platform/windows/chrome.go b/internal/platform/windows/chrome.go
+--- a/internal/platform/windows/chrome.go
++++ b/internal/platform/windows/chrome.go
+@@ -300,6 +300,10 @@ func (w *window) chromeChanged() {
+ func (w *window) windowCommand(c *driver.WindowCommand) {
+ 	w.showFirst.command(c.Action)
+ 	switch c.Action {
++	case driver.WindowRunNative:
++		if c.Native != nil && !w.destroying {
++			c.Native(w.hwnd)
++		}
+ 	case driver.WindowDestroy:
+ 		if w.testID != 0 {
+ 			delete(w.opts.test.windows, w.testID)

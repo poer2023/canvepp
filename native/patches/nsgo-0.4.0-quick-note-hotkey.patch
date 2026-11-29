@@ -1,6 +1,7 @@
+diff --git a/core/window.go b/core/window.go
 --- a/core/window.go
 +++ b/core/window.go
-@@ -693,12 +693,22 @@
+@@ -804,12 +812,22 @@ func (h *HotKey) State() HotKeyState {
  
  // RegisterHotKey is the core's part of desktop.RegisterHotKey, which apps use: fn runs when key, in OnKey's form, is pressed whichever app has the focus, while the current owner lives. The handle it returns says whether the platform registered it.
  func (cx *Scope) RegisterHotKey(key string, fn func()) *HotKey {
@@ -24,9 +25,10 @@
  		state: NewSignal(cx, HotKeyPending)}
  	rt.hotKeys = append(rt.hotKeys, h)
  	rt.sendHotKeys()
+diff --git a/internal/driver/keys.go b/internal/driver/keys.go
 --- a/internal/driver/keys.go
 +++ b/internal/driver/keys.go
-@@ -39,6 +39,8 @@
+@@ -39,6 +39,8 @@ func (s HotKeyState) String() string {
  type KeyBinding struct {
  	// Key is normalized, as NormalizeKey writes it.
  	Key string
@@ -35,9 +37,10 @@
  	// InText fires it while a text input or a web view has the keyboard
  	// focus.
  	InText bool
+diff --git a/internal/platform/macos/hotkey.go b/internal/platform/macos/hotkey.go
 --- a/internal/platform/macos/hotkey.go
 +++ b/internal/platform/macos/hotkey.go
-@@ -92,8 +92,12 @@
+@@ -92,8 +92,12 @@ func (s *surface) hotKeys(keys []driver.KeyBinding) {
  		}
  		var ref uintptr
  		// EventHotKeyID is its signature and the ID, passed in one register.

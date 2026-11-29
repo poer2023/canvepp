@@ -1,6 +1,7 @@
+diff --git a/internal/platform/macos/macos.go b/internal/platform/macos/macos.go
 --- a/internal/platform/macos/macos.go
 +++ b/internal/platform/macos/macos.go
-@@ -2567,7 +2567,10 @@
+@@ -3336,7 +3358,10 @@ func mouseUp(self objc.ID, cmd objc.SEL, event objc.ID) {
  	if !pressed {
  		return // a pan took the press
  	}
@@ -12,7 +13,7 @@
  	if pressed && !v.longFired.Load() && v.within(p, b) {
  		e := v.pressAt
  		e.Kind, e.Index = driver.EventPress, v.indexAt(p)
-@@ -2948,7 +2951,7 @@
+@@ -3866,7 +3891,7 @@ func (s *surface) dragMoved(event objc.ID) {
  		}
  		p := v.windowPoint(loc)
  		b := objc.Send[apple.CGRect](v.native, selBounds)
@@ -21,9 +22,10 @@
  			continue
  		}
  		depth := 0
+diff --git a/internal/platform/windows/windows.go b/internal/platform/windows/windows.go
 --- a/internal/platform/windows/windows.go
 +++ b/internal/platform/windows/windows.go
-@@ -2085,6 +2085,11 @@
+@@ -2550,6 +2558,11 @@ func (w *window) mouseMoved() {
  func (w *window) reportMouseMove() {
  	root := w.view(w.root)
  	under, _ := viewsAt(root, w.pointer, func(v *view) bool { return v.events.Has(driver.EventMouseMove) }, nil)
@@ -35,7 +37,7 @@
  	if len(under) == 0 {
  		return
  	}
-@@ -2436,6 +2441,9 @@
+@@ -3094,6 +3107,9 @@ func wndProc(hwnd uintptr, message uint32, wParam, lParam uintptr) uintptr {
  			w.redrawAll()
  			return 0
  		}

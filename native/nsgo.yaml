@@ -7,6 +7,12 @@ icon:
 apple:
   info:
     NSAppleEventsUsageDescription: Canvepp reads the active Adobe document when you request a PNG snapshot.
+licenses:
+  allow:
+    # NSGo's classifier does not recognize the logo attribution URL.
+    - modernc.org/memory
+    # NSGo's classifier does not recognize SQLite's public domain notice.
+    - modernc.org/sqlite
 build:
   output: dist
   targets: [macos_arm64, windows_x64]

@@ -200,7 +200,7 @@ func TestPreparedTextRunMatchesCanvas(t *testing.T) {
 		p := Painter{drawing: &actual}
 		p.DrawTextRun(x, y, p.PrepareTextRun(text, font), color)
 		want := expected.Ops[1:]
-		if !slices.Equal(actual.Ops, want) {
+		if !slices.EqualFunc(actual.Ops, want, core.DrawOp.Equal) {
 			t.Fatalf("font %+v: got %+v, want %+v", font, actual.Ops, want)
 		}
 	}

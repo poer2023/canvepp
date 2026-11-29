@@ -10,7 +10,6 @@ esac
 
 name="Canvepp Native"
 version=$(sed -n 's/^version: //p' nsgo.yaml)
-identity=app.canvepp.native
 staging=$(mktemp -d /tmp/canvepp-nsgo-build.XXXXXX)
 trap 'rm -rf "$staging"' EXIT
 modfile=$(python3 scripts/prepare-nsgo.py "$staging/sdk")
@@ -18,15 +17,13 @@ export GOFLAGS="${GOFLAGS:-} -modfile=$modfile -tags=canvepp_desktop"
 
 distribution="$staging/$name-$version-$target"
 output="CanveppNative-$version-$platform"
-go tool nsgo build -target "$target" -output "$staging"
 if [ "$1" = macos ]; then
+  # Compile the Apple event tap, Pinterest host, PDF and Adobe native bridges.
+  CGO_ENABLED=1 go tool nsgo build -target "$target" -output "$staging"
   app="$distribution/$name.app"
-  # Include the Apple event tap, Pinterest host, PDF and Adobe native bridges.
-  pkg=github.com/nsgo-dev/nsgo/core
-  flags="-X '$pkg.appName=$name' -X $pkg.appID=$identity -X $pkg.appVersion=$version -X $pkg.appBuild=$version"
-  CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$flags" -o "$app/Contents/MacOS/$name" .
   payload="$app/Contents/Resources"
 else
+  go tool nsgo build -target "$target" -output "$staging"
   payload="$distribution"
 fi
 

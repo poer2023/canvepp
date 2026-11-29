@@ -1,0 +1,27 @@
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkCanvasGrid/Paths-10      	    2421	    513558 ns/op	 4818869 B/op	      37 allocs/op
+BenchmarkCanvasGrid/Paths-10      	    2583	    834823 ns/op	 4818575 B/op	      36 allocs/op
+BenchmarkCanvasGrid/Paths-10      	    1710	    691125 ns/op	 4818566 B/op	      36 allocs/op
+BenchmarkCanvasGrid/Bitmap-10     	   84871	     15522 ns/op	   28167 B/op	      75 allocs/op
+BenchmarkCanvasGrid/Bitmap-10     	   99009	     12816 ns/op	   28166 B/op	      75 allocs/op
+BenchmarkCanvasGrid/Bitmap-10     	   95856	     14961 ns/op	   28166 B/op	      75 allocs/op
+BenchmarkCanvasNotePaint300-10    	     235	   4895580 ns/op	         2.610 paintCPU_p95_ms	26902207 B/op	     810 allocs/op
+BenchmarkCanvasNotePaint300-10    	     158	   7910768 ns/op	         4.977 paintCPU_p95_ms	26900867 B/op	     806 allocs/op
+BenchmarkCanvasNotePaint300-10    	     139	   8873772 ns/op	         4.812 paintCPU_p95_ms	26900851 B/op	     806 allocs/op
+PASS
+ok  	canvepp/native	12.337s
+goos: darwin
+goarch: arm64
+pkg: canvepp/native/internal/noteview
+cpu: Apple M4
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    2828	    356560 ns/op	         0.6920 p95-ms/key	  727486 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    3958	    346000 ns/op	         0.6510 p95-ms/key	  727458 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    3818	    305184 ns/op	         0.5104 p95-ms/key	  727459 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1778	    672741 ns/op	         0.8699 p95-ms/key	  186158 B/op	     361 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1816	    677296 ns/op	         0.9322 p95-ms/key	  186157 B/op	     361 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1604	    692850 ns/op	         1.011 p95-ms/key	  186158 B/op	     361 allocs/op
+PASS
+ok  	canvepp/native/internal/noteview	14.619s
