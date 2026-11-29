@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	maxNoteWindows       = 12
-	noteWindowMinWidth   = 220
-	noteWindowMinHeight  = 160
-	noteWindowFrameDelay = 350 * time.Millisecond
-	noteWindowRestoreKey = "restore_note_windows"
+	maxNoteWindows        = 12
+	noteWindowMinWidth    = 220
+	noteWindowMinHeight   = 160
+	noteWindowFrameDelay  = 350 * time.Millisecond
+	noteWindowOpenTimeout = 3 * time.Second
+	noteWindowRestoreKey  = "restore_note_windows"
 )
 
 var (
@@ -42,13 +43,16 @@ type floatingNote struct {
 	frameEpoch               uint64
 	frameDirty               bool
 	frameError               error
+	opening                  bool
+	stopOpening              func() bool
 	closing                  bool
 	resizeAt                 *Point
 	colorButton, closeButton ui.Handle
 }
 
 func (a *desktop) IsNoteWindowOpen(nodeID string) bool {
-	return a.noteWindows.open[nodeID] != nil
+	w := a.noteWindows.open[nodeID]
+	return w != nil && !w.opening
 }
 
 // OpenNoteWindow pins an existing note from its owning canvas. Call on the UI thread.
@@ -140,9 +144,18 @@ func (a *desktop) openNoteWindow(canvas *Editor, node Node, focus bool) error {
 }
 
 func (a *desktop) mountNoteWindow(canvas *Editor, node Node, focus, placing bool) error {
-	if nsdesk.ApplicationScope() == nil {
+	scope := nsdesk.ApplicationScope()
+	if scope == nil {
 		return errNoteWindowOpen
 	}
+	var err error
+	// OpenWindow and OnClosing use the current NSGo owner. A canvas toolbar
+	// can be unmounted as soon as focus moves to the note.
+	scope.Run(func() { err = a.createNoteWindow(scope, canvas, node, focus, placing) })
+	return err
+}
+
+func (a *desktop) createNoteWindow(scope *core.Scope, canvas *Editor, node Node, focus, placing bool) error {
 	frame, saved := a.noteWindows.saved[node.ID]
 	size := noteWindowSize(node)
 	if !saved {
@@ -157,11 +170,12 @@ func (a *desktop) mountNoteWindow(canvas *Editor, node Node, focus, placing bool
 			frame.Y = float64(work.Y) + max(0, float64(work.Height)/3-frame.Height/2)
 		}
 	}
-	frame.Open = true
+	frame.Open = false
 	if a.motionTrace != nil && len(a.noteWindows.open) == 0 {
 		a.noteWindows.baselineRSS = noteWindowResidentBytes()
 	}
 	w := a.newFloatingNote(canvas, node, frame)
+	w.opening = true
 	w.edit.placing, w.edit.newNote = placing, placing
 	if focus {
 		w.edit.input.Focus()
@@ -177,19 +191,20 @@ func (a *desktop) mountNoteWindow(canvas *Editor, node Node, focus, placing bool
 	if w.win.IsDestroyed() {
 		return errNoteWindowOpen
 	}
-	if !placing {
-		if err := a.persistNoteWindow(frame); err != nil {
-			w.win.Close()
-			return err
-		}
-	}
 	if a.noteWindows.open == nil {
 		a.noteWindows.open = make(map[string]*floatingNote)
 	}
 	a.noteWindows.open[node.ID] = w
 	w.win.OnFrameChanged(func(frame core.WindowFrame) { a.noteWindowFrameChanged(w, frame) })
+	w.stopOpening = scope.AfterFunc(noteWindowOpenTimeout, func() { a.noteWindowFailed(w, errNoteWindowOpen) })
+	w.win.OnClosed(func() {
+		// NSGo calls cleanup during disposal. Reconcile after it finishes.
+		if a.noteWindows.open[node.ID] == w {
+			scope.Post(func() { a.noteWindowFailed(w, errNoteWindowOpen) })
+		}
+	})
 	w.win.OnClose(func(event *nsdesk.CloseEvent) {
-		if a.IsNoteWindowOpen(node.ID) {
+		if a.noteWindows.open[node.ID] == w {
 			event.PreventDefault()
 			a.CloseNoteWindow(node.ID)
 		}
@@ -198,24 +213,26 @@ func (a *desktop) mountNoteWindow(canvas *Editor, node Node, focus, placing bool
 		a.keepQuickNoteWorkspaceHidden()
 	}
 	w.win.Show()
-	w.win.Update(func() {
-		observeNoteWindowBlur(w.win, func() {
-			w.win.Update(func() {
-				if a.noteWindows.open[node.ID] == w && !w.win.IsFocused() {
-					w.edit.input.Blur()
-					a.commitNoteSession(w.edit)
-					a.settleCanvasNoteCommits()
-				}
-			})
-		})
-	})
 	if focus {
 		w.focus()
 	}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
 	return nil
+}
+
+func (a *desktop) noteWindowFailed(w *floatingNote, err error) {
+	if a.closed || a.noteWindows.open[w.record.NodeID] != w {
+		return
+	}
+	if !w.opening && !w.edit.placing {
+		a.commitNoteSession(w.edit)
+		a.settleCanvasNoteCommits()
+	}
+	a.removeNoteWindow(w)
+	err = errors.Join(err, a.clearSavedNoteWindowOpen(w.record.NodeID))
+	a.message(err.Error())
+	if a.win != nil && (w.edit.placing || !a.win.IsVisible()) {
+		a.showQuickNoteNotice(err.Error())
+	}
 }
 
 func (a *desktop) newFloatingNote(canvas *Editor, node Node, frame NoteWindow) *floatingNote {
@@ -288,6 +305,15 @@ func (a *desktop) persistNoteWindow(record NoteWindow) error {
 	return nil
 }
 
+func (a *desktop) clearSavedNoteWindowOpen(nodeID string) error {
+	record := a.noteWindows.saved[nodeID]
+	if !record.Open {
+		return nil
+	}
+	record.Open = false
+	return a.persistNoteWindow(record)
+}
+
 func (s *Store) deleteNoteWindow(nodeID string) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
@@ -296,11 +322,40 @@ func (s *Store) deleteNoteWindow(nodeID string) error {
 }
 
 func (a *desktop) noteWindowFrameChanged(w *floatingNote, frame core.WindowFrame) {
-	if w.frameTimer != nil {
-		w.frameTimer.Stop()
-	}
 	if a.closed || a.noteWindows.open[w.record.NodeID] != w {
 		return
+	}
+	if w.opening {
+		// NSGo starts a new surface with an empty WindowFrame. The first
+		// frame confirms attachment, but AppKit can send it before placing
+		// the window. Retain the requested geometry until the next report.
+		record := w.record
+		record.Open = true
+		if !w.edit.placing {
+			if err := a.persistNoteWindow(record); err != nil {
+				a.noteWindowFailed(w, err)
+				return
+			}
+		}
+		w.record, w.opening = record, false
+		w.stopOpening()
+		w.stopOpening = nil
+		observeNoteWindowBlur(w.win, func() {
+			w.win.Update(func() {
+				if a.noteWindows.open[w.record.NodeID] == w && !w.win.IsFocused() {
+					w.edit.input.Blur()
+					a.commitNoteSession(w.edit)
+					a.settleCanvasNoteCommits()
+				}
+			})
+		})
+		if a.win != nil {
+			a.win.Invalidate()
+		}
+		return
+	}
+	if w.frameTimer != nil {
+		w.frameTimer.Stop()
 	}
 	w.record.X, w.record.Y = float64(frame.X), float64(frame.Y)
 	w.record.Width, w.record.Height = float64(frame.Width), float64(frame.Height)
@@ -325,7 +380,7 @@ func (a *desktop) saveNoteWindowFrame(w *floatingNote) {
 		w.frameTimer = nil
 	}
 	w.frameEpoch++
-	if !w.frameDirty || w.edit.placing {
+	if !w.frameDirty || w.opening || w.edit.placing {
 		return
 	}
 	w.frameError = a.persistNoteWindow(w.record)
@@ -342,7 +397,7 @@ func (a *desktop) CloseNoteWindow(nodeID string) {
 	if a.placePendingNoteWindow(w) != nil {
 		return
 	}
-	if w.edit.placing {
+	if w.opening || w.edit.placing {
 		a.removeNoteWindow(w)
 		return
 	}
@@ -369,6 +424,10 @@ func (a *desktop) CloseNoteWindow(nodeID string) {
 
 func (a *desktop) removeNoteWindow(w *floatingNote) {
 	delete(a.noteWindows.open, w.record.NodeID)
+	if w.stopOpening != nil {
+		w.stopOpening()
+		w.stopOpening = nil
+	}
 	if w.frameTimer != nil {
 		w.frameTimer.Stop()
 	}
@@ -494,7 +553,7 @@ func (a *desktop) restoreNoteWindow(canvas *Editor, record NoteWindow) {
 		return
 	}
 	if err := a.openNoteWindow(canvas, *node, false); err != nil {
-		a.message(err.Error())
+		a.message(errors.Join(err, a.clearSavedNoteWindowOpen(record.NodeID)).Error())
 	}
 }
 
@@ -525,7 +584,12 @@ func (a *desktop) flushNoteWindowFrames() error {
 }
 
 func (a *desktop) noteWindowReceipt() map[string]any {
-	count := len(a.noteWindows.open)
+	count := 0
+	for id := range a.noteWindows.open {
+		if a.IsNoteWindowOpen(id) {
+			count++
+		}
+	}
 	rss := noteWindowResidentBytes()
 	baseline := a.noteWindows.baselineRSS
 	receipt := map[string]any{"open": count, "residentBytes": rss}

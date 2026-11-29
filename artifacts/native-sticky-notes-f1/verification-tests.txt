@@ -1,0 +1,90 @@
+go vet ./... — passed
+
+go test -race ./... — passed
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+ok  	canvepp/native	147.899s
+ok  	canvepp/native/experiments/noteeditor	(cached)
+ok  	canvepp/native/experiments/notesink	(cached)
+ok  	canvepp/native/internal/notedoc	(cached)
+ok  	canvepp/native/internal/noteview	(cached)
+?   	canvepp/native/internal/nsdesk	[no test files]
+ok  	canvepp/native/internal/nsview	(cached)
+
+./scripts/build-macos.sh — passed and the extracted app passed codesign verification
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · macos_arm64
+
+  building macos_arm64…
+  ✓ built macos_arm64 (5.0s, 31.2 MB)
+    → /tmp/canvepp-nsgo-build.uxJamM/Canvepp Native-0.6.13-macos_arm64
+# canvepp/native
+ld: warning: ignoring duplicate libraries: '-lobjc'
+/Users/hao/.t3/worktrees/canvepp/t3-31fd8cb2-129005cec0ee158f/native/build/runtime/darwin-arm64
+/tmp/canvepp-nsgo-build.uxJamM/Canvepp Native-0.6.13-macos_arm64/Canvepp Native.app: replacing existing signature
+
+./scripts/build-windows.sh — passed and generated the zip and NSIS installer
+
+  NSGo v0.2.0 · Canvepp Native 0.6.13 · windows_x64
+
+  building windows_x64…
+  ✓ built windows_x64 (4.7s, 32.6 MB)
+    → /tmp/canvepp-nsgo-build.lfNHBA/Canvepp Native-0.6.13-windows_x64
+/Users/hao/.t3/worktrees/canvepp/t3-31fd8cb2-129005cec0ee158f/native/build/runtime/win32-x64
+
+TestNativeNoteWindowSurvivesTriggerDisposal — passed on the fix
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+=== RUN   TestNativeNoteWindowSurvivesTriggerDisposal
+    note_window_appkit_test.go:46: 2026/11/29 20:29:33 the pinned AppKit window survived disposal of its trigger scope
+
+--- PASS: TestNativeNoteWindowSurvivesTriggerDisposal (0.38s)
+PASS
+ok  	canvepp/native	0.424s
+
+TestNativeNoteWindowSurvivesTriggerDisposal — expected failure with the baseline implementation
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+=== RUN   TestNativeNoteWindowSurvivesTriggerDisposal
+    note_window_appkit_test.go:44: native note window: exit status 1
+        2026/11/29 20:31:20 no visible note NSWindow after disposing the trigger scope
+--- FAIL: TestNativeNoteWindowSurvivesTriggerDisposal (5.20s)
+FAIL
+FAIL	canvepp/native	5.225s
+FAIL
+
+NSGo macOS test host — W-1 editing keys and screenshots passed
+  building the tests for macos…
+  ✓ built the tests for macos (9.3s)
+  ✓ TestNativeNoteWindowEditingKeys (2.59s)
+  ✓ TestNativeNoteWindowScreenshots (3.07s)
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-220x160-light-note.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-1000x680-light-canvas.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-240x200-light-note.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-1440x900-light-canvas.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-220x160-dark-note.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-1000x680-dark-canvas.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-240x200-dark-note.png
+    → /tmp/canvepp-f1.1Ka9O1/w1-smoke/macos-1440x900-dark-canvas.png
+  2 passed, 0 failed, 0 skipped
+
+BenchmarkCanvasNotePaint300 — passed
+# canvepp/native.test
+ld: warning: ignoring duplicate libraries: '-lobjc'
+goos: darwin
+goarch: arm64
+pkg: canvepp/native
+cpu: Apple M4
+BenchmarkCanvasNotePaint300-10    	     235	   5048784 ns/op	         2.556 paintCPU_p95_ms	26902145 B/op	     809 allocs/op
+PASS
+ok  	canvepp/native	1.234s
+
+BenchmarkEditorSingleKey — passed
+goos: darwin
+goarch: arm64
+pkg: canvepp/native/internal/noteview
+cpu: Apple M4
+BenchmarkEditorSingleKey/64KiB-600-blocks-10         	    2647	    460258 ns/op	         0.8407 p95-ms/key	  727498 B/op	      61 allocs/op
+BenchmarkEditorSingleKey/8KiB-single-block-10        	    1654	    760994 ns/op	         1.225 p95-ms/key	  186158 B/op	     361 allocs/op
+PASS
+ok  	canvepp/native/internal/noteview	5.361s

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -203,6 +204,59 @@ func TestNoteWindowLimitDoesNotInsertNode(t *testing.T) {
 	}
 	if len(f.e.Project.Graph.Nodes) != count || len(f.e.undo) != 0 {
 		t.Fatal("a rejected quick entry left an extra note")
+	}
+}
+
+func TestNoteWindowFailureClearsOpenState(t *testing.T) {
+	for _, restored := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restore=%t", restored), func(t *testing.T) {
+			f := newCanvasNoteEditFixture(t, "正文")
+			a, n := f.a, f.e.Project.Graph.Nodes[0]
+			record := NoteWindow{NodeID: n.ID, X: 124, Y: 80, Width: 240, Height: 200, Pinned: true}
+			var wantRecords []NoteWindow
+			if restored {
+				wantRecords = []NoteWindow{record}
+				saved := record
+				saved.Open = true
+				if err := a.persistNoteWindow(saved); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := a.newFloatingNote(f.e, n, record)
+			w.opening, w.frameDirty = true, true
+			a.noteWindows.open = map[string]*floatingNote{n.ID: w}
+			if a.IsNoteWindowOpen(n.ID) {
+				t.Fatal("the canvas shows a pin before the native window reports a frame")
+			}
+			a.saveNoteWindowFrame(w)
+			a.noteWindowFailed(w, errNoteWindowOpen)
+			if a.IsNoteWindowOpen(n.ID) || len(a.noteWindows.open) != 0 {
+				t.Fatal("failed native creation left a floating editor")
+			}
+			if len(a.notices) != 1 || a.notices[0].text != errNoteWindowOpen.Error() {
+				t.Fatal("native creation failure was not reported", a.notices)
+			}
+			records, err := f.store.NoteWindows()
+			if err != nil || !slices.Equal(records, wantRecords) {
+				t.Fatal("failed native creation persisted an open window or changed saved geometry", records, err)
+			}
+		})
+	}
+}
+
+func TestNoteWindowStateWriteFailureKeepsCanvasUnpinned(t *testing.T) {
+	f := newCanvasNoteEditFixture(t, "正文")
+	a, n := f.a, f.e.Project.Graph.Nodes[0]
+	w := a.newFloatingNote(f.e, n, NoteWindow{NodeID: n.ID, Pinned: true})
+	w.opening = true
+	a.noteWindows.open = map[string]*floatingNote{n.ID: w}
+	saveTestSQL(t, f.store, "CREATE TRIGGER reject_window_open BEFORE INSERT ON note_windows BEGIN SELECT RAISE(ABORT, 'F-1 state blocked'); END")
+	a.noteWindowFrameChanged(w, noteWindowFrame(NoteWindow{X: 10, Y: 20, Width: 240, Height: 200}))
+	if a.IsNoteWindowOpen(n.ID) || len(a.noteWindows.open) != 0 || len(a.notices) != 1 {
+		t.Fatal("state write failure left a floating editor or a missing error", a.notices)
+	}
+	if records, err := f.store.NoteWindows(); err != nil || len(records) != 0 {
+		t.Fatal("state write failure left persisted state", records, err)
 	}
 }
 
