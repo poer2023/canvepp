@@ -589,6 +589,10 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 	}
 	t := p.Theme()
 	e := a.editor
+	if len(e.noteLayouts) != 0 {
+		p.ReserveOps(e.notePaintOps + e.notePaintOps/8)
+	}
+	firstOp := p.OpCount()
 	generations := a.canvasGenerations()
 	z := float32(e.View.Zoom)
 	ox, oy := float32(e.View.X), float32(e.View.Y)
@@ -638,7 +642,9 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			}
 			asset, hasAsset := e.Assets[n.Asset]
 			state := generations[n.ID]
-			if n.isText() {
+			if n.isNote() {
+				e.paintCanvasNote(p, n, rect, r, float32(q.W), radius, z)
+			} else if n.isText() {
 				a.paintCanvasText(p, n, rect, z)
 			} else if hasAsset {
 				bitmap := a.canvasBitmap(asset, thumbnailTier(float32(max(q.W, q.H)*e.View.Zoom), p.Scale(), asset))
@@ -701,6 +707,9 @@ func (a *desktop) paintCanvas(p *ui.Painter, r ui.Rect, motion bool) {
 			p.Stroke(rect, t.TextMuted, 0, 1)
 		}
 	})
+	if len(e.noteLayouts) != 0 {
+		e.notePaintOps = p.OpCount() - firstOp
+	}
 }
 
 // thumbRequest holds one visible image's desired cache tier.

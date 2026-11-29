@@ -189,3 +189,19 @@ func BenchmarkShapeTextChinese2000(b *testing.B) {
 		}
 	})
 }
+
+func TestPreparedTextRunMatchesCanvas(t *testing.T) {
+	const text = "Canvas 便签"
+	const x, y = 13, 21
+	color := Hex("#202020")
+	for _, font := range []Font{{}, {Size: 14, Weight: 700}, {Size: 16, Family: "monospace", Italic: true}} {
+		var expected, actual core.Drawing
+		expected.SetTextBaseline(core.BaselineTop).SetFillColor(color.native()).FillText(text, x, y, font.native())
+		p := Painter{drawing: &actual}
+		p.DrawTextRun(x, y, p.PrepareTextRun(text, font), color)
+		want := expected.Ops[1:]
+		if !slices.Equal(actual.Ops, want) {
+			t.Fatalf("font %+v: got %+v, want %+v", font, actual.Ops, want)
+		}
+	}
+}
