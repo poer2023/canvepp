@@ -81,6 +81,7 @@ func (a *desktop) settingsSidebar(c *ui.Context) {
 }
 
 func (a *desktop) generalSettings(c *ui.Context) {
+	a.companionSettings(c)
 	settingsGroup(c, "外观", func() {
 		settingsRow(c, "主题", "system", func() { a.themeChoices(c) })
 		settingsRow(c, "磨砂半透明", "layers", func() {

@@ -287,7 +287,7 @@ func (e *Editor) forgetPurged(node string, result purgeResult) {
 	e.discardCardHistory(node, "")
 	e.Project = result.Project
 	e.reindex()
-	delete(e.Selection, node)
+	e.deselectNode(node)
 }
 
 // Preserve unrelated undo, including other deltas from a mixed action.
@@ -334,6 +334,7 @@ func (a *desktop) purgeCard(item libraryEntry) {
 			}
 			e := a.editors[item.projectID]
 			e.forgetPurged(item.trash.Node.ID, result)
+			a.companionCanvasChanged(e)
 			e.Events, _ = a.store.Operations(item.projectID)
 			a.libraryKey = ""
 			a.lineage = nil

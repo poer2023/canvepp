@@ -7,6 +7,52 @@ import (
 	"testing"
 )
 
+func TestTransferredCompanionJobsStayInOriginalLibrary(t *testing.T) {
+	original := testStore(t)
+	e := fixture()
+	if err := original.Save(e.Project, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := original.DB.Exec("INSERT INTO native_meta VALUES(?,?)", companionEnabledKey, "true"); err != nil {
+		t.Fatal(err)
+	}
+	r := NativeRun{ID: uuid(), ProjectID: e.Project.ID, NodeID: "0", Origin: "mobile", Batch: uuid(), Status: "queued"}
+	if err := original.QueueRuns([]NativeRun{r}); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(t.TempDir(), "backup")
+	if err := original.Backup(backup); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "restored")
+	if err := restoreLibrary(backup, target); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := openStore(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restored.Close() })
+	var enabled bool
+	if err := restored.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", companionEnabledKey).Scan(&enabled); err != nil || enabled {
+		t.Fatalf("restored listener %t %v", enabled, err)
+	}
+	merged := testStore(t)
+	if _, err := merged.mergeLibrary(backup, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, copy := range []*Store{merged, restored} {
+		job, err := copy.NativeRun(r.ID)
+		if err != nil || job.Status != "unknown" || job.queuedCompanionRun() {
+			t.Fatalf("copied queue job: %+v %v", job, err)
+		}
+	}
+	job, err := original.NativeRun(r.ID)
+	if err != nil || !job.queuedCompanionRun() {
+		t.Fatalf("original queue job: %+v %v", job, err)
+	}
+}
+
 func TestLibraryBackupRestoreAndDuplicateImport(t *testing.T) {
 	s := testStore(t)
 	e := fixture()

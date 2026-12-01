@@ -67,7 +67,11 @@ func (a *desktop) chooseFunding(summary bool, next fundingSource) {
 		a.message(err.Error())
 		return
 	}
+	imageChanged := a.funding.Image != f.Image
 	a.funding.Image, a.funding.Summary = f.Image, f.Summary
+	if imageChanged {
+		a.companionEvent("board", "")
+	}
 }
 func (a *desktop) fundingRow(c *ui.Context, title string, summary bool) {
 	selected := a.funding.Image

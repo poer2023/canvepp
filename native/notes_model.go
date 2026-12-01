@@ -249,6 +249,7 @@ func (e *Editor) editNoteCard(old, n Node) error {
 func (a *desktop) bindNoteEditor(e *Editor) {
 	e.store = a.store
 	e.OnChange = func() { a.changed(e) }
+	e.onSelection = func() { a.companionSelectionChanged(e) }
 	e.noteChanged = a.refreshGlobalNote
 	e.noteHistoryError = func(err error) { a.message(err.Error()) }
 }
@@ -436,7 +437,7 @@ func (a *desktop) refreshGlobalNote(id string) {
 				if node.NoteID != id {
 					return false
 				}
-				delete(e.Selection, node.ID)
+				e.deselectNode(node.ID)
 				return true
 			})
 			e.Trash = slices.DeleteFunc(e.Trash, func(t Trash) bool { return t.Node.NoteID == id })
@@ -444,12 +445,13 @@ func (a *desktop) refreshGlobalNote(id string) {
 		} else if n.DeletedAt != "" {
 			for card := range e.Selection {
 				if node := e.Node(card); node != nil && node.NoteID == id {
-					delete(e.Selection, card)
+					e.deselectNode(card)
 				}
 			}
 		}
 		a.discardMissingCanvasNotes(e)
 	}
+	a.companionEvent("board", "")
 	if w := a.noteWindows.open[id]; w != nil && n.ID != "" {
 		a.syncFloatingNoteContent(w, n)
 	}

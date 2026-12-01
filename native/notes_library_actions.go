@@ -155,8 +155,7 @@ func (a *desktop) revealLibraryNote(noteID, projectID, cardID string) {
 		for _, n := range e.Project.Graph.Nodes {
 			if n.isNote() && (cardID == "" || n.ID == cardID) && n.noteIdentity() == noteID && e.visible(n) {
 				a.chooseSession(e)
-				clear(e.Selection)
-				e.Selection[n.ID] = true
+				e.selectNodes(false, n.ID)
 				a.focusNodeID = n.ID
 				a.canvas.Focus()
 				return

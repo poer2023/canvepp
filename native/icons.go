@@ -8,6 +8,7 @@ func glyph(shapes string) *ui.SVG {
 }
 
 var icons = map[string]*ui.SVG{
+	"smartphone":    glyph(`<rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/>`),
 	"more":          glyph(`<circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/>`),
 	"hourglass":     glyph(`<path d="M5 3h14M5 21h14M6 3v3c0 3 3 4 6 6-3 2-6 3-6 6v3m12-18v3c0 3-3 4-6 6 3 2 6 3 6 6v3"/>`),
 	"search-empty":  glyph(`<circle cx="10" cy="10" r="7"/><path d="m15.5 15.5 5 5M7.5 10h5"/>`),

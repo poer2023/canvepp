@@ -131,9 +131,10 @@ func (a *desktop) mountCanvasNote(node Node, placing bool, point *Point) {
 	a.commitCanvasNote()
 	a.textPlacing = false
 	a.hover, a.draftKey, a.space = "", "", false
-	clear(a.editor.Selection)
-	if !placing {
-		a.editor.Selection[node.ID] = true
+	if placing {
+		a.editor.selectNodes(false)
+	} else {
+		a.editor.selectNodes(false, node.ID)
 	}
 	if edit == nil {
 		node = a.editor.resolvedNote(node)

@@ -23,6 +23,7 @@ func (a *desktop) cancelRun(id string) {
 				}
 			}
 			a.runRevision++
+			a.companionEvent("run", r.ProjectID)
 			a.message("已请求取消，已返回的图片仍会保留")
 		})
 	}()

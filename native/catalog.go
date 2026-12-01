@@ -274,7 +274,6 @@ func (a *desktop) returnToAsset(item libraryEntry) {
 	a.closeSettings()
 	a.hover = ""
 	a.fitNext = false
-	clear(e.Selection)
 	var node *Node
 	if item.asset != nil {
 		node = e.displayedPicture(*item.asset)
@@ -286,13 +285,14 @@ func (a *desktop) returnToAsset(item libraryEntry) {
 		node = e.Node(item.run.NodeID)
 	}
 	if node != nil {
-		e.Selection[node.ID] = true
+		e.selectNodes(false, node.ID)
 		a.focusNodeID = node.ID
 		a.panel.Open = true
 		if item.asset != nil && node.Asset != item.asset.ID {
 			a.message("已定位来源图片，保留画布当前版本")
 		}
 	} else {
+		e.selectNodes(false)
 		a.fitNext = true
 		a.panel.Open = false
 		if item.asset != nil && !archivedPictureVersions(e)[item.asset.ID] {

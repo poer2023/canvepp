@@ -192,13 +192,15 @@ func (a *desktop) moveOverviewPicture(item libraryEntry, target *Editor) error {
 	} else if nodeID != "" {
 		source.discardCardHistory(nodeID, "")
 	}
-	delete(source.Selection, nodeID)
+	source.deselectNode(nodeID)
 	target.Assets[moved.ID] = moved
 	source.Project, target.Project = from, to
 	source.reindex()
 	target.reindex()
 	source.dirty, target.dirty = false, false
 	source.saveError, target.saveError = "", ""
+	a.companionCanvasChanged(source)
+	a.companionCanvasChanged(target)
 	a.draftKey, a.libraryKey = "", ""
 	a.lineage = nil
 	a.pictureOverview().selected = to.ID + "/" + moved.ID

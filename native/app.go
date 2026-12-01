@@ -103,13 +103,17 @@ func (q *saveQueue) loop() {
 func (q *saveQueue) Flush() error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	for len(q.pending) > 0 || q.pendingUI != nil || q.active {
-		q.cond.Wait()
-	}
+	q.waitLocked()
 	for _, err := range q.errors {
 		return err
 	}
 	return nil
+}
+
+func (q *saveQueue) waitLocked() {
+	for len(q.pending) > 0 || q.pendingUI != nil || q.active {
+		q.cond.Wait()
+	}
 }
 
 type desktop struct {
@@ -263,6 +267,7 @@ type desktop struct {
 	previewDrag        Point
 	previewPanning     bool
 	funding            fundingSettings
+	companion          desktopCompanion
 	models             modelSettings
 	chatGPTAccount     *chatGPTAccount
 	loginError         string
@@ -293,6 +298,7 @@ func newDesktop(s *Store) (*desktop, error) {
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='frosted_appearance'").Scan(&a.frosted)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='parallel_generation'").Scan(&a.parallelGeneration)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key='trackpad_pans'").Scan(&a.scrollPans)
+	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", companionEnabledKey).Scan(&a.companion.enabled)
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", canvasNoteColorKey).Scan(&a.notes.color)
 	var restoreNotes string
 	_ = s.DB.QueryRow("SELECT value FROM native_meta WHERE key=?", noteWindowRestoreKey).Scan(&restoreNotes)
@@ -308,6 +314,9 @@ func newDesktop(s *Store) (*desktop, error) {
 	}
 	for i := range a.runs {
 		r := &a.runs[i]
+		if r.queuedCompanionRun() {
+			continue // Still unclaimed. The desktop will resume this durable batch.
+		}
 		if r.Status == "queued" || r.Status == "preparing" || r.Status == "submitted" || r.Status == "running" {
 			if r.Funding == apiFunding && r.Status == "submitted" || r.TemporaryThread {
 				r.Status, r.Error = "unknown", apiUncertain
@@ -418,13 +427,15 @@ func (a *desktop) reload() error {
 			}
 		}
 	}
+	a.companionEvent("projects", "")
+	a.companionEvent("board", "")
 	return nil
 }
 func (a *desktop) attach(win *nsdesk.Window) {
 	a.win = win
 	a.images = newImageCache(a.store, a.publish)
 	a.saves = newSaveQueue(a.store, func(id string, rev int, err error) {
-		a.publish(func() {
+		a.publishApplication(func() {
 			a.onCanvasSaved(id, rev, err)
 		})
 	})
@@ -438,6 +449,7 @@ func (a *desktop) attach(win *nsdesk.Window) {
 	a.hotkeyEnabled = hotkey != "false"
 	a.refreshHotkey(false)
 	win.Invalidate()
+	a.resumeCompanionGeneration()
 }
 func (a *desktop) onCanvasSaved(id string, rev int, err error) {
 	defer a.canvasNoteAnchorSaved(id, rev, err)
@@ -450,6 +462,9 @@ func (a *desktop) onCanvasSaved(id string, rev int, err error) {
 	}
 	e.retryingSave = false
 	if err != nil {
+		if rev < e.Project.Revision && !e.dirty {
+			return
+		}
 		e.saveError = err.Error()
 		if e != a.editor || a.left != "画布" || a.settingsOpen {
 			a.message("「" + e.Project.Name + "」未保存")
@@ -479,6 +494,7 @@ func (a *desktop) changed(e *Editor) {
 	if a.saves != nil {
 		a.saves.Put(e)
 	}
+	a.companionCanvasChanged(e)
 }
 
 type noticeUndo struct {
@@ -574,6 +590,7 @@ func (a *desktop) createCanvas() {
 	a.editor = e
 	a.draftKey = ""
 	a.changed(e)
+	a.companionEvent("projects", "")
 	a.rememberCanvasOpen(e)
 }
 func (a *desktop) addNode(at Point) {
@@ -888,6 +905,20 @@ func (a *desktop) runGeneration(runs []NativeRun) {
 	if len(runs) == 0 {
 		return
 	}
+	a.dispatchQueuedGeneration(runs, func() bool {
+		if err := a.saves.Flush(); err != nil {
+			a.failQueuedGeneration(runs, "画布尚未保存，未开始生成", false)
+			return false
+		}
+		if err := a.store.QueueRuns(runs); err != nil {
+			a.failQueuedGeneration(runs, "未能保存生成任务："+err.Error(), true)
+			return false
+		}
+		return true
+	})
+}
+
+func (a *desktop) dispatchQueuedGeneration(runs []NativeRun, save func() bool) {
 	a.generationNotices.start(runs)
 	parallel := a.parallelGeneration
 	if a.generationSlots == nil {
@@ -895,12 +926,7 @@ func (a *desktop) runGeneration(runs []NativeRun) {
 	}
 	slots := a.generationSlots
 	go func() {
-		if err := a.saves.Flush(); err != nil {
-			a.failQueuedGeneration(runs, "画布尚未保存，未开始生成", false)
-			return
-		}
-		if err := a.store.QueueRuns(runs); err != nil {
-			a.failQueuedGeneration(runs, "未能保存生成任务："+err.Error(), true)
+		if save != nil && !save() {
 			return
 		}
 		awake := preventSleep()
@@ -929,8 +955,9 @@ func (a *desktop) failQueuedGeneration(runs []NativeRun, reason string, canvasSa
 }
 
 func (a *desktop) receiveRun(r NativeRun, asset *Asset) {
-	a.publish(func() {
+	a.publishApplication(func() {
 		defer a.finishGenerationNotice(r, asset)
+		defer a.companionEvent("run", r.ProjectID)
 		if e := a.editors[r.ProjectID]; e != nil {
 			if o := runOperation(r); o != nil {
 				e.showRunOperation(*o, r.operationPending)
@@ -968,6 +995,7 @@ func (a *desktop) recoverRun(r NativeRun) {
 	}
 	a.running[r.ID] = true
 	a.runRevision++
+	a.companionEvent("run", r.ProjectID)
 	if r.Funding.subscription() && r.Status != "succeeded" {
 		a.generationNotices.start([]NativeRun{r})
 	}

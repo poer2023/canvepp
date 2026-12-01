@@ -1,0 +1,20 @@
+name: Canvepp
+id: app.canvepp.iphone
+version: 0.1.0
+url_schemes: [canvepp]
+icon:
+  png: ../assets/canvepp-icon.png
+apple:
+  info:
+    CFBundleDevelopmentRegion: zh-Hans
+    NSCameraUsageDescription: 使用相机扫描 Canvepp 桌面端显示的配对二维码。
+    NSMicrophoneUsageDescription: 使用麦克风录制你对 Canvepp 的创作指令。
+    NSSpeechRecognitionUsageDescription: 将你口述的 Canvepp 创作指令转换为可编辑的文字。
+    NSLocalNetworkUsageDescription: 在局域网中发现和连接你已配对的 Canvepp 桌面端。
+    NSBonjourServices: [_canvepp._tcp]
+dev:
+  target: ios_simulator
+build:
+  output: dist
+  targets: [ios, ios_simulator]
+  installers: false

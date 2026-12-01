@@ -270,8 +270,7 @@ func (a *desktop) revealNoteWindowCanvas(w *floatingNote) {
 	}
 	id := n.ID
 	a.chooseSession(e)
-	clear(e.Selection)
-	e.Selection[id] = true
+	e.selectNodes(false, id)
 	a.focusNodeID = id
 	a.win.Show()
 	a.win.Focus()

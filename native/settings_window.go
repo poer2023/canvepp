@@ -91,6 +91,8 @@ func (a *desktop) closeSettings() {
 		return
 	}
 	a.settingsOpen = false
+	a.companion.clearInvite()
+	a.companion.confirmRevoke, a.companion.message = "", ""
 	a.funding.closeKeyEditor()
 	if a.win != nil && !a.win.IsDestroyed() {
 		a.win.Invalidate()

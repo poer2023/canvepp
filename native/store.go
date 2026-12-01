@@ -58,6 +58,7 @@ func openStore(dir string) (*Store, error) {
 	CREATE TABLE IF NOT EXISTS canvas_trash(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,node_id TEXT NOT NULL,body TEXT NOT NULL,restored_at TEXT);
 	CREATE TABLE IF NOT EXISTS native_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS native_runs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL,body TEXT NOT NULL);
+	CREATE TABLE IF NOT EXISTS companion_commands(id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,receipt TEXT NOT NULL);
 	CREATE TABLE IF NOT EXISTS operation_events(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
 	CREATE INDEX IF NOT EXISTS operation_events_project ON operation_events(project_id);
 	CREATE TABLE IF NOT EXISTS operation_summaries(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, body TEXT NOT NULL);
@@ -171,7 +172,10 @@ func (s *Store) Save(p Project, trash []Trash) error { return s.SaveWithOperatio
 // SaveWithOperations rewrites the canvas and applies the supplied trash and
 // history changes in the same transaction.
 func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation) error {
+	return s.saveCanvas(p, trash, events, nil)
+}
 
+func (s *Store) saveCanvas(p Project, trash []Trash, events []Operation, extra func(*sql.Tx) error) error {
 	s.writes.Lock()
 	defer s.writes.Unlock()
 	tx, err := s.DB.Begin()
@@ -317,6 +321,11 @@ func (s *Store) SaveWithOperations(p Project, trash []Trash, events []Operation)
 	}
 	if err = saveOperations(tx, events); err != nil {
 		return err
+	}
+	if extra != nil {
+		if err = extra(tx); err != nil {
+			return err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err

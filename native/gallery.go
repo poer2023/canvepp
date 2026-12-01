@@ -308,6 +308,7 @@ func (a *desktop) renameDialog(c *ui.Context) {
 					e.Project.Name = name
 					a.canvasIndex.ids = nil
 					e.changed()
+					a.companionEvent("projects", "")
 				}
 				a.renameOpen = false
 			}

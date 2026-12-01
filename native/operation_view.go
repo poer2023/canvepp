@@ -264,8 +264,7 @@ func (a *desktop) locateOperationTarget(e *Editor, target operationTarget) {
 }
 
 func (a *desktop) selectLocatedCanvasNode(e *Editor, id string) {
-	clear(e.Selection)
-	e.Selection[id] = true
+	e.selectNodes(false, id)
 	a.focusNodeID, a.fitNext, a.draftKey = id, false, ""
 	a.canvas.Focus()
 }

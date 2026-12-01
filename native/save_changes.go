@@ -1,6 +1,10 @@
 package main
 
-import "sync"
+import (
+	"database/sql"
+	"slices"
+	"sync"
+)
 
 type canvasSavePosition struct {
 	trash, events int
@@ -34,6 +38,10 @@ func (e *Editor) saveSnapshot(p Project) saveSnapshot {
 // Snapshots for an editor are saved serially by the queue, or directly during
 // startup before the queue is attached.
 func (s saveSnapshot) save(store *Store) error {
+	return s.saveWith(store, nil, nil)
+}
+
+func (s saveSnapshot) saveWith(store *Store, addedEvents []Operation, extra func(*sql.Tx) error) error {
 	c := s.changes
 	c.mu.Lock()
 	trashCount := s.through.trash - c.saved.trash
@@ -42,7 +50,10 @@ func (s saveSnapshot) save(store *Store) error {
 	trash, events := c.trash[:trashCount], c.events[:eventCount]
 	c.mu.Unlock()
 
-	if err := store.SaveWithOperations(s.Project, trash, events); err != nil {
+	if len(addedEvents) > 0 {
+		events = append(slices.Clone(events), addedEvents...)
+	}
+	if err := store.saveCanvas(s.Project, trash, events, extra); err != nil {
 		return err
 	}
 

@@ -35,8 +35,19 @@ func (s *Store) advanceRun(id, from, to string) (NativeRun, bool, error) {
 	}
 	r.Status = to
 	r.UpdatedAt = timestamp()
-	_, err = s.DB.Exec("UPDATE native_runs SET body=? WHERE id=?", string(encode(r)), id)
-	return r, err == nil, err
+	// Two desktop processes can briefly have the same library open during
+	// restart. Only the process that changes the durable state owns the run.
+	result, err := s.DB.Exec(`UPDATE native_runs SET body=? WHERE id=?
+		AND json_extract(body,'$.status')=? AND COALESCE(json_extract(body,'$.cancelled'),0)=0`, string(encode(r)), id, from)
+	if err != nil {
+		return r, false, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 1 {
+		return r, count == 1, err
+	}
+	latest, err := s.NativeRun(id)
+	return latest, false, err
 }
 func (s *Store) CancelRun(id string) error {
 	s.writes.Lock()
@@ -71,12 +82,19 @@ func (s *Store) QueueRuns(runs []NativeRun) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := queueRuns(tx, runs); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func queueRuns(tx *sql.Tx, runs []NativeRun) error {
 	for _, r := range runs {
-		if _, err = tx.Exec("INSERT INTO native_runs VALUES(?,?,?)", r.ID, r.ProjectID, string(encode(r))); err != nil {
+		if _, err := tx.Exec("INSERT INTO native_runs VALUES(?,?,?)", r.ID, r.ProjectID, string(encode(r))); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Reconcile immutable outputs before showing a reopened canvas. A completed

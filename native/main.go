@@ -98,6 +98,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		nsdesk.ApplicationScope().Cleanup(a.stopCompanion)
 		var restoredLibrary string
 		_ = store.DB.QueryRow("SELECT value FROM native_meta WHERE key='restored_library'").Scan(&restoredLibrary)
 		title := core.App().Name
@@ -282,6 +283,7 @@ func main() {
 							return
 						}
 						a.closed = true
+						a.stopCompanion()
 						a.noteHotkey.unregister()
 						if tray != nil {
 							tray.Remove()
@@ -309,6 +311,7 @@ func main() {
 				}()
 			})
 		})
+		a.startCompanion()
 		a.restoreNoteWindows()
 		a.startNoteHotkey()
 	}, pinterestNativeOptions()...)

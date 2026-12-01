@@ -302,8 +302,7 @@ func (a *desktop) imageHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r
 			disable(iconButton(c, "download", "下载图片", func() { a.exportImage(asset) }), !ok),
 			disable(layoutLockButton(c, e.positionLocked(n), a.nodeLockLabel(n), func() { e.toggleNodeLock(n.ID) }), e.Project.LayoutLocked),
 			iconButton(c, "trash", "删除图片", func() {
-				clear(e.Selection)
-				e.Selection[n.ID] = true
+				e.selectNodes(false, n.ID)
 				a.draftKey = ""
 				a.moveSelectionToTrash()
 			}),
@@ -428,9 +427,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		if ev.Mods == ui.Cmd {
 			switch ev.Key {
 			case ui.KeyA:
-				for _, n := range e.Project.Graph.Nodes {
-					e.Selection[n.ID] = true
-				}
+				e.selectAllNodes()
 				a.draftKey = ""
 				return true
 			case ui.KeyC:
@@ -502,7 +499,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			}
 			a.gesture = ""
 			a.selectionRect = nil
-			clear(e.Selection)
+			e.selectNodes(false)
 			a.draftKey = ""
 			return true
 		}
@@ -528,9 +525,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		case "delete":
 			a.moveSelectionToTrash()
 		case "selectAll":
-			for _, n := range e.Project.Graph.Nodes {
-				e.Selection[n.ID] = true
-			}
+			e.selectAllNodes()
 		default:
 			return false
 		}
@@ -553,8 +548,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 		if ev.Button == 1 {
 			a.commitCanvasNote()
 			if id := e.Hit(e.World(p)); id != "" && !e.Selection[id] {
-				clear(e.Selection)
-				e.Selection[id] = true
+				e.selectNodes(false, id)
 				a.draftKey = ""
 			}
 			return false
@@ -618,14 +612,13 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			}
 			if ev.Mods&(ui.Shift|ui.Cmd) != 0 {
 				if e.Selection[id] {
-					delete(e.Selection, id)
+					e.deselectNode(id)
 				} else {
-					e.Selection[id] = true
+					e.selectNodes(true, id)
 				}
 				a.draftKey = ""
 			} else if !e.Selection[id] {
-				clear(e.Selection)
-				e.Selection[id] = true
+				e.selectNodes(false, id)
 				a.draftKey = ""
 			}
 			if !e.positionLocked(e.Node(id)) && e.Selection[id] {
@@ -636,7 +629,7 @@ func (a *desktop) canvasInput(ev ui.InputEvent) bool {
 			a.gesture = "select"
 			a.addSelection = ev.Mods&ui.Shift != 0
 			if !a.addSelection {
-				clear(e.Selection)
+				e.selectNodes(false)
 			}
 			world := e.World(p)
 			a.selectionRect = &Rect{X: world.X, Y: world.Y}
@@ -1188,17 +1181,13 @@ func (a *desktop) tabSelection(e *Editor, backward bool) {
 	if !backward && index == -1 {
 		index = len(nodes) - 1
 	}
-	clear(e.Selection)
-	if len(e.Selection) == 0 {
-		a.draftKey = ""
-	}
 	var next int
 	if backward {
 		next = (index - 1 + len(nodes)) % len(nodes)
 	} else {
 		next = (index + 1) % len(nodes)
 	}
-	e.Selection[nodes[next].ID] = true
+	e.selectNodes(false, nodes[next].ID)
 	a.draftKey = ""
 	a.focusNodeID = nodes[next].ID
 }

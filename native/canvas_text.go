@@ -54,8 +54,7 @@ func (a *desktop) beginCanvasText(at Point, node *Node) {
 	edit := &canvasTextEdit{editor: a.editor, at: at}
 	if node != nil {
 		edit.id, edit.at, edit.value = node.ID, node.Position, node.Config.Text
-		clear(a.editor.Selection)
-		a.editor.Selection[node.ID] = true
+		a.editor.selectNodes(false, node.ID)
 	}
 	a.textEdit, a.textPlacing = edit, false
 	a.hover, a.draftKey = "", ""

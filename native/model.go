@@ -205,6 +205,8 @@ type Editor struct {
 	Assets           map[string]Asset
 	Trash            []Trash
 	Selection        map[string]bool
+	selectionOrder   []string
+	onSelection      func()
 	View             Viewport
 	undo, redo       []command
 	nudgeKey         string
@@ -304,14 +306,51 @@ func (e *Editor) Fit(w, h float64) {
 	e.View = Viewport{(w-(r-l)*z)/2 - l*z, (h-(b-t)*z)/2 - t*z, z}
 }
 func (e *Editor) SelectRect(r Rect, add bool) {
-	if !add {
-		clear(e.Selection)
-	}
+	var ids []string
 	for _, n := range e.Project.Graph.Nodes {
 		if e.visible(n) && r.Intersects(nodeRect(n, e.Assets)) {
-			e.Selection[n.ID] = true
+			ids = append(ids, n.ID)
 		}
 	}
+	e.selectNodes(add, ids...)
+}
+
+func (e *Editor) selectNodes(add bool, ids ...string) {
+	changed := false
+	if !add {
+		changed = len(e.Selection) > 0
+		clear(e.Selection)
+		e.selectionOrder = e.selectionOrder[:0]
+	}
+	for _, id := range ids {
+		if !e.Selection[id] {
+			e.Selection[id] = true
+			e.selectionOrder = append(e.selectionOrder, id)
+			changed = true
+		}
+	}
+	if changed && e.onSelection != nil {
+		e.onSelection()
+	}
+}
+
+func (e *Editor) deselectNode(id string) {
+	if !e.Selection[id] {
+		return
+	}
+	delete(e.Selection, id)
+	e.selectionOrder = slices.DeleteFunc(e.selectionOrder, func(selected string) bool { return selected == id })
+	if e.onSelection != nil {
+		e.onSelection()
+	}
+}
+
+func (e *Editor) selectAllNodes() {
+	ids := make([]string, 0, len(e.Project.Graph.Nodes))
+	for _, n := range e.Project.Graph.Nodes {
+		ids = append(ids, n.ID)
+	}
+	e.selectNodes(true, ids...)
 }
 func (e *Editor) Selected() []Node {
 	out := make([]Node, 0, len(e.Selection))
@@ -509,7 +548,7 @@ func (e *Editor) apply(c command, forward bool) {
 				}
 				e.addTrash(Trash{uuid(), e.Project.ID, n, edges, ids, n.Asset, timestamp()})
 				e.Project.Graph.Nodes = slices.DeleteFunc(e.Project.Graph.Nodes, func(n Node) bool { return n.ID == from.ID })
-				delete(e.Selection, from.ID)
+				e.deselectNode(from.ID)
 				delete(e.textLayouts.nodes, from.ID)
 				delete(e.textLayouts.pending, from.ID)
 				delete(e.noteLayouts, from.ID)
@@ -601,13 +640,14 @@ func (e *Editor) addNoteCards(nodes []Node, edges []Edge, label string, selectNe
 		}
 		c.Nodes = append(c.Nodes, nodeDelta{After: &n})
 	}
-	if selectNew {
-		clear(e.Selection)
-		for _, d := range c.Nodes {
-			e.Selection[d.After.ID] = true
-		}
-	}
 	e.Do(c)
+	if selectNew {
+		ids := make([]string, 0, len(c.Nodes))
+		for _, d := range c.Nodes {
+			ids = append(ids, d.After.ID)
+		}
+		e.selectNodes(false, ids...)
+	}
 	return nil
 }
 func (e *Editor) Delete() { e.deleteNodes(e.Selected()) }

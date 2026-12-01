@@ -7,6 +7,8 @@ icon:
 apple:
   info:
     NSAppleEventsUsageDescription: Canvepp reads the active Adobe document when you request a PNG snapshot.
+    NSLocalNetworkUsageDescription: 在你开启 iPhone 连接时，允许已配对的手机访问 Canvepp 画布。
+    NSBonjourServices: [_canvepp._tcp]
 licenses:
   allow:
     # NSGo's classifier does not recognize the logo attribution URL.

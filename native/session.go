@@ -11,7 +11,11 @@ func (a *desktop) chooseSession(e *Editor) {
 	if e.Project.DeletedAt != "" {
 		return
 	}
+	switched := a.editor != e
 	a.editor = e
+	if switched {
+		a.companionEvent("projects", "")
+	}
 	a.openWorkspace("画布")
 	a.draftKey, a.focusNodeID = "", ""
 	a.fitNext = false
@@ -117,6 +121,7 @@ func (a *desktop) archiveSession(e *Editor, archive bool) {
 		e.Project.DeletedAt = ""
 	}
 	e.changed()
+	a.companionEvent("projects", "")
 	a.canvasIndex.ids = nil
 	a.libraryKey = ""
 	if archive && e == a.editor {

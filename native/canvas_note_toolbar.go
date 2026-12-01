@@ -57,8 +57,7 @@ func (a *desktop) noteHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r 
 			a.canvasNotePinButton(c, e, n.ID),
 			disable(layoutLockButton(c, locked, label, func() { e.toggleNodeLock(n.ID) }), e.Project.LayoutLocked),
 			iconButton(c, "trash", "删除便签", func() {
-				clear(e.Selection)
-				e.Selection[n.ID] = true
+				e.selectNodes(false, n.ID)
 				a.moveSelectionToTrash()
 				a.canvas.Focus()
 			}),

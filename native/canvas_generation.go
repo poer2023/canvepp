@@ -123,6 +123,11 @@ type generationRequest struct {
 	Quality       string   // 生成质量，留空默认 high
 }
 
+type generationPlan struct {
+	edit command
+	runs []NativeRun
+}
+
 func (a *desktop) prepareCanvasGeneration() []NativeRun {
 	if a.editor == nil || strings.TrimSpace(a.prompt) == "" {
 		return nil
@@ -152,26 +157,36 @@ func (a *desktop) prepareCanvasGeneration() []NativeRun {
 		return nil
 	}
 	if len(req.References) > 0 || req.Placement != nil {
-		clear(e.Selection)
+		ids := make([]string, 0, len(runs))
 		for _, r := range runs {
-			e.Selection[r.NodeID] = true
+			ids = append(ids, r.NodeID)
 		}
+		e.selectNodes(false, ids...)
 	}
 	a.draftKey = ""
 	return runs
 }
 
-// prepareGeneration builds tasks from an explicit request. It runs on the UI
-// thread but never reads the panel, selection, or current-editor fields, and
-// reports validation failures to the caller instead of showing a message.
 func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) {
+	plan, err := a.planGeneration(req)
+	if err != nil || len(plan.runs) == 0 {
+		return nil, err
+	}
+	a.editors[req.ProjectID].Do(plan.edit)
+	a.trackQueuedGeneration(plan.runs)
+	return plan.runs, nil
+}
+
+// planGeneration uses the target canvas and current funding settings to
+// build a batch without applying it to an editor.
+func (a *desktop) planGeneration(req generationRequest) (generationPlan, error) {
 	e := a.editors[req.ProjectID]
 	if e == nil {
-		return nil, fmt.Errorf("画布不存在")
+		return generationPlan{}, fmt.Errorf("画布不存在")
 	}
 	prompt := strings.TrimSpace(req.Prompt)
 	if prompt == "" {
-		return nil, fmt.Errorf("提示词为空")
+		return generationPlan{}, fmt.Errorf("提示词为空")
 	}
 	var references, slots []Node
 	var sources []Asset
@@ -188,7 +203,7 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 		}
 		asset, ok := e.Assets[n.Asset]
 		if n.Asset == "" || !ok {
-			return nil, fmt.Errorf("选中的参考图片未保存在本机")
+			return generationPlan{}, fmt.Errorf("选中的参考图片未保存在本机")
 		}
 		references = append(references, *n)
 		sources = append(sources, asset)
@@ -197,11 +212,11 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 	newResults := len(references) > 0 || req.Placement != nil
 	switch {
 	case len(references) > 8:
-		return nil, fmt.Errorf("最多选择 8 张参考图片")
+		return generationPlan{}, fmt.Errorf("最多选择 8 张参考图片")
 	case newResults && len(e.Project.Graph.Nodes)+count > e.Project.nodeLimit():
-		return nil, fmt.Errorf("画布图片数量超过限制")
+		return generationPlan{}, fmt.Errorf("画布图片数量超过限制")
 	case !newResults && len(slots) == 0:
-		return nil, nil
+		return generationPlan{}, nil
 	}
 
 	quality := req.Quality
@@ -210,17 +225,16 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 	}
 	params := Params{fmt.Sprintf("%dx%d", req.Width, req.Height), quality, 1}
 	ids := make([]string, 0, count)
+	edit := command{Label: "生成", GenerationCount: count}
 	if !newResults {
-		c := command{Label: "生成", GenerationCount: count}
 		for _, before := range slots[:min(count, len(slots))] {
 			after := before
 			after.Config.Text, after.Config.Params = prompt, params
 			after.Config.Params.N = count
 			after.Config.CreationStarted = false
-			c.Nodes = append(c.Nodes, nodeDelta{Before: &before, After: &after})
+			edit.Nodes = append(edit.Nodes, nodeDelta{Before: &before, After: &after})
 			ids = append(ids, after.ID)
 		}
-		e.Do(c)
 	} else {
 		var origin Point
 		if req.Placement != nil {
@@ -233,19 +247,16 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 			}
 			origin = Point{right + 120, top}
 		}
-		var nodes []Node
-		var edges []Edge
 		for i := range count {
 			n := newNode(e.Project.ID, Point{origin.X + float64(i%2)*300, origin.Y + float64(i/2)*340})
 			n.Name = fmt.Sprintf("生成结果 %d", i+1)
 			n.Config = Config{Text: prompt, Params: params}
-			nodes = append(nodes, n)
+			edit.Nodes = append(edit.Nodes, nodeDelta{After: &n})
 			ids = append(ids, n.ID)
 			for _, src := range references {
-				edges = append(edges, Edge{uuid(), src.ID, "image", n.ID, "image"})
+				edit.AddedEdges = append(edit.AddedEdges, Edge{uuid(), src.ID, "image", n.ID, "image"})
 			}
 		}
-		e.addNamed(nodes, edges, "生成", false)
 	}
 
 	groupID := uuid()
@@ -257,11 +268,17 @@ func (a *desktop) prepareGeneration(req generationRequest) ([]NativeRun, error) 
 	for i := range count {
 		r := NativeRun{Funding: a.funding.Image, Model: model.Model, Effort: model.Effort, ID: uuid(), GenerationGroup: groupID, ProjectID: e.Project.ID, NodeID: ids[i%len(ids)], Prompt: prompt, Params: params, Sources: sources, Status: "queued", CreatedAt: timestamp(), Batch: req.Batch, Origin: req.Origin}
 		runs = append(runs, r)
+	}
+	return generationPlan{edit, runs}, nil
+}
+
+func (a *desktop) trackQueuedGeneration(runs []NativeRun) {
+	for _, r := range runs {
 		a.runs = append([]NativeRun{r}, a.runs...)
 		a.running[r.ID] = true
 	}
 	a.runRevision++
-	return runs, nil
+	a.companionEvent("run", runs[0].ProjectID)
 }
 
 func canvasGenerationRect(card, view ui.Rect) ui.Rect {

@@ -40,6 +40,11 @@ func (s *Store) ImportLegacy(dir string) (int, error) {
 	return report.Imported, err
 }
 
+// A transferred library can display remote jobs, but only their originating
+// library owns the right to submit an accepted job to the image provider.
+const queuedMobileJob = "json_extract(body,'$.origin')='mobile' AND json_extract(body,'$.status')='queued'"
+const transferredMobileJob = "json_set(body,'$.status','unknown','$.error','此任务由原资料库处理，请在原电脑查询结果')"
+
 func (s *Store) mergeLibrary(dir string, legacy bool) (libraryImport, error) {
 	var report libraryImport
 	source, err := os.Stat(filepath.Join(dir, "canvepp.sqlite"))
@@ -108,7 +113,11 @@ func (s *Store) mergeLibrary(dir string, legacy bool) (libraryImport, error) {
 		if exists == 0 {
 			continue
 		}
-		rows, err := src.Query("SELECT " + table.columns + " FROM " + table.name + " ORDER BY rowid")
+		readColumns := table.columns
+		if table.name == "native_runs" {
+			readColumns = "id,project_id,CASE WHEN " + queuedMobileJob + " THEN " + transferredMobileJob + " ELSE body END"
+		}
+		rows, err := src.Query("SELECT " + readColumns + " FROM " + table.name + " ORDER BY rowid")
 		if err != nil {
 			return libraryImport{}, err
 		}
@@ -239,7 +248,10 @@ func copyLibrarySnapshot(source *sql.DB, sourceDir, dest string, restored bool) 
 			return err
 		}
 		_, err = store.DB.Exec(`INSERT OR REPLACE INTO native_meta VALUES
-			('restored_library','true'), ('assistant_hotkey','false'), ('explorer_preview','false')`)
+			('restored_library','true'), ('assistant_hotkey','false'), ('explorer_preview','false'), (?, 'false')`, companionEnabledKey)
+		if err == nil {
+			_, err = store.DB.Exec("UPDATE native_runs SET body=" + transferredMobileJob + " WHERE " + queuedMobileJob)
+		}
 		closeErr := store.Close()
 		if err != nil || closeErr != nil {
 			return errors.Join(err, closeErr)
