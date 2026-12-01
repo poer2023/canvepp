@@ -136,7 +136,13 @@ func (b *companionBackend) Projects(ctx context.Context) ([]companion.Project, e
 		projects := make([]companion.Project, 0, len(b.app.order))
 		for _, id := range b.app.order {
 			if e := b.app.editors[id]; e != nil && e.Project.DeletedAt == "" {
-				projects = append(projects, companion.Project{ID: id, Name: e.Project.Name, Current: e == b.app.editor})
+				project := companion.Project{ID: id, Name: e.Project.Name, Current: e == b.app.editor}
+				for _, n := range e.Project.Graph.Nodes {
+					if e.visible(n) {
+						project.NodeCount++
+					}
+				}
+				projects = append(projects, project)
 			}
 		}
 		return projects, nil
@@ -201,6 +207,9 @@ func (a *desktop) companionBoard(e *Editor) companion.Board {
 		if n.holdsText() {
 			resolved := e.resolvedNote(n)
 			item.Name, item.Text = resolved.Name, resolved.Config.Text
+			if n.isNote() {
+				item.NoteColor = noteSwatch(resolved.NoteColor).Name
+			}
 		} else {
 			item.Kind = imageNodeKind
 			w, h := a.targetPixels(e, &n, inputs)

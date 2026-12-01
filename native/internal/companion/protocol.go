@@ -10,9 +10,10 @@ const Version = 1
 const DefaultPort = 48371
 
 type Project struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Current bool   `json:"current,omitempty"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Current   bool   `json:"current,omitempty"`
+	NodeCount int    `json:"nodeCount,omitempty"`
 }
 
 type Reference struct {
@@ -30,6 +31,7 @@ type Node struct {
 	Kind           string  `json:"kind"`
 	Name           string  `json:"name"`
 	Text           string  `json:"text,omitempty"`
+	NoteColor      string  `json:"noteColor,omitempty"`
 	AssetVersionID string  `json:"assetVersionId,omitempty"`
 	TargetWidth    int     `json:"targetWidth,omitempty"` // Output pixels; Width and Height describe the canvas card.
 	TargetHeight   int     `json:"targetHeight,omitempty"`

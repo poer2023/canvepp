@@ -22,7 +22,7 @@ func TestNSGoCanvasNoteToolbar(t *testing.T) {
 	at := noteResizeFixturePoint(e, id, .5, .5)
 	app.HoverAt(canvasSelector, at)
 	toolbar := app.Find(noteToolbarSelector).Bounds()
-	if toolbar.Size.Width != 142 || toolbar.Size.Height != 40 ||
+	if toolbar.Size.Width != 176 || toolbar.Size.Height != 40 ||
 		len(app.Query("label:放大图片")) != 0 || len(app.Query("label:下载图片")) != 0 {
 		t.Fatal("note toolbar has the wrong size or picture actions", toolbar)
 	}
@@ -91,8 +91,7 @@ func TestNSGoCanvasNoteToolbar(t *testing.T) {
 	app.Press("label:锁定画布布局")
 	app.HoverAt(canvasSelector, noteResizeFixturePoint(e, id, .5, .5))
 	app.Find("label:画布布局已锁定")
-	app.PressAt(canvasSelector, noteResizeFixturePoint(e, id, .5, .5))
-	app.Key("enter")
+	app.Press("label:编辑便签")
 	app.Advance(20 * time.Millisecond)
 	app.HoverAt(canvasSelector, noteResizeFixturePoint(e, id, .5, .5))
 	if a.notes.active == nil || len(app.Query(noteToolbarSelector)) != 0 {

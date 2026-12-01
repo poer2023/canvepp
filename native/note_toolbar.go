@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/url"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -12,10 +13,19 @@ import (
 )
 
 const (
-	noteToolSize       = 30
-	noteToolHeight     = 38
-	noteToolArrowWidth = 20
-	noteToolChromePad  = 4
+	noteToolSize         = 30
+	noteToolHeight       = 38
+	noteToolArrowWidth   = 20
+	noteToolChromePad    = 4
+	noteToolDividerWidth = 5
+)
+
+const (
+	noteBlockGroup uint8 = iota + 1
+	noteInlineGroup
+	noteInsertGroup
+	noteAppearanceGroup
+	noteImageGroup
 )
 
 type noteEditorTools struct {
@@ -44,6 +54,8 @@ type noteTool struct {
 	action   func()
 	menu     func(*ui.Menu)
 	panel    noteToolPanel
+	group    uint8
+	joinPrev bool
 }
 
 var noteBlockChoices = [...]struct {
@@ -88,7 +100,7 @@ func (a *desktop) noteToolCommands(edit *noteEditSession, color func(string)) []
 		level = 0
 	}
 	block := func(label string, icon *ui.SVG, target notedoc.BlockKind) noteTool {
-		return noteTool{label: label, icon: icon, selected: kind == target, action: func() {
+		return noteTool{label: label, icon: icon, group: noteBlockGroup, selected: kind == target, action: func() {
 			if kind == target {
 				target = notedoc.Paragraph
 			}
@@ -96,12 +108,12 @@ func (a *desktop) noteToolCommands(edit *noteEditSession, color func(string)) []
 		}}
 	}
 	mark := func(label string, icon *ui.SVG, flag notedoc.Marks) noteTool {
-		return noteTool{label: label, icon: icon, selected: marks&flag != 0, action: func() {
+		return noteTool{label: label, icon: icon, group: noteInlineGroup, selected: marks&flag != 0, action: func() {
 			e.Edit(func(s notedoc.State) notedoc.State { return s.ToggleMark(flag) })
 		}}
 	}
 	tools := []noteTool{
-		{label: "块类型", icon: noteHeadingIcons[level], panel: noteBlockPanel},
+		{label: "块类型", icon: noteHeadingIcons[level], panel: noteBlockPanel, group: noteBlockGroup},
 		block("无序列表", noteBulletIcon, notedoc.Bullet),
 		block("有序列表", noteOrderedIcon, notedoc.Ordered),
 		block("任务列表", noteTaskIcon, notedoc.Task),
@@ -109,33 +121,60 @@ func (a *desktop) noteToolCommands(edit *noteEditSession, color func(string)) []
 		mark("斜体", noteItalicIcon, notedoc.Italic),
 		mark("删除线", noteStrikeIcon, notedoc.Strike),
 		mark("行内代码", noteCodeIcon, notedoc.Code),
-		{label: "文字底色", icon: noteHighlightIcon, selected: highlight != notedoc.NoHighlight, action: func() { e.SetHighlight(a.lastNoteHighlight()) }},
-		{label: "选择文字底色", icon: icons["chevron-down"], panel: noteHighlightPanel},
-		{label: "网址链接", icon: noteLinkIcon, selected: link != "" && notedoc.FileRefID(link) == "", action: e.RequestLink},
-		{label: "插入图片", icon: noteImageIcon, action: func() { a.chooseNoteAttachment(edit, noteAttachmentImage) }},
-		{label: "插入文件链接", icon: noteFileIcon, action: func() { a.chooseNoteAttachment(edit, noteAttachmentFile) }},
+		{label: "文字底色", icon: noteHighlightIcon, group: noteInlineGroup, selected: highlight != notedoc.NoHighlight, action: func() {
+			last := a.lastNoteHighlight()
+			if highlight == last {
+				last = notedoc.NoHighlight
+			}
+			e.SetHighlight(last)
+		}},
+		{label: "选择文字底色", icon: icons["chevron-down"], panel: noteHighlightPanel, group: noteInlineGroup, joinPrev: true},
+		{label: "网址链接", icon: noteLinkIcon, group: noteInsertGroup, selected: link != "" && notedoc.FileRefID(link) == "", action: e.RequestLink},
+		{label: "插入图片", icon: noteImageIcon, group: noteInsertGroup, action: func() { a.chooseNoteAttachment(edit, noteAttachmentImage) }},
+		{label: "插入文件链接", icon: noteFileIcon, group: noteInsertGroup, action: func() { a.chooseNoteAttachment(edit, noteAttachmentFile) }},
 	}
 	if color != nil {
-		tools = append(tools, noteTool{label: "便签颜色", panel: noteColorPanel})
+		tools = append(tools, noteTool{label: "便签颜色", panel: noteColorPanel, group: noteAppearanceGroup})
 	}
 	if image, ok := e.SelectedImage(); ok {
-		tools = append(tools, noteTool{label: "图片对齐", icon: noteAlignIcon, menu: func(m *ui.Menu) {
+		tools = append(tools, noteTool{label: "图片对齐", icon: noteAlignIcon, group: noteImageGroup, menu: func(m *ui.Menu) {
 			for i, align := range [...]notedoc.ImageAlign{notedoc.AlignLeft, notedoc.AlignCenter, notedoc.AlignRight, notedoc.AlignFull} {
 				if m.Item([...]string{"左对齐", "居中", "右对齐", "铺满"}[i]).Radio(image.Align == align).Chosen() {
 					e.AlignImage(align)
 				}
 			}
-		}}, noteTool{label: "删除图片", icon: icons["trash"], action: e.DeleteImage})
+		}}, noteTool{label: "删除图片", icon: icons["trash"], group: noteImageGroup, action: e.DeleteImage})
 	}
 	return tools
 }
 
-func noteToolbarWidth(count int) float32 {
-	width := count*noteToolSize + 2*noteToolChromePad
-	if count > 1 {
-		width -= noteToolSize - noteToolArrowWidth
+func (tool noteTool) width() float32 {
+	if tool.panel == noteHighlightPanel {
+		return noteToolArrowWidth
 	}
-	return float32(width)
+	return noteToolSize
+}
+
+func layoutNoteToolbar(commands []noteTool, maxWidth, padding float32) (visible, overflow []noteTool, totalWidth float32) {
+	fullWidth, visibleWidth := 2*padding, 2*padding
+	count := 0
+	for i, command := range commands {
+		fullWidth += command.width()
+		if i > 0 && commands[i-1].group != command.group {
+			fullWidth += noteToolDividerWidth
+		}
+		end := i + 1
+		if end < len(commands) && commands[end].joinPrev {
+			continue
+		}
+		if fullWidth+noteToolSize <= maxWidth {
+			count, visibleWidth = end, fullWidth
+		}
+	}
+	if fullWidth <= maxWidth || len(commands) == 0 {
+		return commands, nil, fullWidth
+	}
+	return commands[:count], commands[count:], visibleWidth + noteToolSize
 }
 
 type noteToolSurface struct {
@@ -162,18 +201,18 @@ func (a *desktop) lastNoteHighlight() notedoc.Highlight {
 // NoteToolbar renders the shared editor commands. A nil color callback omits
 // note color, and a zero surface uses the workspace chrome.
 func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float32, color func(string), surface noteToolSurface) ui.Element {
+	bar, _ := a.noteToolbar(c, edit, width, color, surface)
+	return bar
+}
+
+func (a *desktop) noteToolbar(c *ui.Context, edit *noteEditSession, width float32, color func(string), surface noteToolSurface) (ui.Element, float32) {
 	commands := a.noteToolCommands(edit, color)
 	surface.chrome = surface == (noteToolSurface{})
 	padding := float32(0)
 	if surface.chrome {
 		padding = noteToolChromePad
 	}
-	fullWidth := noteToolbarWidth(len(commands)) - 2*(noteToolChromePad-padding)
-	narrow := fullWidth > width
-	w := fullWidth
-	if narrow {
-		w = noteToolSize + 2*padding
-	}
+	visible, overflow, w := layoutNoteToolbar(commands, width, padding)
 	bar := ui.Row(c.Key("note-tools")).Label("便签编辑工具栏").
 		Size(w, noteToolHeight).Padding(4, padding).AlignItems(ui.Center).Shrink(0)
 	if surface.chrome {
@@ -183,6 +222,11 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 	background, ink := surface.Background, surface.Ink
 	palette := noteview.DefaultStyle(c.Theme()).Colors.Highlights
 	tools := &edit.tools
+	overflowPopup := tools.popup == noteOverflowPanel || tools.popup != 0 &&
+		slices.ContainsFunc(overflow, func(tool noteTool) bool { return tools.popup == tool.panel })
+	panelOpen := func(panel noteToolPanel) bool {
+		return tools.popupOpen && panel != 0 && (tools.popup == panel || panel == noteOverflowPanel && overflowPopup)
+	}
 	// 只读宿主（passive）也可点按，由 useNoteEditor 先接管编辑会话再执行。
 	available := func() bool {
 		return !a.closing && !a.closed && !edit.discarded && !edit.ending && !tools.busy && !tools.previewing
@@ -204,7 +248,7 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 			return
 		}
 		a.useNoteEditor(edit, func() {
-			tools.popupOpen = !tools.popupOpen || tools.popup != panel
+			tools.popupOpen = !panelOpen(panel)
 			tools.popup = panel
 			if !tools.popupOpen {
 				edit.input.Focus()
@@ -213,17 +257,17 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 	}
 
 	button := func(tool noteTool) ui.Element {
-		b := ui.ButtonBase(c.Key(tool.label)).Label(tool.label).Size(noteToolSize, noteToolSize).
+		b := ui.ButtonBase(c.Key(tool.label)).Label(tool.label).Size(tool.width(), noteToolSize).
 			Center().Padding(0).Radius(6).Border(0, ui.Transparent).
 			Selected(tool.selected).OnBlur(func() { edit.input.CheckBlur(c) })
 		disable(b, !available())
-		noteToolFeedback(b, surface, tool.selected || tools.popupOpen && tool.panel != 0 && tools.popup == tool.panel)
+		open := panelOpen(tool.panel)
+		b.Expanded(open)
+		noteToolFeedback(b, surface, tool.selected || open)
 		tip := tool.label
 		switch tool.panel {
 		case noteBlockPanel:
 			tip += "（" + noteBlockShortcut() + "0/1/2/3）"
-		case noteHighlightPanel:
-			b.Width(noteToolArrowWidth)
 		case noteColorPanel:
 			fill, _ := notePalette(edit.node.NoteColor, c.Theme().Dark)
 			b.Draw(func(p *ui.Painter, r ui.Rect) { paintNoteSwatch(p, r, ui.Hex(fill), surface, false) })
@@ -237,7 +281,9 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 			last := a.lastNoteHighlight()
 			tip += " · " + noteHighlightLabels[last]
 			b.Draw(func(p *ui.Painter, r ui.Rect) {
-				p.Fill(ui.Rect{X: r.X + (r.W-14)/2, Y: r.Y + r.H - 6, W: 14, H: 3}, palette[last], 1)
+				indicator := ui.Rect{X: r.X + (r.W-14)/2, Y: r.Y + r.H - 6, W: 14, H: 3}
+				p.Fill(indicator, palette[last], 1)
+				p.Stroke(indicator, ink.Alpha(.45), 1, 1)
 			})
 		}
 		commandHint(c, b, tip)
@@ -260,23 +306,33 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 
 	var anchor ui.Element
 	bar.Children(func() {
-		if narrow {
-			anchor = button(noteTool{label: "更多编辑工具", icon: icons["more"], panel: noteOverflowPanel}).Bind(&tools.first)
-			return
-		}
-		for i, tool := range commands {
+		for i, tool := range visible {
+			if i > 0 && visible[i-1].group != tool.group {
+				ui.Box(c.Key(tool.group)).Size(noteToolDividerWidth, noteToolSize).Center().Children(func() {
+					ui.Box(c).Size(1, 16).Background(ink.Alpha(.18))
+				})
+			}
 			b := button(tool)
 			if i == 0 {
 				b.Bind(&tools.first)
 			}
-			if tools.popup == tool.panel {
+			if tools.popup != 0 && tools.popup == tool.panel {
+				anchor = b
+			}
+		}
+		if len(overflow) > 0 {
+			b := button(noteTool{label: "更多编辑工具", icon: icons["more"], panel: noteOverflowPanel})
+			if len(visible) == 0 {
+				b.Bind(&tools.first)
+			}
+			if overflowPopup {
 				anchor = b
 			}
 		}
 	})
 	if !anchor.Valid() {
 		tools.popupOpen = false
-		return bar
+		return bar, w
 	}
 	ui.PopoverWithCancel(c, anchor, &tools.popupOpen, edit.input.Focus, func(panel ui.Element) {
 		border := ink
@@ -287,15 +343,20 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 		switch tools.popup {
 		case noteOverflowPanel:
 			panel.Label("更多编辑工具").Width(188).Gap(1)
-			for row := range (len(commands) + 5) / 6 {
-				ui.Row(c.Key(row)).Height(30).Children(func() {
-					for i, command := range commands[row*6 : min(row*6+6, len(commands))] {
+			for start := 0; start < len(overflow); {
+				end := min(start+6, len(overflow))
+				if end < len(overflow) && overflow[end].joinPrev {
+					end--
+				}
+				ui.Row(c.Key(start)).Height(30).Children(func() {
+					for i, command := range overflow[start:end] {
 						b := button(command)
-						if row == 0 && i == 0 {
+						if start == 0 && i == 0 {
 							b.AutoFocus()
 						}
 					}
 				})
+				start = end
 			}
 		case noteBlockPanel:
 			kind, level, _, _, _ := edit.input.Format()
@@ -351,7 +412,7 @@ func (a *desktop) NoteToolbar(c *ui.Context, edit *noteEditSession, width float3
 			})
 		}
 	})
-	return bar
+	return bar, w
 }
 
 // NoteEditor renders a session with the shared attachment provider and drop

@@ -84,6 +84,8 @@ func (h *Host) serveEvents(run *hostRun, token [sha256.Size]byte, w http.Respons
 		unauthorized(w)
 		return
 	}
+	// Reconcile the client's initial HTTP snapshot with changes made before it subscribed.
+	stream.queue <- Event{Type: "projects"}
 	h.streams[stream] = struct{}{}
 	h.mu.Unlock()
 	defer func() {

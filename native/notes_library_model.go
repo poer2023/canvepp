@@ -55,6 +55,7 @@ type notesLibrary struct {
 	focusRow   string
 	purgeID    string
 	purgeOpen  bool
+	colorOpen  bool
 
 	title, savedTitle, titleID string
 	titleField                 ui.Handle

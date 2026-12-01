@@ -14,7 +14,6 @@ type speechCapture struct {
 	target       selectionTarget
 	allowQuality bool
 	last         string
-	parsed       bool
 	stopping     bool
 }
 
@@ -83,14 +82,13 @@ func (a *phone) microphone(s *boardSession) {
 		a.finishSpeech()
 		return
 	}
-	target := s.selectedTarget()
-	if a.composing.GetUntracked() {
-		target = s.draftTarget()
-	}
-	a.startCapture(s, target)
+	a.startCapture(s, s.selectedTarget())
 }
 
 func (a *phone) startCapture(s *boardSession, target selectionTarget) {
+	if a.capture != nil {
+		return
+	}
 	board := s.board.GetUntracked()
 	if board == nil {
 		s.message.Set("载入电脑画布后可以录音。")
@@ -101,7 +99,12 @@ func (a *phone) startCapture(s *boardSession, target selectionTarget) {
 	target.References = slices.Clone(target.References)
 	c := &speechCapture{board: s, base: voicecmd.Draft{Prompt: d.Prompt, Params: d.params(), ExplicitSize: !d.AutoPixels}, target: target, allowQuality: board.QualitySelectable}
 	a.capture = c
-	a.speech.Set("正在录音")
+	a.voiceAppend.Set(strings.TrimSpace(d.Prompt) != "")
+	a.transcript.Set("")
+	a.holdingNode.Set("")
+	a.closeComposer()
+	a.recording.Set(true)
+	a.speech.Set("")
 	s.message.Set("")
 	err := startSpeech(func(text string, final bool) {
 		a.cx.Post(func() { a.speechText(c, text, final) })
@@ -129,55 +132,83 @@ func (a *phone) speechText(c *speechCapture, text string, final bool) {
 	if a.capture != c {
 		return
 	}
-	if strings.TrimSpace(text) == "" {
+	trimmed := strings.TrimSpace(text)
+	a.transcript.Set(trimmed)
+	if trimmed == "" {
 		if final {
 			a.preserveSpeech(c, "未识别到完整语句，已有草稿已保留。")
 		}
 		return
 	}
-	result, err := voicecmd.Parse(text, c.base, c.allowQuality)
-	c.last, c.parsed = text, err == nil
-	if err == nil {
-		d := c.board.draft.GetUntracked().withParams(result.Params)
-		d.Prompt, d.Target, d.AutoPixels = result.Prompt, &c.target, !result.ExplicitSize
-		a.setDraft(c.board, d)
-		a.scheduleThumbnails()
-	}
+	c.last = trimmed
 	if !final {
 		return
 	}
+	result, err := c.parse(trimmed, a.voiceAppend.GetUntracked())
 	if err != nil {
 		a.preserveSpeech(c, err.Error()+"。已保留转写，可继续编辑。")
 		return
 	}
-	a.capture = nil
-	a.speech.Set("")
+	a.saveSpeechDraft(c, result)
+	a.resetSpeechUI()
 	switch result.Action {
 	case "generate":
 		a.submit(c.board, c.target)
 	case "focus":
 		a.focusDesktop(c.board, c.target.NodeID)
 	default:
-		a.composing.Set(true)
+		a.openComposer()
 	}
 }
 
-func (a *phone) preserveSpeech(c *speechCapture, message string) {
+func (c *speechCapture) parse(text string, appendPrompt bool) (voicecmd.Draft, error) {
+	base := c.base
+	base.AppendPrompt = appendPrompt
+	return voicecmd.Parse(text, base, c.allowQuality)
+}
+
+func (a *phone) saveSpeechDraft(c *speechCapture, result voicecmd.Draft) {
+	d := c.board.draft.GetUntracked().withParams(result.Params)
+	d.Prompt, d.Target, d.AutoPixels = result.Prompt, &c.target, !result.ExplicitSize
+	a.setDraft(c.board, d)
+	a.scheduleThumbnails()
+}
+
+func (a *phone) resetSpeechUI() {
 	a.capture = nil
+	a.voiceAppend.Set(false)
 	a.speech.Set("")
-	cancelSpeech()
-	if c.last != "" && !c.parsed {
-		d := c.board.draft.GetUntracked()
-		if base := strings.TrimSpace(c.base.Prompt); base != "" {
-			d.Prompt = base + "\n" + strings.TrimSpace(c.last)
+	a.recording.Set(false)
+	a.transcript.Set("")
+	a.holdingNode.Set("")
+}
+
+func (a *phone) cancelSpeech() {
+	if a.capture != nil {
+		cancelSpeech()
+	}
+	a.resetSpeechUI()
+}
+
+func (a *phone) preserveSpeech(c *speechCapture, message string) {
+	appendPrompt := a.voiceAppend.GetUntracked()
+	a.cancelSpeech()
+	if c.last != "" {
+		if result, err := c.parse(c.last, appendPrompt); err == nil {
+			a.saveSpeechDraft(c, result)
 		} else {
-			d.Prompt = strings.TrimSpace(c.last)
+			d := c.board.draft.GetUntracked()
+			if base := strings.TrimSpace(c.base.Prompt); base != "" && appendPrompt {
+				d.Prompt = base + "\n" + c.last
+			} else {
+				d.Prompt = c.last
+			}
+			d.Target = &c.target
+			a.setDraft(c.board, d)
 		}
-		d.Target = &c.target
-		a.setDraft(c.board, d)
 	}
 	c.board.message.Set(message)
 	if a.foreground {
-		a.composing.Set(true)
+		a.openComposer()
 	}
 }

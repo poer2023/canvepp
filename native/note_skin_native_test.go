@@ -42,6 +42,7 @@ func TestNoteSkinHosts(t *testing.T) {
 					app.Advance(20 * time.Millisecond)
 					app.Key("down")
 					app.Find("label:跟随默认")
+					assertNoteSkinGrid(t, app)
 					screenshot(app, "canvas-appearance")
 					app.Key("end")
 					app.Key("enter")
@@ -57,6 +58,7 @@ func TestNoteSkinHosts(t *testing.T) {
 					app.Find(noteShaderSelector)
 					screenshot(app, "desktop")
 					app.Press("role:combobox 便签颜色")
+					assertNoteSkinGrid(t, app)
 					screenshot(app, "desktop-appearance")
 					app.Key("end")
 					app.Key("enter")
@@ -71,15 +73,18 @@ func TestNoteSkinHosts(t *testing.T) {
 					assertNoteHostToolbar(t, app, true)
 					app.Find(noteShaderSelector)
 					screenshot(app, "library")
-					if len(app.Query("label:更多编辑工具")) > 0 {
-						app.Press("label:更多编辑工具")
-					}
 					app.Press("label:便签颜色")
 					app.WaitFor("label:跟随默认", time.Second)
+					assertNoteSkinGrid(t, app)
 					screenshot(app, "library-appearance")
 					app.Advance(20 * time.Millisecond)
 					app.Key("down")
 					app.Key("right")
+					app.Key("down")
+					if !app.Find("label:极光").Focused {
+						t.Fatal("keyboard did not preserve the skin column in the second row")
+					}
+					app.Key("up")
 					if !app.Find("label:扁平").Focused {
 						t.Fatal("keyboard did not focus the flat skin")
 					}
@@ -90,6 +95,19 @@ func TestNoteSkinHosts(t *testing.T) {
 					}
 				})
 			})
+		}
+	}
+}
+
+func assertNoteSkinGrid(t *testing.T, app *nsgotest.App) {
+	t.Helper()
+	labels := []string{"跟随默认", "扁平", "纸张", "细颗粒", "点阵", "柔光", "极光", "流体", "光点", "焦散"}
+	first := app.Find("label:" + labels[0]).WindowFrame()
+	for i, label := range labels {
+		frame := app.Find("label:" + label).WindowFrame()
+		x, y := first.Origin.X+core.Points(i%5*41), first.Origin.Y+core.Points(i/5*32)
+		if frame.Origin.X != x || frame.Origin.Y != y || frame.Size.Width != 38 || frame.Size.Height != 28 {
+			t.Errorf("%s skin frame %v, want origin (%v, %v) and size 38 × 28", label, frame, x, y)
 		}
 	}
 }

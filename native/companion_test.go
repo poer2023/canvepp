@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -104,6 +105,78 @@ func testCompanionBackend(t *testing.T, a *desktop) *companionBackend {
 			defer eventThread.Unlock()
 			f()
 		},
+	}
+}
+
+func TestCompanionProjectNodeCountAndNoteColor(t *testing.T) {
+	store := testStore(t)
+	a, backend, _ := newCompanionFixture(t, store)
+	e := a.editors["phone"]
+	note, err := store.CreateNote(NoteContent{Title: "颜色", Color: "mint"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sticky := newNode(e.Project.ID, Point{})
+	sticky.Kind, sticky.NoteID, sticky.NoteColor = noteNodeKind, note.ID, "rose"
+	e.Project.Graph.Nodes = append(e.Project.Graph.Nodes, sticky)
+
+	projects, err := backend.Projects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(projects, func(p companion.Project) bool { return p.ID == e.Project.ID })
+	if i < 0 || projects[i].NodeCount != 5 {
+		t.Fatalf("visible node count: %+v", projects)
+	}
+	board, err := backend.Board(t.Context(), e.Project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i = slices.IndexFunc(board.Nodes, func(n companion.Node) bool { return n.ID == sticky.ID })
+	if i < 0 || board.Nodes[i].NoteColor != "mint" {
+		t.Fatalf("expected resolved mint swatch: %+v", board.Nodes)
+	}
+
+	checkField := func(value, roundTrip any, key, want string) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got := string(fields[key]); got != want {
+			t.Errorf("%q = %q, want %q, in %s", key, got, want, data)
+		}
+		if err := json.Unmarshal(data, roundTrip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var project companion.Project
+	checkField(companion.Project{ID: e.Project.ID, NodeCount: 5}, &project, "nodeCount", "5")
+	var node companion.Node
+	checkField(board.Nodes[i], &node, "noteColor", `"mint"`)
+	if project.NodeCount != 5 || node.NoteColor != "mint" {
+		t.Fatalf("metadata lost in round trip: %+v, %+v", project, node)
+	}
+	project, node = companion.Project{}, companion.Node{}
+	checkField(companion.Project{ID: "empty"}, &project, "nodeCount", "")
+	checkField(board.Nodes[0], &node, "noteColor", "")
+	if project.NodeCount != 0 || node.NoteColor != "" {
+		t.Fatalf("absent metadata decoded with non-zero values: %+v, %+v", project, node)
+	}
+	if err := store.TrashNote(note.ID, note.Revision); err != nil {
+		t.Fatal(err)
+	}
+	projects, err = backend.Projects(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i = slices.IndexFunc(projects, func(p companion.Project) bool { return p.ID == e.Project.ID })
+	if i < 0 || projects[i].NodeCount != 4 {
+		t.Fatalf("trashed note included in visible node count: %+v", projects)
 	}
 }
 

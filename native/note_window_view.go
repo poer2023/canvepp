@@ -14,9 +14,8 @@ const (
 )
 
 var (
-	noteWindowPinGlyph   = glyph(`<path d="m16 3 5 5-4 1-3 4v4l-2 2-7-7 2-2h4l4-3 1-4zM9 15l-6 6"/>`)
-	noteWindowUnpinGlyph = glyph(`<path d="m16 3 5 5-4 1-2 3m-3 7-7-7 2-2h3m-1 5-6 6M3 3l18 18"/>`)
-	noteDesktopGlyph     = glyph(`<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/>`)
+	noteWindowPinGlyph    = glyph(`<path d="M9 3h6v6l3 4v2H6v-2l3-4V3z"/><path d="M12 15v6"/>`)
+	noteWindowPinnedGlyph = glyph(`<path d="M9 3h6v6l3 4v2H6v-2l3-4V3z" fill="currentColor"/><path d="M12 15v6"/>`)
 )
 
 func noteToolButton(c *ui.Context, icon *ui.SVG, label string, surface noteToolSurface, selected, disabled bool) ui.Element {
@@ -113,7 +112,7 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 			picker.Bind(&w.colorButton)
 			pin, label := noteWindowPinGlyph, "置顶"
 			if w.record.Pinned {
-				pin, label = noteWindowUnpinGlyph, "取消置顶"
+				pin, label = noteWindowPinnedGlyph, "取消置顶"
 			}
 			noteToolButton(c, pin, label, header, w.record.Pinned, false).OnClick(func() { a.toggleNoteWindowPin(w) })
 			e, _ := a.noteWindowCard(w.record.NoteID, edit.canvas, edit.node.ID)
@@ -121,8 +120,7 @@ func (a *desktop) noteWindowView(c *ui.Context, w *floatingNote) {
 			noteToolButton(c, icons["close"], "关闭便签窗口", header, false, false).Bind(&w.closeButton).OnClick(func() { a.CloseNoteWindow(w.record.NoteID) })
 		})
 		ui.Column(c.Key("body")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			a.NoteToolbar(c, edit, width-2*canvasNotePadding, func(color string) { a.applyNoteWindowColor(w, color) },
-				header).Margin(0, canvasNotePadding)
+			a.NoteToolbar(c, edit, width-2*canvasNotePadding, nil, header).Margin(0, canvasNotePadding)
 			area := ui.Rect{X: canvasNotePadding, Y: noteToolHeight + canvasNotePadding, W: width - 2*canvasNotePadding, H: editorHeight}
 			a.NoteEditor(c.Key("editor"), edit, area.W, area.H, style).
 				Margin(canvasNotePadding, canvasNotePadding, canvasNotePadding, canvasNotePadding)
@@ -236,19 +234,28 @@ func (a *desktop) applyNoteWindowColor(w *floatingNote, color string) {
 
 func (a *desktop) setFloatingNoteColor(w *floatingNote, color string) {
 	edit := w.edit
-	content := edit.note.Content()
-	content.Color = color
-	old, next, err := a.store.changeNote(edit.note.ID, content, edit.note.Revision, nil, nil)
-	if err != nil {
-		a.message(err.Error())
-		return
-	}
-	if old != next {
-		w.history.push(NoteDelta{NoteID: old.ID, Before: old.Content(), After: next.Content()})
-		edit.note = next
-		a.refreshGlobalNote(next.ID)
-	}
-	a.rememberNoteWindowColor(color)
+	a.afterNoteSessionCommit(edit, func(err error) {
+		if err != nil {
+			a.message("无法更改便签颜色：" + err.Error())
+			return
+		}
+		if !a.noteSessionLive(edit) || edit.ending || edit.passive {
+			return
+		}
+		content := edit.note.Content()
+		content.Color = color
+		old, next, err := a.store.changeNote(edit.note.ID, content, edit.note.Revision, nil, nil)
+		if err != nil {
+			a.message("无法更改便签颜色：" + err.Error())
+			return
+		}
+		if old != next {
+			w.history.push(NoteDelta{NoteID: old.ID, Before: old.Content(), After: next.Content()})
+			edit.note = next
+			a.refreshGlobalNote(next.ID)
+		}
+		a.rememberNoteWindowColor(color)
+	})
 }
 
 func (a *desktop) rememberNoteWindowColor(color string) {

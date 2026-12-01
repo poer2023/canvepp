@@ -210,7 +210,16 @@ func TestPinnedTransportAndRevocation(t *testing.T) {
 	events := make(chan Event, 1)
 	ended := make(chan error, 1)
 	go func() { ended <- client.Events(ctx, func(event Event) { events <- event }) }()
-	waitForStream(t, host)
+	select {
+	case got := <-events:
+		if got != (Event{Type: "projects"}) {
+			t.Fatalf("initial invalidation: %+v", got)
+		}
+	case err := <-ended:
+		t.Fatalf("stream terminated before initial invalidation: %v", err)
+	case <-ctx.Done():
+		t.Fatal("stream did not deliver the initial invalidation")
+	}
 	want := Event{Type: "selection", ProjectID: testProject.ID}
 	host.Broadcast(want)
 	select {

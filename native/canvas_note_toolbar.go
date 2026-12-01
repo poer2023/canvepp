@@ -2,10 +2,15 @@ package main
 
 import ui "canvepp/native/internal/nsview"
 
-const canvasNoteToolbarButtons = 4
+const canvasNoteToolbarButtons = 5
+
+var (
+	noteDesktopGlyph       = glyph(`<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2"/>`)
+	noteDesktopActiveGlyph = glyph(`<path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"/><rect width="10" height="7" x="12" y="13" rx="2" fill="currentColor"/>`)
+)
 
 func init() {
-	icons["note-pin"], icons["note-unpin"] = noteDesktopGlyph, noteDesktopGlyph
+	icons["note-pin"], icons["note-unpin"] = noteDesktopGlyph, noteDesktopActiveGlyph
 }
 
 // Labels are in noteColors order.
@@ -41,6 +46,11 @@ func (a *desktop) noteHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r 
 	}
 	overTools := bar.Hovered() || seekFocus
 	bar.Children(func() {
+		edit := iconButton(c, "edit", "编辑便签", func() {
+			if node := e.Node(n.ID); node != nil {
+				a.beginCanvasNote(*node, false, nil)
+			}
+		})
 		picker, open := a.canvasNoteColorMenu(c, n)
 		if seekFocus {
 			var handle ui.Handle
@@ -53,6 +63,7 @@ func (a *desktop) noteHoverToolbar(c *ui.Context, canvas ui.Element, n *Node, r 
 			label = "画布布局已锁定"
 		}
 		buttons := [...]ui.Element{
+			edit,
 			picker,
 			a.canvasNotePinButton(c, e, n.ID),
 			disable(layoutLockButton(c, locked, label, func() { e.toggleNodeLock(n.ID) }), e.Project.LayoutLocked),

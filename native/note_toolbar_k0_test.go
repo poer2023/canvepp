@@ -23,7 +23,7 @@ func TestNoteHostToolbarSharesSurface(t *testing.T) {
 					w := attachTestNoteWindow(t, f)
 					window := desktopFixture(t, func(c *ui.Context) { f.a.noteWindowView(c, w) }, size.noteW, size.noteH, true)
 					assertNoteHostToolbar(t, window, false)
-					assertNoteToolPanel(t, window, w.color, theme, "macos-"+name+"-desktop")
+					assertNoteToolPanel(t, window, w.color, theme, "macos-"+name+"-desktop-tools", size.noteW == 240)
 				})
 				t.Run("library", func(t *testing.T) {
 					f := newCanvasNoteEditFixture(t, body)
@@ -31,24 +31,50 @@ func TestNoteHostToolbarSharesSurface(t *testing.T) {
 					f.a.openWorkspace(allNotes)
 					page := desktopFixture(t, f.a.view, size.w, size.h, true)
 					assertNoteHostToolbar(t, page, true)
-					assertNoteToolPanel(t, page, f.a.notes.library.note.Color, theme, "macos-"+name+"-library")
+					assertNoteToolPanel(t, page, f.a.notes.library.note.Color, theme, "macos-"+name+"-library-tools", false)
 				})
 			})
 		}
 	}
 }
 
-func assertNoteToolPanel(t *testing.T, app *nsgotest.App, color, theme, screenshot string) {
+func assertNoteToolPanel(t *testing.T, app *nsgotest.App, color, theme, screenshot string, narrow bool) {
 	t.Helper()
 	native := nsgotest.Target() == "macos"
 	if native {
 		app.Screenshot(screenshot)
 	}
-	if len(app.Query("label:更多编辑工具")) > 0 {
+	commands := []string{"块类型", "无序列表", "有序列表", "任务列表", "粗体", "斜体",
+		"删除线", "行内代码", "文字底色", "选择文字底色", "网址链接", "插入图片", "插入文件链接"}
+	wantWidth := core.Points(390)
+	if narrow {
+		wantWidth = 215
+	}
+	if got := app.Find("label:便签编辑工具栏").Bounds().Size.Width; got != wantWidth {
+		t.Errorf("toolbar width = %v, want %v", got, wantWidth)
+	}
+	if narrow {
+		for _, label := range commands[:6] {
+			app.Find("label:" + label)
+		}
+		for _, label := range commands[6:] {
+			app.WaitForGone("label:"+label, time.Second)
+		}
 		app.Press("label:更多编辑工具")
-		app.WaitFor("label:块类型", time.Second)
+		for _, label := range commands[6:] {
+			app.Find("label:" + label)
+		}
+		if len(app.Query("label:粗体")) != 1 || len(app.Query("label:斜体")) != 1 {
+			t.Fatal("overflow repeated inline commands")
+		}
 		if native {
 			app.Screenshot(screenshot + "-overflow")
+		}
+		app.Key("escape")
+	} else {
+		app.WaitForGone("label:更多编辑工具", time.Second)
+		for _, label := range commands {
+			app.Find("label:" + label)
 		}
 	}
 	app.Press("label:块类型")

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -244,8 +245,110 @@ func TestNoteTitleDragKeepsDoubleClickForRename(t *testing.T) {
 }
 
 func TestNoteDesktopAndWindowPinUseDistinctIcons(t *testing.T) {
-	if icons["note-pin"] != noteDesktopGlyph || icons["note-unpin"] != noteDesktopGlyph || noteDesktopGlyph == noteWindowPinGlyph {
-		t.Fatal("pin to desktop and stay on top share an icon")
+	if icons["note-pin"] != noteDesktopGlyph || icons["note-unpin"] != noteDesktopActiveGlyph {
+		t.Fatal("desktop actions do not use the matching picture-in-picture icons")
+	}
+	glyphs := map[*ui.SVG]bool{noteDesktopGlyph: true, noteDesktopActiveGlyph: true, noteWindowPinGlyph: true, noteWindowPinnedGlyph: true}
+	if len(glyphs) != 4 {
+		t.Fatal("desktop and window pin states must each have a distinct icon")
+	}
+	for _, tc := range []struct {
+		pinned bool
+		label  string
+		icon   *ui.SVG
+	}{
+		{true, "取消置顶", noteWindowPinnedGlyph},
+		{false, "置顶", noteWindowPinGlyph},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			f := newCanvasNoteEditFixture(t, "正文")
+			w := attachTestNoteWindow(t, f)
+			w.record.Pinned = tc.pinned
+			app := desktopFixture(t, func(c *ui.Context) {
+				f.a.noteWindowView(c, w)
+				_, ink := notePalette(w.color, c.Theme().Dark)
+				ui.Icon(c, tc.icon).Absolute().Left(0).Bottom(0).Size(16, 16).TextColor(ui.Hex(ink)).Label("expected pin")
+			}, 475, 300, true)
+			btn := app.Find("label:" + tc.label)
+			want := app.Find("label:expected pin").Ops
+			if len(want) == 0 || len(btn.Children) != 1 || !reflect.DeepEqual(btn.Children[0].Ops, want) || btn.Props.Selected != tc.pinned {
+				t.Fatalf("window pin rendering mismatch: expected %d draw ops, button has %d children, selected %t", len(want), len(btn.Children), btn.Props.Selected)
+			}
+			if got := len(app.Query("label:便签颜色")); got != 1 {
+				t.Fatalf("desktop window has %d appearance buttons, want 1", got)
+			}
+		})
+	}
+}
+
+func TestNoteLibraryAppearanceTakesOverPinnedEditor(t *testing.T) {
+	for _, tc := range []struct {
+		option, color, skin string
+	}{
+		{"天空蓝", "sky", ""},
+		{"焦散", "butter", "caustics"},
+	} {
+		t.Run(tc.option, func(t *testing.T) {
+			f := newCanvasNoteEditFixture(t, "正文")
+			a := f.a
+			w := attachTestNoteWindow(t, f)
+			a.openWorkspace(allNotes)
+			app := desktopFixture(t, a.view, 1000, 680, true)
+			app.Find("label:编辑便签正文")
+			if l := a.notesLibrary.preview; l == nil || !l.passive || a.notes.library != nil {
+				t.Fatal("test requires a passive library editor and an open desktop editor")
+			}
+			app.Press("label:便签颜色")
+			app.Press("label:" + tc.option)
+			note := mustNote(t, f.store, w.record.NoteID)
+			if note.Color != tc.color || note.SkinOverride != tc.skin ||
+				w.color != tc.color || w.edit.note != note || !w.edit.passive ||
+				a.notes.library == nil || a.notes.library.note != note || len(a.notes.libraryHistory.undo) != 1 {
+				t.Fatalf("library appearance did not sync to the pinned editor: note %+v, window note %+v", note, w.edit.note)
+			}
+		})
+	}
+}
+
+func TestNoteCanvasEditColorSyncsPinnedEditor(t *testing.T) {
+	f := newCanvasNoteEditFixture(t, "正文")
+	w := attachTestNoteWindow(t, f)
+	card := f.e.Project.Graph.Nodes[0]
+	app := desktopFixture(t, f.a.view, 1000, 680, true)
+	app.HoverAt(canvasSelector, noteResizeFixturePoint(f.e, card.ID, .5, .5))
+	app.Press("label:编辑便签")
+	app.Press("label:便签颜色")
+	app.Press("label:天空蓝")
+	note := mustNote(t, f.store, card.NoteID)
+	if note.Color != "sky" || w.color != "sky" || w.edit.note != note || !w.edit.passive {
+		t.Fatal("canvas color did not immediately update the pinned note", note.Color, w.color)
+	}
+}
+
+func TestNotesLibraryHeaderMovesNoteToTrashWithUndo(t *testing.T) {
+	f := newCanvasNoteEditFixture(t, "正文")
+	id := f.e.Project.Graph.Nodes[0].NoteID
+	f.a.openWorkspace(allNotes)
+	app := desktopFixture(t, f.a.view, 1000, 680, true)
+	app.Press("label:移入回收站")
+	if mustNote(t, f.store, id).DeletedAt == "" {
+		t.Fatal("the detail action did not move the note to the trash")
+	}
+	app.Press("label:撤销移入回收站")
+	if mustNote(t, f.store, id).DeletedAt != "" {
+		t.Fatal("the undo action did not restore the note")
+	}
+}
+
+func TestNoteWindowColorCommitsPendingBodyFirst(t *testing.T) {
+	f := newCanvasNoteEditFixture(t, "原稿")
+	w := attachTestNoteWindow(t, f)
+	f.a.noteSessionChanged(w.edit, "待保存正文")
+	f.a.setFloatingNoteColor(w, "sky")
+	f.wait(t, nil, func() bool { return w.color == "sky" })
+	note := mustNote(t, f.store, w.record.NoteID)
+	if note.Body != "待保存正文" || note.Color != "sky" || len(w.history.undo) != 2 {
+		t.Fatalf("body and color did not save in distinct history entries: %+v (%d entries)", note, len(w.history.undo))
 	}
 }
 

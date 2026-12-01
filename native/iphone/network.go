@@ -159,7 +159,7 @@ func (a *phone) listen(l *liveLink) {
 			if a.link != l {
 				return
 			}
-			if event.Type == "projects" {
+			if event.Type == "projects" || event.Type == "board" {
 				a.refreshProjects(l)
 			}
 			id := a.active.GetUntracked()

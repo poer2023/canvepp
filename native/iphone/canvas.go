@@ -69,9 +69,12 @@ func fitViewport(board *companion.Board, size core.Size) viewport {
 	if math.IsInf(left, 1) {
 		return viewport{Zoom: 1}
 	}
-	w, h := max(float64(size.Width)-36, 1), max(float64(size.Height)-44, 1)
-	return viewport{X: left + (right-left)/2, Y: top + (bottom-top)/2,
-		Zoom: min(max(min(w/(right-left), h/(bottom-top)), minZoom), 1.4)}
+	w, h := max(float64(size.Width)-36, 1), max(float64(size.Height)-188, 1)
+	zoom := min(max(min(w/(right-left), h/(bottom-top)), minZoom), 1.4)
+	// Leave room for the floating header and dock while keeping fitted nodes
+	// near the top of the usable canvas.
+	topInset := max(64, min(104, (float64(size.Height)-(bottom-top)*zoom-52)/2))
+	return viewport{X: (left + right) / 2, Y: top + (float64(size.Height)/2-topInset)/zoom, Zoom: zoom}
 }
 
 func (a *phone) fitInitial(s *boardSession) {
@@ -120,11 +123,12 @@ type canvasGesture struct {
 	recording bool
 }
 
-func (g *canvasGesture) cancelHold() {
+func (a *phone) cancelImageHold(g *canvasGesture) {
 	if g.holdTimer != nil {
 		g.holdTimer()
 		g.holdTimer = nil
 	}
+	a.holdingNode.Set("")
 }
 
 func (a *phone) armImageSpeech(s *boardSession, at core.Point) {
@@ -135,9 +139,11 @@ func (a *phone) armImageSpeech(s *boardSession, at core.Point) {
 		return
 	}
 	ref := companion.Reference{NodeID: id, AssetVersionID: n.AssetVersionID}
+	a.holdingNode.Set(id)
 	s.gesture.holdTimer = a.cx.AfterFunc(450*time.Millisecond, func() {
 		g := &s.gesture
 		g.holdTimer = nil
+		a.holdingNode.Set("")
 		if g.count != 1 || g.moved || a.capture != nil || !a.foreground || a.active.GetUntracked() != s.id {
 			return
 		}
@@ -146,7 +152,7 @@ func (a *phone) armImageSpeech(s *boardSession, at core.Point) {
 			return
 		}
 		if !s.multi.GetUntracked() || !slices.Contains(s.selection.GetUntracked(), ref) {
-			a.chooseNode(s, id)
+			a.tapCanvasNode(s, id)
 		}
 		if slices.Contains(s.selection.GetUntracked(), ref) {
 			g.recording = true
@@ -158,7 +164,7 @@ func (a *phone) armImageSpeech(s *boardSession, at core.Point) {
 func (a *phone) canvasTouches(s *boardSession, e core.TouchEvent) {
 	g := &s.gesture
 	if e.Phase == core.TouchCancel {
-		g.cancelHold()
+		a.cancelImageHold(g)
 		if g.recording && a.capture != nil && a.capture.board == s {
 			a.preserveSpeech(a.capture, "录音已取消，草稿已保留。")
 		}
@@ -184,7 +190,7 @@ func (a *phone) canvasTouches(s *boardSession, e core.TouchEvent) {
 		n++
 	}
 	if n == 0 {
-		g.cancelHold()
+		a.cancelImageHold(g)
 		if g.recording {
 			if a.capture != nil && a.capture.board == s {
 				a.finishSpeech()
@@ -192,7 +198,7 @@ func (a *phone) canvasTouches(s *boardSession, e core.TouchEvent) {
 		} else if g.count > 0 && g.moved {
 			a.rememberView(s)
 		} else if g.count == 1 && gap(g.start, released) < 7 {
-			a.chooseNode(s, hitNode(s.board.GetUntracked(), s.view.GetUntracked(), s.size, released))
+			a.tapCanvasNode(s, hitNode(s.board.GetUntracked(), s.view.GetUntracked(), s.size, released))
 		}
 		*g = canvasGesture{}
 		return
@@ -209,7 +215,7 @@ func (a *phone) canvasTouches(s *boardSession, e core.TouchEvent) {
 				a.armImageSpeech(s, p)
 			}
 		} else {
-			g.cancelHold()
+			a.cancelImageHold(g)
 		}
 		g.moved = g.moved || n > 1
 		g.count, g.last, g.distance = n, p, distance
@@ -218,7 +224,7 @@ func (a *phone) canvasTouches(s *boardSession, e core.TouchEvent) {
 	if !g.moved && gap(g.start, p) < 7 {
 		return
 	}
-	g.cancelHold()
+	a.cancelImageHold(g)
 	if g.recording {
 		return
 	}
@@ -229,6 +235,15 @@ func (a *phone) canvasTouches(s *boardSession, e core.TouchEvent) {
 	s.view.Set(s.view.GetUntracked().transform(s.size, g.last, p, scale))
 	g.last, g.distance, g.moved = p, distance, true
 	a.scheduleThumbnails()
+}
+
+func (a *phone) tapCanvasNode(s *boardSession, id string) {
+	a.chooseNode(s, id)
+	if n, ok := findNode(s.board.GetUntracked(), id); ok && (n.Kind == "note" || n.Kind == "text") {
+		a.inspectNode.Set(id)
+	} else {
+		a.inspectNode.Set("")
+	}
 }
 
 func gap(a, b core.Point) float64 {
@@ -261,7 +276,7 @@ func hitNode(board *companion.Board, view viewport, size core.Size, p core.Point
 func (a *phone) canvasSurface(cx *core.Scope, s *boardSession) core.Node {
 	return core.View{
 		TestID: "canvas-touch-area",
-		Style:  core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinHeight: core.Pt(0), Overflow: core.Hidden, CornerRadius: 10},
+		Style:  core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinHeight: core.Pt(0), Overflow: core.Hidden},
 		OnLayout: func(b core.Bounds) {
 			s.size = b.Size
 			a.fitInitial(s)
@@ -274,7 +289,7 @@ func (a *phone) canvasSurface(cx *core.Scope, s *boardSession) core.Node {
 			Style: core.Style{FlexGrow: 1},
 			OnAccessibilityAction: func(e core.CanvasActionEvent) {
 				if e.Action == core.ActionActivate {
-					a.chooseNode(s, e.NodeID)
+					a.tapCanvasNode(s, e.NodeID)
 				}
 			},
 			Draw: func(d *core.Drawing, size core.Size) { a.paintCanvas(cx, s, d, size) },
@@ -299,10 +314,15 @@ func (a *phone) paintCanvas(cx *core.Scope, s *boardSession, d *core.Drawing, si
 	for _, ref := range s.selection.Get() {
 		selected[ref.NodeID] = true
 	}
-	selected[s.inspection.Get()] = true
+	if id := s.inspection.Get(); id != "" {
+		selected[id] = true
+	}
 	labels := make(map[companion.Reference]string, len(refs))
 	for i, ref := range refs {
 		labels[ref] = referenceLabel(i)
+		if n, ok := findNode(board, ref.NodeID); ok && n.AssetVersionID == ref.AssetVersionID {
+			selected[n.ID] = true
+		}
 	}
 	boxes := make(map[string]screenBox, len(board.Nodes))
 	for _, n := range board.Nodes {
@@ -311,6 +331,7 @@ func (a *phone) paintCanvas(cx *core.Scope, s *boardSession, d *core.Drawing, si
 		}
 	}
 	drawEdges(d, p, board.Edges, boxes, size)
+	holding := a.holdingNode.Get()
 	runByNode := make(map[string]companion.Run)
 	for _, run := range board.Runs {
 		if _, exists := runByNode[run.NodeID]; !exists {
@@ -324,7 +345,7 @@ func (a *phone) paintCanvas(cx *core.Scope, s *boardSession, d *core.Drawing, si
 		}
 		label, run := labels[companion.Reference{NodeID: n.ID, AssetVersionID: n.AssetVersionID}], runByNode[n.ID]
 		thumb := a.thumbs.files[thumbnailKey{s.id, n.AssetVersionID}]
-		drawCanvasNode(d, p, b, n, label, thumb, run, selected[n.ID], view.Zoom)
+		drawCanvasNode(d, p, b, n, label, thumb, run, selected[n.ID], n.ID == holding, view.Zoom)
 		d.Node(core.CanvasNode{
 			ID: n.ID, TestID: "node-" + n.ID, Bounds: boxBounds(b.enlarged(), size),
 			Role: core.RoleButton, Label: nodeTitle(n), Selected: selected[n.ID],
@@ -356,18 +377,18 @@ func canvasNodeValue(n companion.Node, label string, run companion.Run) string {
 
 func drawGrid(d *core.Drawing, p palette, v viewport, size core.Size) {
 	w, h := float32(size.Width), float32(size.Height)
-	d.SetFillColor(p.canvas).FillRect(0, 0, w, h)
+	d.SetFillColor(p.canvasBg).FillRect(0, 0, w, h)
 	if w == 0 || h == 0 {
 		return
 	}
-	step := v.Zoom * 56
+	step := v.Zoom * 24
 	for step < 14 {
 		step *= 2
 	}
 	x, y := v.screen(0, 0, size)
 	startX := math.Mod(math.Mod(float64(x), step)+step, step)
 	startY := math.Mod(math.Mod(float64(y), step)+step, step)
-	d.SetFillColor(p.dot)
+	d.SetFillColor(p.secondary.Faded(0.35).Over(p.canvasBg))
 	for y := float32(startY); y < h; y += float32(step) {
 		for x := float32(startX); x < w; x += float32(step) {
 			d.FillRect(x, y, 1, 1)
@@ -376,7 +397,7 @@ func drawGrid(d *core.Drawing, p palette, v viewport, size core.Size) {
 }
 
 func drawEdges(d *core.Drawing, p palette, edges []companion.Edge, nodes map[string]screenBox, size core.Size) {
-	d.SetStrokeColor(p.edge).SetLineWidth(1.3)
+	d.SetLineWidth(1.5)
 	for _, edge := range edges {
 		from, f := nodes[edge.Source]
 		to, t := nodes[edge.Target]
@@ -392,18 +413,41 @@ func drawEdges(d *core.Drawing, p palette, edges []companion.Edge, nodes map[str
 			continue
 		}
 		mid := (x1 + x2) / 2
-		d.BeginPath().MoveTo(x1, y1).CubicTo(mid, y1, mid, y2, x2, y2).Stroke()
+		color := p.secondary.Faded(0.45).Over(p.canvasBg)
+		d.SetStrokeColor(color).BeginPath().MoveTo(x1, y1).CubicTo(mid, y1, mid, y2, x2, y2).Stroke()
 	}
 }
 
-func drawCanvasNode(d *core.Drawing, p palette, b screenBox, n companion.Node, label string, thumb thumbnail, run companion.Run, selected bool, scale float64) {
-	r := min(float32(10*scale), b.w/4, b.h/4)
-	fill := p.surface
+var noteSwatches = map[string]struct {
+	lightFill, lightInk, darkFill, darkInk uint32
+}{
+	"butter":   {0xFDEAA8, 0x2B2514, 0x3B3522, 0xF8E39E},
+	"mint":     {0xD8F3DF, 0x172B1E, 0x1F3326, 0xC6F0D2},
+	"rose":     {0xFDDDE1, 0x30181C, 0x3D2429, 0xF8C9D0},
+	"lavender": {0xE5DDFD, 0x1F1833, 0x2D2645, 0xD8CDFA},
+	"sky":      {0xD8ECFE, 0x1A2B3C, 0x1E2E3E, 0xC5E1FA},
+	"sand":     {0xF0E4C8, 0x332B1D, 0x332B20, 0xEDE0C4},
+	"graphite": {0x31343A, 0xF4F4F4, 0x282A30, 0xF5F5F2},
+}
+
+func canvasNoteColors(name string, dark bool) (fill, ink core.Color) {
+	paper, ok := noteSwatches[name]
+	if !ok {
+		paper = noteSwatches["butter"]
+	}
+	if dark {
+		return core.RGB(paper.darkFill), core.RGB(paper.darkInk)
+	}
+	return core.RGB(paper.lightFill), core.RGB(paper.lightInk)
+}
+
+func drawCanvasNode(d *core.Drawing, p palette, b screenBox, n companion.Node, label string, thumb thumbnail, run companion.Run, selected, holding bool, scale float64) {
+	r := min(float32(24), b.w/4, b.h/4)
+	fill, ink := p.surface, p.ink
 	if n.Kind == "note" {
-		fill = core.RGB(0xfff2a8)
-		if p.dark {
-			fill = core.RGB(0x454029)
-		}
+		fill, ink = canvasNoteColors(n.NoteColor, p.dark)
+	} else if activeRun(run.Status) && len(thumb.source.Data) == 0 {
+		fill = p.generating
 	}
 	d.SetFillColor(fill).BeginPath().RoundRect(b.x, b.y, b.w, b.h, r).Fill()
 	d.Save().BeginPath().RoundRect(b.x, b.y, b.w, b.h, r).Clip()
@@ -411,15 +455,24 @@ func drawCanvasNode(d *core.Drawing, p palette, b screenBox, n companion.Node, l
 	case "note", "text":
 		if s := float32(min(15*scale, 38)); s >= 4 {
 			inset := float32(12 * scale)
-			drawTextBlock(d, p.ink, n.Text, screenBox{b.x + inset, b.y + inset, b.w - 2*inset, b.h - 2*inset}, s)
+			drawTextBlock(d, ink, n.Text, screenBox{b.x + inset, b.y + inset, b.w - 2*inset, b.h - 2*inset}, s)
+		}
+		if n.Kind == "note" {
+			fold := min(float32(16), r, b.w/4, b.h/4)
+			if fold >= 5 {
+				x1, y1 := b.x+b.w, b.y+b.h
+				d.SetFillColor(p.canvasBg).BeginPath().MoveTo(x1-fold, y1).LineTo(x1, y1-fold).LineTo(x1, y1).ClosePath().Fill()
+				d.SetFillColor(ink.Faded(.15).Over(fill)).BeginPath().MoveTo(x1-fold, y1).LineTo(x1, y1-fold).
+					LineTo(x1-fold, y1-fold).ClosePath().Fill()
+			}
 		}
 	default:
-		if len(thumb.source.Data) > 0 {
+		if len(thumb.source.Data) > 0 && thumb.source.Size.Width > 0 && thumb.source.Size.Height > 0 {
 			src := thumb.source
-			scale := min(b.w/float32(src.Size.Width), b.h/float32(src.Size.Height))
+			scale := max(b.w/float32(src.Size.Width), b.h/float32(src.Size.Height))
 			w, h := float32(src.Size.Width)*scale, float32(src.Size.Height)*scale
 			d.DrawImageIn(src, b.x+(b.w-w)/2, b.y+(b.h-h)/2, w, h)
-		} else if b.w >= 44 && b.h >= 24 {
+		} else if !activeRun(run.Status) && b.w >= 44 && b.h >= 24 {
 			text := nodeTitle(n)
 			if !thumb.retryAt.IsZero() {
 				text = "缩略图不可用"
@@ -428,35 +481,53 @@ func drawCanvasNode(d *core.Drawing, p palette, b screenBox, n companion.Node, l
 			if label != "" {
 				top = 27
 			}
-			drawTextBlock(d, p.muted, text, screenBox{b.x + 10, b.y + top, b.w - 20, b.h - top - 8}, 11)
+			drawTextBlock(d, p.secondary, text, screenBox{b.x + 10, b.y + top, b.w - 20, b.h - top - 8}, 12)
 		}
-	}
-	d.Restore()
-	if n.Kind != "text" || selected {
-		border, line := p.rule, float32(1)
-		if selected {
-			border, line = p.accent, 2
-		}
-		d.SetStrokeColor(border).SetLineWidth(line).BeginPath().RoundRect(b.x, b.y, b.w, b.h, r).Stroke()
 	}
 	if label != "" {
-		drawCanvasTag(d, p.button, p.onButton, label, b.x+4, b.y+4)
+		x, y := b.x+15, b.y+15
+		d.SetFillColor(p.accent).BeginPath().Arc(x, y, 11, 0, 2*math.Pi, false).Fill()
+		d.SetFillColor(p.onAccent).SetTextAlign(core.TextAlignCenter).SetTextBaseline(core.BaselineMiddle).
+			FillText(label, x, y, core.Font{Size: 12, Weight: core.FontWeightSemibold}).
+			SetTextAlign(core.TextAlignStart).SetTextBaseline(core.BaselineAlphabetic)
 	}
-	if run.Status != "" && run.Status != "succeeded" && b.w >= 54 && b.h >= 44 {
+	if holding && b.w >= 54 && b.h >= 28 {
+		drawCanvasTag(d, p.surface, p.ink, p.surface, "按住说话", b.x+6, b.y+b.h-28, false)
+	} else if run.Status != "" && run.Status != "succeeded" && b.w >= 54 && b.h >= 44 {
 		ink := p.ink
 		if run.Status == "failed" || run.Status == "unknown" {
-			ink = p.warning
+			ink = p.warningText
 		}
-		drawCanvasTag(d, p.surface, ink, runLabel(run.Status), b.x+4, b.y+b.h-23)
+		drawCanvasTag(d, p.surface, ink, p.warning, runLabel(run.Status), b.x+8, b.y+b.h-30, activeRun(run.Status))
+	}
+	d.Restore()
+	if holding || selected {
+		border, line := p.accent, float32(2.5)
+		if holding {
+			border = p.ink
+		}
+		if n.Kind == "note" || n.Kind == "text" {
+			border = p.ink
+		}
+		d.SetStrokeColor(border).SetLineWidth(line).BeginPath().RoundRect(b.x, b.y, b.w, b.h, r).Stroke()
+	} else if n.Kind != "note" {
+		d.SetStrokeColor(p.separator).SetLineWidth(1).BeginPath().RoundRect(b.x, b.y, b.w, b.h, r).Stroke()
 	}
 }
 
-func drawCanvasTag(d *core.Drawing, fill, ink core.Color, label string, x, y float32) {
-	font := core.Font{Size: 10, Weight: core.FontWeightSemibold, Language: "zh-Hans"}
-	w := max(d.MeasureText(label, font)+12, 19)
-	d.SetFillColor(fill).BeginPath().RoundRect(x, y, w, 19, 5).Fill()
-	d.SetFillColor(ink).SetTextAlign(core.TextAlignCenter).SetTextBaseline(core.BaselineMiddle).
-		FillText(label, x+w/2, y+9.5, font).SetTextAlign(core.TextAlignStart).SetTextBaseline(core.BaselineAlphabetic)
+func drawCanvasTag(d *core.Drawing, fill, ink, indicator core.Color, label string, x, y float32, withDot bool) {
+	font := core.Font{Size: 12, Weight: core.FontWeightSemibold, Language: "zh-Hans"}
+	start := float32(8)
+	if withDot {
+		start = 19
+	}
+	w := d.MeasureText(label, font) + start + 8
+	d.SetFillColor(fill).BeginPath().RoundRect(x, y, w, 22, 11).Fill()
+	if withDot {
+		d.SetFillColor(indicator).BeginPath().Arc(x+10, y+11, 3, 0, 2*math.Pi, false).Fill()
+	}
+	d.SetFillColor(ink).SetTextBaseline(core.BaselineMiddle).
+		FillText(label, x+start, y+11, font).SetTextBaseline(core.BaselineAlphabetic)
 }
 
 func drawTextBlock(d *core.Drawing, ink core.Color, text string, b screenBox, size float32) {

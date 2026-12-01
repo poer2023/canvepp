@@ -10,11 +10,12 @@ type noteAppearanceChoice struct {
 	id   string
 }
 
+const noteSkinColumns = 5
+
 func (a *desktop) noteAppearancePanel(c *ui.Context, panel ui.Element, surface noteToolSurface, n Note, button func(noteAppearanceChoice, bool) ui.Element) {
-	const skinSize = 20
 	dark := c.Theme().Dark
-	panel.Background(surface.Background).Border(1, surface.Ink).Radius(6).Padding(4).Margin(4, 0, 0, 0).Width(210)
-	ui.Row(c.Key("colors")).Height(28).Children(func() {
+	panel.Background(surface.Background).Border(1, surface.Ink).Radius(6).Padding(8).Gap(4).Margin(4, 0, 0, 0).Width(220)
+	ui.Row(c.Key("colors")).Height(28).Gap(1).Children(func() {
 		for i, swatch := range noteColors {
 			selected := n.Color == swatch.Name
 			fill, _ := notePalette(swatch.Name, dark)
@@ -25,42 +26,43 @@ func (a *desktop) noteAppearancePanel(c *ui.Context, panel ui.Element, surface n
 			})
 		}
 	})
-	ui.Text(c, "皮肤").FontSize(11).TextColor(surface.Ink).Margin(2, 4, 0)
+	ui.Text(c, "皮肤").FontSize(11).TextColor(surface.Ink.Alpha(.72))
 	override := n.SkinOverride
 	if override != "" && resolveNoteSkin(override, "").Program == nil {
 		override = flatNoteSkin
 	}
 	params := noteSkinParams(n.Color, dark, a.SkinIntensity(), float32(noteSkinSeed(n.ID)%4096))
-	ui.Row(c.Key("skins")).Height(26).AlignItems(ui.Center).Children(func() {
-		preview := func(id, label string, s skin.Skin) {
-			selected := id == override
-			b := button(noteAppearanceChoice{skin: true, id: id}, selected).Size(skinSize, 26).Center().Label(label)
-			commandHint(c, b, label)
-			b.Children(func() {
-				frame := ui.Box(c).Center().Size(19, 22).Radius(4)
-				if selected || b.FocusVisible() || b.Highlighted() {
-					frame.Border(1, surface.Ink)
+	skins := append([]skin.Skin{resolveNoteSkin("", a.DefaultNoteSkin())}, skin.All()...)
+	for start := 0; start < len(skins); start += noteSkinColumns {
+		ui.Row(c.Key(start)).Height(28).Gap(3).Children(func() {
+			for i, s := range skins[start:min(start+noteSkinColumns, len(skins))] {
+				id, label := string(s.ID), s.Name
+				if start+i == 0 {
+					id, label = "", "跟随默认"
+				} else if id == "" {
+					id = flatNoteSkin
 				}
-				frame.Children(func() {
-					uniforms := params.Uniforms()
-					switch s.ID {
-					case "fluid", "caustics", "lights":
-						uniforms["PatternScale"] = 4
+				selected := id == override
+				b := button(noteAppearanceChoice{skin: true, id: id}, selected).Size(38, 28).Center().Label(label)
+				commandHint(c, b, label)
+				b.Children(func() {
+					frame := ui.Box(c).Center().Size(36, 26).Radius(5)
+					if selected || b.FocusVisible() || b.Highlighted() {
+						frame.Border(1.5, surface.Ink)
 					}
-					ui.Shader(c, s.Program, uniforms, false).Size(13, 15).Radius(2).Clip().
-						Background(params.Base).Border(1, surface.Ink.Alpha(.40))
+					frame.Children(func() {
+						uniforms := params.Uniforms()
+						switch s.ID {
+						case "fluid", "caustics", "lights":
+							uniforms["PatternScale"] = 4
+						}
+						ui.Shader(c, s.Program, uniforms, false).Size(30, 20).Radius(3).Clip().
+							Background(params.Base).Border(1, surface.Ink.Alpha(.38))
+					})
 				})
-			})
-		}
-		preview("", "跟随默认", resolveNoteSkin("", a.DefaultNoteSkin()))
-		for _, s := range skin.All() {
-			id := string(s.ID)
-			if id == "" {
-				id = flatNoteSkin
 			}
-			preview(id, s.Name, s)
-		}
-	})
+		})
+	}
 }
 
 func (a *desktop) noteAppearancePicker(c *ui.Context, n Note, surface noteToolSurface, disabled bool, color, changeSkin func(string)) (ui.Element, bool) {
@@ -120,11 +122,19 @@ func (a *desktop) noteEditorAppearance(c *ui.Context, panel ui.Element, surface 
 				buttons[(i+len(buttons)-1)%len(buttons)].Focus()
 			case ui.KeyRight:
 				buttons[(i+1)%len(buttons)].Focus()
-			case ui.KeyDown, ui.KeyUp:
-				if choice.skin {
-					buttons[min(i-len(noteColors), len(noteColors)-1)].Focus()
-				} else {
-					buttons[i+len(noteColors)].Focus()
+			case ui.KeyDown:
+				colors := len(noteColors)
+				if i < colors {
+					buttons[colors+min(i, noteSkinColumns-1)].Focus()
+				} else if i+noteSkinColumns < len(buttons) {
+					buttons[i+noteSkinColumns].Focus()
+				}
+			case ui.KeyUp:
+				colors := len(noteColors)
+				if i >= colors+noteSkinColumns {
+					buttons[i-noteSkinColumns].Focus()
+				} else if i >= colors {
+					buttons[i-colors].Focus()
 				}
 			default:
 				return false

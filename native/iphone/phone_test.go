@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"canvepp/native/internal/companion"
 	"canvepp/native/internal/voicecmd"
@@ -103,7 +104,7 @@ func TestPhoneWorkspace(t *testing.T) {
 	}, nsgotest.Size(320, 700), nsgotest.Environment(environment))
 
 	app.Press("id:project-studio")
-	for _, id := range []string{"microphone", "edit-draft", "generate", "project-back", "canvas-multi"} {
+	for _, id := range []string{"microphone", "edit-draft", "generate", "project-back", "canvas-menu", "open-params"} {
 		size := app.Find("id:" + id).Frame.Size
 		if size.Width < 44 || size.Height < 44 {
 			t.Errorf("%s hit target is %v", id, size)
@@ -120,11 +121,24 @@ func TestPhoneWorkspace(t *testing.T) {
 		p := core.Point{X: n.Origin.X + n.Size.Width/2, Y: n.Origin.Y + n.Size.Height/2}
 		app.Touch("id:canvas-touch-area", p).Lift()
 	}
+	node := app.Find("id:node-a").Node.Bounds
+	hold := app.Touch("id:canvas-touch-area", core.Point{
+		X: node.Origin.X + node.Size.Width/2, Y: node.Origin.Y + node.Size.Height/2,
+	})
+	app.Advance(200 * time.Millisecond)
+	if appState.holdingNode.GetUntracked() != "a" {
+		t.Fatal("the canvas did not identify the held image immediately")
+	}
+	hold.Lift()
+	if appState.holdingNode.GetUntracked() != "" {
+		t.Fatal("lifting before recording did not clear the hold indicator")
+	}
 	tapImage("b")
 	if d := session.draft.GetUntracked(); d.Width != "1536" || d.Height != "1024" {
 		t.Fatalf("locally selected node used stale defaults: %+v", d)
 	}
 	tapImage("a")
+	app.Press("id:canvas-menu")
 	app.Press("id:canvas-multi")
 	tapImage("b")
 	if got := session.selection.GetUntracked(); !slices.Equal(got, []companion.Reference{refA, refB}) {
@@ -132,6 +146,12 @@ func TestPhoneWorkspace(t *testing.T) {
 	}
 	app.Find("id:reference-a")
 	app.Find("id:reference-b")
+	app.Press("id:node-note")
+	app.Find(`text:"让侧光保持柔和"`)
+	app.Press("id:close-node-preview")
+	if len(app.Query("id:close-node-preview")) != 0 {
+		t.Fatal("the note preview did not close")
+	}
 
 	initial := session.view.GetUntracked()
 	first := app.Touch("id:canvas-touch-area", core.Point{X: 80, Y: 90})
@@ -152,11 +172,15 @@ func TestPhoneWorkspace(t *testing.T) {
 	if got := saved.host(identity("fixture")).Drafts[project.ID].Prompt; got != "保留瓶身" {
 		t.Fatalf("saved prompt = %q", got)
 	}
+	app.Press("id:toggle-custom-px")
 	light := app.Find("id:generate").Style.Background
+	if light != core.RGB(0x141413) {
+		t.Fatalf("light generation CTA = %v", light)
+	}
 	app.Screenshot("iphone-companion-workspace-light")
 	environment.Dark = true
 	app.SetEnvironment(environment)
-	if dark := app.Find("id:generate").Style.Background; dark == light {
+	if dark := app.Find("id:generate").Style.Background; dark != core.RGB(0xF5F5F2) {
 		t.Fatal("the workspace did not respond to dark mode")
 	}
 	app.Screenshot("iphone-companion-workspace-dark")
@@ -209,10 +233,11 @@ func TestFinalSpeechKeepsFrozenVersions(t *testing.T) {
 		})
 		capture := &speechCapture{
 			board: s, target: selectionTarget{References: []companion.Reference{a}},
-			base: voicecmd.Draft{Params: companion.Params{Width: 1024, Height: 1024, Count: 1}},
+			base: voicecmd.Draft{Prompt: "雾蓝色背景", Params: companion.Params{Width: 1024, Height: 1024, Count: 1}},
 		}
 		return core.View{Children: []core.Node{button(cx, "finish", static("测试"), nil, true, field, nil, nil, func() {
 			p.capture = capture
+			p.voiceAppend.Set(true)
 			s.selection.Set([]companion.Reference{b})
 			p.speechText(capture, "保留瓶身。横版三比二，宽一千五百三十六，生成两张", false)
 			if len(p.host.Commands) != 0 {
@@ -231,7 +256,32 @@ func TestFinalSpeechKeepsFrozenVersions(t *testing.T) {
 		t.Fatalf("wanted one explicit final command, got %v", commands)
 	}
 	got := commands[0].Command
-	if !slices.Equal(got.References, []companion.Reference{a}) || got.Params.Width != 1536 || got.Params.Height != 1024 || got.Params.Count != 2 || got.Prompt != "保留瓶身" {
+	if !slices.Equal(got.References, []companion.Reference{a}) || got.Params.Width != 1536 || got.Params.Height != 1024 || got.Params.Count != 2 || got.Prompt != "雾蓝色背景，保留瓶身" {
 		t.Fatalf("final command = %+v", got)
+	}
+}
+
+func TestResolutionTiersPreserveAspect(t *testing.T) {
+	for _, tc := range []struct {
+		w, h         int
+		tier         string
+		api          bool
+		wantW, wantH int
+	}{
+		{1024, 1024, "4K", false, 4096, 4096},
+		{4096, 4096, "1K", false, 1024, 1024},
+		{1024, 1024, "2K", false, 2048, 2048},
+		{1536, 1024, "2K", false, 2048, 1365},
+		{1024, 1536, "2K", true, 1360, 2048},
+		{2048, 1360, "4K", true, 4096, 2736},
+		{1920, 1080, "2K", true, 2048, 1152},
+		{1080, 1920, "2K", false, 1152, 2048},
+		{1800, 720, "2K", false, 2048, 819},
+	} {
+		d := newDraft(companion.Params{Width: tc.w, Height: tc.h, Count: 2})
+		applyResolutionTier(&d, tc.tier, tc.api)
+		if got := d.params(); got.Width != tc.wantW || got.Height != tc.wantH || got.Count != 2 || d.AutoPixels {
+			t.Errorf("%d×%d at %s (API %t) = %+v, want %d×%d", tc.w, tc.h, tc.tier, tc.api, got, tc.wantW, tc.wantH)
+		}
 	}
 }

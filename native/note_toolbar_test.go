@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,110 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
+
+func TestNoteToolbarLayout(t *testing.T) {
+	f := newCanvasNoteEditFixture(t, "正文")
+	edit := attachTestNoteWindow(t, f).edit
+	commands := f.a.noteToolCommands(edit, nil)
+	for _, tc := range []struct {
+		name    string
+		width   float32
+		padding float32
+		count   int
+		total   float32
+	}{
+		{"trigger only", 30, 0, 0, 30},
+		{"narrow desktop", 224, 0, 6, 215},
+		{"highlight pair cannot split", 305, 0, 8, 275},
+		{"highlight pair fits", 325, 0, 10, 325},
+		{"all fit at boundary", 390, 0, 13, 390},
+		{"wide desktop", 459, 0, 13, 390},
+		{"canvas padding", 224, 4, 6, 223},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			visible, overflow, width := layoutNoteToolbar(commands, tc.width, tc.padding)
+			if len(visible) != tc.count || len(overflow) != len(commands)-tc.count || width != tc.total {
+				t.Fatalf("layout got %d visible, %d overflow, %.0f pt", len(visible), len(overflow), width)
+			}
+			sameLabel := func(a, b noteTool) bool { return a.label == b.label }
+			if !slices.EqualFunc(visible, commands[:tc.count], sameLabel) ||
+				!slices.EqualFunc(overflow, commands[tc.count:], sameLabel) || len(overflow) == 0 && overflow != nil {
+				t.Fatal("layout changed command order")
+			}
+		})
+	}
+	withAppearance := f.a.noteToolCommands(edit, func(string) {})
+	_, _, width := layoutNoteToolbar(withAppearance, 500, noteToolChromePad)
+	if width != 433 {
+		t.Fatalf("canvas toolbar with appearance is %.0f pt, want 433", width)
+	}
+}
+
+func TestNoteToolbarPopoverTriggerClosesOnSecondPress(t *testing.T) {
+	for _, tc := range []struct {
+		name, trigger, choice, subpanel, subchoice string
+		width                                      float32
+	}{
+		{name: "block", trigger: "label:块类型", choice: "label:标题 1", width: 475},
+		{name: "highlight", trigger: "label:选择文字底色", choice: "label:清除底色", width: 475},
+		{name: "overflow", trigger: "label:更多编辑工具", choice: "label:删除线",
+			subpanel: "label:选择文字底色", subchoice: "label:清除底色", width: 240},
+		{name: "appearance select", trigger: noteColorSelector, choice: "label:跟随默认", width: 240},
+		{name: "appearance overlay", trigger: "label:便签颜色", choice: "label:跟随默认", width: 475},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newCanvasNoteEditFixture(t, "正文")
+			w := attachTestNoteWindow(t, f)
+			view := func(c *ui.Context) { f.a.noteWindowView(c, w) }
+			if tc.name == "appearance overlay" {
+				f.a.openWorkspace(allNotes)
+				view = f.a.view
+				tc.width = 1000
+			}
+			app := desktopFixture(t, view, tc.width, 300, true)
+			app.Press(tc.trigger)
+			app.WaitFor(tc.choice, time.Second)
+			app.Press(tc.trigger)
+			app.WaitForGone(tc.choice, time.Second)
+			app.Press(tc.trigger)
+			app.WaitFor(tc.choice, time.Second)
+			if tc.subpanel != "" {
+				app.Press(tc.subpanel)
+				app.WaitFor(tc.subchoice, time.Second)
+				app.WaitForGone(tc.choice, time.Second)
+			}
+			app.Press(tc.trigger)
+			app.WaitForGone(tc.choice, time.Second)
+			if tc.subchoice != "" {
+				app.WaitForGone(tc.subchoice, time.Second)
+				if !app.Find(noteBodySelector).Focused {
+					t.Fatal("closing the overflow subpanel did not return focus to the editor")
+				}
+			}
+		})
+	}
+}
+
+func TestNoteToolbarHighlightTogglesSelection(t *testing.T) {
+	f := newCanvasNoteEditFixture(t, "待高亮正文")
+	w := attachTestNoteWindow(t, f)
+	app := desktopFixture(t, func(c *ui.Context) { f.a.noteWindowView(c, w) }, 475, 300, true)
+	app.Focus(noteBodySelector)
+	app.Post(w.edit.input.SelectAll)
+	app.Settle()
+	for _, want := range []bool{true, false} {
+		app.Press("label:文字底色")
+		app.Post(func() {
+			_, _, _, highlight, _ := w.edit.input.Format()
+			doc := notedoc.Parse(w.edit.input.Markdown())
+			hasMark := doc.Blocks[0].Runs[0].Highlight != notedoc.NoHighlight
+			if hasMark != want || (highlight == f.a.lastNoteHighlight()) != want {
+				t.Errorf("highlighted = %v, markdown = %q, want highlighted = %v", highlight, w.edit.input.Markdown(), want)
+			}
+		})
+		app.Settle()
+	}
+}
 
 func g5PNG(t testing.TB, w, h int) []byte {
 	t.Helper()

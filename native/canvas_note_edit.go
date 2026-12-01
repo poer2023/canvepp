@@ -753,16 +753,8 @@ func (a *desktop) canvasNoteEditor(c *ui.Context) {
 	viewportW, viewportH := float32(a.canvasW), float32(a.canvasH)
 	ui.Box(c.Key(edit)).Absolute().Fill().PassThrough().Children(func() {
 		a.NoteEditor(c.Key("body"), edit, area.W, area.H, style).Absolute().Left(x).Top(y)
-		bar := a.NoteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) }, noteToolSurface{})
+		bar, w := a.noteToolbar(c, edit, viewportW-16, func(color string) { a.setEditingCanvasNoteColor(edit, color) }, noteToolSurface{})
 		// Use the same above, then below positioning as nodeToolbar.
-		count := 14
-		if _, selected := edit.input.SelectedImage(); selected {
-			count += 2
-		}
-		w := noteToolbarWidth(count)
-		if w+16 > viewportW {
-			w = noteToolbarWidth(1)
-		}
 		at := canvasNoteToolsRect(area, canvasNotePadding*z, w, viewportW, viewportH)
 		bar.Absolute().Left(at.X).Top(at.Y)
 		a.NoteEditorOverlays(c, edit, viewportW, viewportH, area)
@@ -781,7 +773,17 @@ func canvasNoteToolsRect(body ui.Rect, padding, width, viewportW, viewportH floa
 func (a *desktop) setEditingCanvasNoteColor(edit *noteEditSession, color string) {
 	if edit.placing && !edit.tools.provisional {
 		edit.node.NoteColor = color
-	} else {
+		a.rememberNoteWindowColor(color)
+		return
+	}
+	a.afterNoteSessionCommit(edit, func(err error) {
+		if err != nil {
+			a.noteToolError(edit, "便签颜色未保存", err)
+			return
+		}
+		if !a.noteSessionLive(edit) || edit.ending {
+			return
+		}
 		content := edit.note.Content()
 		content.Color = color
 		old, next, err := a.store.changeNote(edit.note.ID, content, edit.note.Revision, nil, nil)
@@ -791,11 +793,14 @@ func (a *desktop) setEditingCanvasNoteColor(edit *noteEditSession, color string)
 		}
 		edit.note = next
 		edit.node.NoteColor = next.Color
-		if old != next && !edit.placing {
-			edit.canvas.recordNoteDelta(NoteDelta{old.ID, edit.node.ID, old.Content(), next.Content()}, nil)
+		if old != next {
+			if !edit.placing {
+				edit.canvas.recordNoteDelta(NoteDelta{old.ID, edit.node.ID, old.Content(), next.Content()}, nil)
+			}
+			a.refreshGlobalNote(next.ID)
 		}
-	}
-	a.rememberNoteWindowColor(color)
+		a.rememberNoteWindowColor(color)
+	})
 }
 
 func (a *desktop) toggleCanvasNoteTask(n Node, point Point) bool {

@@ -309,7 +309,7 @@ func (a *desktop) noteLibraryDetail(c *ui.Context, item NoteListEntry) {
 			fittingLabel(c, item.DisplayName(), 16, 500).TextColor(t.Text).Grow(1)
 		}
 		if item.DeletedAt == "" {
-			a.noteLibraryActiveTools(c, item)
+			a.noteLibraryActiveTools(c, item, edit)
 		} else {
 			a.noteLibraryTrashTools(c, item)
 		}
@@ -324,28 +324,16 @@ func (a *desktop) noteLibrarySwatch(c *ui.Context, color string, size float32) {
 	ui.Box(c).Size(size, size).Shrink(0).Radius(size/2).Background(ui.Hex(fill)).Border(1, c.Theme().TextMuted)
 }
 
-func (a *desktop) noteLibraryEditorToolbar(c *ui.Context, item NoteListEntry, edit *noteEditSession, surface noteToolSurface) {
+func (a *desktop) noteLibraryEditorToolbar(c *ui.Context, edit *noteEditSession, surface noteToolSurface) {
 	l := &a.notesLibrary
 	row := ui.Row(c.Key("note-edit-tools")).Absolute().Top(canvasNotePadding).
 		Left(canvasNotePadding).Right(canvasNotePadding).Height(noteToolHeight).AlignItems(ui.Center)
 	l.toolsWidth = row.Bounds().W
 	row.Children(func() {
-		if edit != nil && !l.switching && l.toolsWidth > 0 {
-			a.NoteToolbar(c, edit, l.toolsWidth, func(color string) { a.changeLibraryNoteColor(item.ID, color) }, surface)
+		if edit == nil || l.switching || l.toolsWidth <= 0 {
 			return
 		}
-		button := ui.ButtonBase(c.Key("note-color")).Label("便签颜色").Size(30, 30).Center().Radius(5)
-		disable(button, edit == nil || l.switching)
-		noteToolFeedback(button, surface, false)
-		commandHint(c, button, "便签颜色").
-			Draw(func(p *ui.Painter, r ui.Rect) { paintNoteSwatch(p, r, surface.Background, surface, false) }).
-			Menu(func(m *ui.Menu) {
-				for i, swatch := range noteColors {
-					if m.Item(canvasNoteColorLabels[i]).Radio(item.Color == swatch.Name).Chosen() {
-						a.changeLibraryNoteColor(item.ID, swatch.Name)
-					}
-				}
-			})
+		a.NoteToolbar(c, edit, l.toolsWidth, nil, surface)
 	})
 	c.InvalidateAfterLayout(func() bool { return row.Bounds().W != l.toolsWidth })
 }
@@ -371,7 +359,7 @@ func (a *desktop) noteLibraryBody(c *ui.Context, item NoteListEntry, edit *noteE
 		}
 		area := ui.Rect{X: pad, Y: pad, W: size.W - 2*pad, H: size.H - 2*pad}
 		if item.DeletedAt == "" {
-			a.noteLibraryEditorToolbar(c, item, edit, noteToolSurface{Background: background, Ink: style.Colors.Text})
+			a.noteLibraryEditorToolbar(c, edit, noteToolSurface{Background: background, Ink: style.Colors.Text})
 			const toolSpace = noteToolHeight + 4
 			area.Y += toolSpace
 			area.H = max(1, area.H-toolSpace)

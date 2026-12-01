@@ -32,15 +32,48 @@ func (a *desktop) insertLibraryNote(content NoteContent) {
 	}
 }
 
-func (a *desktop) noteLibraryActiveTools(c *ui.Context, item NoteListEntry) {
+func (a *desktop) noteLibraryActiveTools(c *ui.Context, item NoteListEntry, edit *noteEditSession) {
+	l := &a.notesLibrary
+	t := c.Theme()
+	const colorLabel = "便签颜色"
+	surface := noteToolSurface{Background: t.Surface, Ink: t.Text, chrome: true}
+	colorBtn := ui.ButtonBase(c.Key("note-appearance:"+item.ID)).Label(colorLabel).Size(30, 30).Center().Radius(6)
+	unavailable := edit == nil || l.switching
+	// A new selection or a remounted library starts with the picker closed.
+	if unavailable || !colorBtn.Mounted() {
+		l.colorOpen = false
+	}
+	disable(colorBtn, unavailable)
+	noteToolFeedback(colorBtn, surface, l.colorOpen)
+	fill, _ := notePalette(item.Color, t.Dark)
+	commandHint(c, colorBtn, colorLabel).Expanded(l.colorOpen).
+		Draw(func(p *ui.Painter, r ui.Rect) { paintNoteSwatch(p, r, ui.Hex(fill), surface, false) }).
+		OnClick(func() { l.colorOpen = !l.colorOpen })
+	if !unavailable {
+		ui.PopoverWithCancel(c, colorBtn, &l.colorOpen, func() { colorBtn.Focus() }, func(panel ui.Element) {
+			panel.Label(colorLabel + "菜单")
+			a.noteEditorAppearance(c, panel, surface, edit, func(choice noteAppearanceChoice) {
+				l.colorOpen = false
+				a.useNoteEditor(edit, func() {
+					if choice.skin {
+						a.setNoteSessionSkin(edit, choice.id)
+					} else {
+						a.changeLibraryNoteColor(edit, choice.id)
+					}
+					edit.input.Focus()
+				})
+			})
+		})
+	}
 	icon, label := "note-pin", "钉到桌面"
 	if item.Pinned {
 		icon, label = "note-unpin", "取消钉到桌面"
 	}
-	disable(choiceIcon(c, icon, label, item.Pinned, func() { a.toggleLibraryNotePin(item.ID) }), a.notesLibrary.switching)
+	disable(choiceIcon(c, icon, label, item.Pinned, func() { a.toggleLibraryNotePin(item.ID) }), l.switching)
+	disable(iconButton(c, "trash", "移入回收站", func() { a.trashLibraryNote(item) }), l.switching)
 	disable(iconButton(c, "more", "便签操作", nil).Menu(func(m *ui.Menu) {
 		a.noteLibraryMenu(c, m, item)
-	}), a.notesLibrary.switching)
+	}), l.switching)
 }
 
 func (a *desktop) noteLibraryMenu(c *ui.Context, m *ui.Menu, item NoteListEntry) {
@@ -90,16 +123,15 @@ func (a *desktop) noteLibraryMenu(c *ui.Context, m *ui.Menu, item NoteListEntry)
 	}
 }
 
-func (a *desktop) changeLibraryNoteColor(id, color string) {
-	edit := a.notes.library
-	if edit == nil || edit.note.ID != id {
+func (a *desktop) changeLibraryNoteColor(edit *noteEditSession, color string) {
+	if a.notes.library != edit {
 		return
 	}
 	a.CommitGlobalNoteEdit(func(err error) {
 		if err == nil && a.notes.library == edit && !edit.ending && edit.note.Color != color {
 			content := edit.note.Content()
 			content.Color = color
-			_, err = a.UpdateGlobalNote(id, edit.note.Revision, content)
+			_, err = a.UpdateGlobalNote(edit.note.ID, edit.note.Revision, content)
 			if err == nil {
 				a.rememberNoteWindowColor(color)
 			}

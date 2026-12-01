@@ -43,6 +43,15 @@ type boardSession struct {
 	focusing    bool
 }
 
+type listFilter uint8
+
+const (
+	filterAll listFilter = iota
+	filterCurrent
+	filterRunning
+	filterDone
+)
+
 type phone struct {
 	cx      *core.Scope
 	secrets core.Secrets
@@ -63,22 +72,32 @@ type phone struct {
 	boards     map[string]*boardSession
 	thumbs     thumbnailCache
 
-	ready       *core.Signal[bool]
-	paired      *core.Signal[bool]
-	setup       *core.Signal[bool]
-	setupBusy   *core.Signal[bool]
-	setupError  *core.Signal[string]
-	invite      *core.Signal[string]
-	address     *core.Signal[string]
-	connection  *core.Signal[connectionState]
-	storeError  *core.Signal[string]
-	projects    *core.Signal[[]companion.Project]
-	active      *core.Signal[string]
-	composing   *core.Signal[bool]
-	showTasks   *core.Signal[bool]
-	speech      *core.Signal[string]
-	commands    *core.Signal[uint64]
-	commandNote map[string]string
+	ready          *core.Signal[bool]
+	paired         *core.Signal[bool]
+	setup          *core.Signal[bool]
+	setupBusy      *core.Signal[bool]
+	setupError     *core.Signal[string]
+	invite         *core.Signal[string]
+	address        *core.Signal[string]
+	connection     *core.Signal[connectionState]
+	storeError     *core.Signal[string]
+	projects       *core.Signal[[]companion.Project]
+	active         *core.Signal[string]
+	composerOpen   *core.Signal[bool]
+	showTasks      *core.Signal[bool]
+	dirFilter      *core.Signal[listFilter]
+	taskFilter     *core.Signal[listFilter]
+	canvasMenuOpen *core.Signal[bool]
+	customPxOpen   *core.Signal[bool]
+	manualPairOpen *core.Signal[bool]
+	speech         *core.Signal[string]
+	recording      *core.Signal[bool]
+	transcript     *core.Signal[string]
+	voiceAppend    *core.Signal[bool]
+	holdingNode    *core.Signal[string]
+	inspectNode    *core.Signal[string]
+	commands       *core.Signal[uint64]
+	commandNote    map[string]string
 }
 
 func newPhone(cx *core.Scope, path string) *phone {
@@ -94,8 +113,12 @@ func newPhone(cx *core.Scope, path string) *phone {
 		setupError: core.NewSignal(cx, ""), invite: core.NewSignal(cx, ""), address: core.NewSignal(cx, ""),
 		connection: core.NewSignal(cx, connecting), storeError: core.NewSignal(cx, ""),
 		projects: core.NewSignalFunc(cx, []companion.Project(nil), slices.Equal),
-		active:   core.NewSignal(cx, ""), composing: core.NewSignal(cx, false), showTasks: core.NewSignal(cx, false),
-		speech: core.NewSignal(cx, ""), commands: core.NewSignal(cx, uint64(0)),
+		active:   core.NewSignal(cx, ""), composerOpen: core.NewSignal(cx, false), showTasks: core.NewSignal(cx, false),
+		dirFilter: core.NewSignal(cx, filterAll), taskFilter: core.NewSignal(cx, filterAll),
+		canvasMenuOpen: core.NewSignal(cx, false), customPxOpen: core.NewSignal(cx, false), manualPairOpen: core.NewSignal(cx, false),
+		speech: core.NewSignal(cx, ""), recording: core.NewSignal(cx, false),
+		transcript: core.NewSignal(cx, ""), voiceAppend: core.NewSignal(cx, false), holdingNode: core.NewSignal(cx, ""), inspectNode: core.NewSignal(cx, ""),
+		commands:    core.NewSignal(cx, uint64(0)),
 		commandNote: make(map[string]string),
 	}
 	a.thumbs.init(cx)
@@ -146,6 +169,9 @@ func runPhone(cx *core.Scope) core.Node {
 }
 
 func (a *phone) suspend() {
+	if s := a.boards[a.active.GetUntracked()]; s != nil {
+		a.cancelImageHold(&s.gesture)
+	}
 	a.closeLink()
 	if a.capture != nil {
 		a.preserveSpeech(a.capture, "录音已暂停，文字已保留。")
@@ -160,13 +186,17 @@ func (a *phone) hostFor(saved companion.Credentials) {
 	if a.host != host {
 		a.closeLink()
 		a.cx.DismissKeyboard()
+		a.dirFilter.Set(filterAll)
 		a.host = host
 		a.boards = make(map[string]*boardSession)
 		a.thumbs.clear()
 		a.commandNote = make(map[string]string)
 		a.active.Set("")
-		a.composing.Set(false)
+		a.inspectNode.Set("")
+		a.holdingNode.Set("")
+		a.closeComposer()
 		a.showTasks.Set(false)
+		a.taskFilter.Set(filterAll)
 	}
 	a.creds = saved
 	a.pairing = identity(saved.Token)
@@ -211,13 +241,26 @@ func (a *phone) openBoard(id string) {
 		return
 	}
 	a.active.Set(id)
+	a.inspectNode.Set("")
 	a.desktopMic = ""
-	a.composing.Set(false)
+	a.closeComposer()
 	a.showTasks.Set(false)
+	a.taskFilter.Set(filterAll)
 	if a.link != nil && a.link.client != nil {
 		a.refreshBoard(a.link, id)
 	}
 	a.scheduleThumbnails()
+}
+
+func (a *phone) closeComposer() {
+	a.composerOpen.Set(false)
+	a.customPxOpen.Set(false)
+	a.canvasMenuOpen.Set(false)
+}
+
+func (a *phone) openComposer() {
+	a.canvasMenuOpen.Set(false)
+	a.composerOpen.Set(true)
 }
 
 func (a *phone) backToProjects() {
@@ -225,11 +268,16 @@ func (a *phone) backToProjects() {
 		a.finishSpeech()
 		return
 	}
+	if s := a.boards[a.active.GetUntracked()]; s != nil {
+		a.cancelImageHold(&s.gesture)
+	}
 	a.cx.DismissKeyboard()
 	a.desktopMic = ""
 	a.active.Set("")
-	a.composing.Set(false)
+	a.inspectNode.Set("")
+	a.closeComposer()
 	a.showTasks.Set(false)
+	a.taskFilter.Set(filterAll)
 }
 
 func (a *phone) setDraft(s *boardSession, next draft) {
@@ -283,6 +331,7 @@ func (a *phone) loadPairing() {
 }
 
 func (a *phone) useInvite(text string) {
+	a.manualPairOpen.Set(true)
 	a.invite.Set(strings.TrimSpace(text))
 	a.setupError.Set("")
 	a.setup.Set(true)
@@ -330,6 +379,7 @@ func (a *phone) pair() {
 			a.invite.Set("")
 			a.address.Set("")
 			a.hostFor(saved)
+			a.manualPairOpen.Set(false)
 			a.setup.Set(false)
 			if a.foreground {
 				a.connect()
@@ -391,10 +441,45 @@ func (a *phone) saveAddress() {
 			}
 			a.creds = saved
 			a.address.Set("")
+			a.manualPairOpen.Set(false)
 			a.setup.Set(false)
 			if a.foreground {
 				a.connect()
 			}
 		})
 	}()
+}
+
+func (a *phone) forgetDesktop() {
+	a.cx.ShowAlert(core.AlertConfig{
+		Title: "移除此电脑？", Message: "再次连接时需要重新配对。手机上的草稿和回执会保留。",
+		Actions:    []core.AlertAction{{Label: "取消", Role: core.AlertCancel}, {Label: "移除", Role: core.AlertDestructive}},
+		Cancelable: true,
+	}, func(index int) {
+		if index != 1 || a.setupBusy.GetUntracked() {
+			return
+		}
+		if err := a.secrets.Delete(credentialsAccount); err != nil {
+			a.setupError.Set("无法从钥匙串移除配对。请解锁手机后重试。")
+			return
+		}
+		a.cx.DismissKeyboard()
+		a.closeLink()
+		a.creds, a.pairing, a.host = companion.Credentials{}, "", nil
+		a.boards = make(map[string]*boardSession)
+		a.thumbs.clear()
+		a.dirFilter.Set(filterAll)
+		a.manualPairOpen.Set(false)
+		a.paired.Set(false)
+		a.connection.Set(offline)
+		a.projects.Set(nil)
+		a.active.Set("")
+		a.inspectNode.Set("")
+		a.closeComposer()
+		a.showTasks.Set(false)
+		a.taskFilter.Set(filterAll)
+		a.invite.Set("")
+		a.address.Set("")
+		a.setupError.Set("")
+	})
 }
