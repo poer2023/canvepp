@@ -55,16 +55,17 @@ type selectionTarget struct {
 }
 
 type draft struct {
-	Prompt  string           `json:"prompt,omitempty"`
-	Width   string           `json:"width"`
-	Height  string           `json:"height"`
-	Count   string           `json:"count"`
-	Quality string           `json:"quality,omitempty"`
-	Target  *selectionTarget `json:"target,omitempty"`
+	Prompt     string           `json:"prompt,omitempty"`
+	Width      string           `json:"width"`
+	Height     string           `json:"height"`
+	Count      string           `json:"count"`
+	Quality    string           `json:"quality,omitempty"`
+	Target     *selectionTarget `json:"target,omitempty"`
+	AutoPixels bool             `json:"autoPixels,omitempty"`
 }
 
 func newDraft(defaults companion.Params) draft {
-	return draft{}.withParams(defaults)
+	return draft{AutoPixels: true}.withParams(defaults)
 }
 
 func (d draft) withParams(p companion.Params) draft {

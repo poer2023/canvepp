@@ -35,4 +35,14 @@ func TestParseSpokenRequest(t *testing.T) {
 			t.Errorf("invalid %q changed draft: %+v (%v)", s, got, err)
 		}
 	}
+	explicit, err := Parse("一比一", before, true)
+	if err != nil || !explicit.ExplicitSize || explicit.Params != before.Params {
+		t.Fatalf("speaking the current ratio should keep it for later edits: %+v (%v)", explicit, err)
+	}
+	for _, d := range []Draft{before, explicit} {
+		next, err := Parse("背景换成雾蓝色", d, true)
+		if err != nil || next.ExplicitSize != d.ExplicitSize {
+			t.Fatalf("a prompt edit changed the size preference: %+v (%v)", next, err)
+		}
+	}
 }

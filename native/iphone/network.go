@@ -269,9 +269,7 @@ func (a *phone) refreshBoard(l *liveLink, id string) {
 					}
 					s.selection.Set(refs)
 				}
-				if _, exists := a.host.Drafts[id]; !exists {
-					s.draft.Set(newDraft(board.Defaults))
-				}
+				a.syncDraftDefaults(s)
 				if inspected := s.inspection.GetUntracked(); inspected != "" {
 					if _, exists := findNode(&board, inspected); !exists {
 						s.inspection.Set("")
@@ -296,6 +294,45 @@ func (a *phone) refreshBoard(l *liveLink, id string) {
 	}()
 }
 
+func (a *phone) syncDraftDefaults(s *boardSession) {
+	board := s.board.GetUntracked()
+	if board == nil || a.capture != nil && a.capture.board == s {
+		return
+	}
+	d, saved := a.host.Drafts[s.id]
+	if saved && (!d.AutoPixels || d.Target != nil) {
+		return
+	}
+	params := targetDefaults(board, s.selectedTarget())
+	if !saved {
+		s.draft.Set(newDraft(params))
+		return
+	}
+	d.Width, d.Height = numberText(params.Width), numberText(params.Height)
+	a.setDraft(s, d)
+}
+
+func targetDefaults(board *companion.Board, target selectionTarget) companion.Params {
+	params := board.Defaults
+	if !slices.Equal(target.References, board.Selection.References) {
+		params.Width, params.Height = 1024, 1024
+	}
+	id, version := target.NodeID, ""
+	if len(target.References) == 1 {
+		ref := target.References[0]
+		if id == "" || id == ref.NodeID {
+			id, version = ref.NodeID, ref.AssetVersionID
+		}
+	}
+	if id != "" {
+		n, ok := findNode(board, id)
+		if ok && n.AssetVersionID == version && n.TargetWidth > 0 && n.TargetHeight > 0 {
+			params.Width, params.Height = n.TargetWidth, n.TargetHeight
+		}
+	}
+	return params
+}
+
 func (a *phone) chooseNode(s *boardSession, id string) {
 	var refs []companion.Reference
 	if id != "" {
@@ -305,6 +342,7 @@ func (a *phone) chooseNode(s *boardSession, id string) {
 		}
 		if n.AssetVersionID == "" {
 			s.inspection.Set(id)
+			a.syncDraftDefaults(s)
 			return
 		}
 		ref := companion.Reference{NodeID: id, AssetVersionID: n.AssetVersionID}
@@ -326,6 +364,7 @@ func (a *phone) chooseNode(s *boardSession, id string) {
 	s.inspection.Set("")
 	s.message.Set("")
 	s.selection.Set(refs)
+	a.syncDraftDefaults(s)
 	a.scheduleThumbnails()
 	if l := a.link; l != nil && l.client != nil {
 		s.selectEpoch++

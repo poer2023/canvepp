@@ -63,7 +63,7 @@ func (a *desktop) applyRecord(r imageRecord) {
 	// Each click starts a new draft using the currently selected image(s).
 	// It never resubmits a historical request or changes its original references.
 	a.imageDrawer, a.creationEditing, a.creationRecordID, a.reusePending = "creation", true, "", nil
-	a.updateDraft()
+	a.saveDraft(r.Params.Size != "")
 }
 
 func sourceLabel(mode string) string {

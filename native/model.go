@@ -29,6 +29,7 @@ type Params struct {
 type Config struct {
 	Text            string `json:"text,omitempty"`
 	Params          Params `json:"params"`
+	PixelMode       string `json:"pixelMode,omitempty"` // "auto" follows inputs, "manual" keeps the saved target.
 	Note            string `json:"note,omitempty"`
 	CreationStarted bool   `json:"creationStarted,omitempty"`
 }

@@ -54,13 +54,24 @@ func (s *boardSession) draftTarget() selectionTarget {
 	return s.selectedTarget()
 }
 
+func (s *boardSession) draftForTarget(target selectionTarget) draft {
+	d := s.draft.GetUntracked()
+	if old := d.Target; d.AutoPixels && old != nil && (old.NodeID != target.NodeID || !slices.Equal(old.References, target.References)) {
+		if board := s.board.GetUntracked(); board != nil {
+			p := targetDefaults(board, target)
+			d.Width, d.Height = numberText(p.Width), numberText(p.Height)
+		}
+	}
+	return d
+}
+
 func (a *phone) replaceReferences(s *boardSession) {
 	if a.capture != nil {
 		return
 	}
 	target := s.selectedTarget()
 	target.References = slices.Clone(target.References)
-	d := s.draft.GetUntracked()
+	d := s.draftForTarget(target)
 	d.Target = &target
 	s.message.Set("")
 	a.setDraft(s, d)
@@ -86,9 +97,9 @@ func (a *phone) startCapture(s *boardSession, target selectionTarget) {
 		return
 	}
 	a.cx.DismissKeyboard()
-	d := s.draft.GetUntracked()
+	d := s.draftForTarget(target)
 	target.References = slices.Clone(target.References)
-	c := &speechCapture{board: s, base: voicecmd.Draft{Prompt: d.Prompt, Params: d.params()}, target: target, allowQuality: board.QualitySelectable}
+	c := &speechCapture{board: s, base: voicecmd.Draft{Prompt: d.Prompt, Params: d.params(), ExplicitSize: !d.AutoPixels}, target: target, allowQuality: board.QualitySelectable}
 	a.capture = c
 	a.speech.Set("正在录音")
 	s.message.Set("")
@@ -128,7 +139,7 @@ func (a *phone) speechText(c *speechCapture, text string, final bool) {
 	c.last, c.parsed = text, err == nil
 	if err == nil {
 		d := c.board.draft.GetUntracked().withParams(result.Params)
-		d.Prompt, d.Target = result.Prompt, &c.target
+		d.Prompt, d.Target, d.AutoPixels = result.Prompt, &c.target, !result.ExplicitSize
 		a.setDraft(c.board, d)
 		a.scheduleThumbnails()
 	}

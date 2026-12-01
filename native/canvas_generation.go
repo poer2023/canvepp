@@ -229,6 +229,7 @@ func (a *desktop) planGeneration(req generationRequest) (generationPlan, error) 
 	if !newResults {
 		for _, before := range slots[:min(count, len(slots))] {
 			after := before
+			after.Config.PixelMode = a.pixelMode(e, &before)
 			after.Config.Text, after.Config.Params = prompt, params
 			after.Config.Params.N = count
 			after.Config.CreationStarted = false
@@ -250,7 +251,7 @@ func (a *desktop) planGeneration(req generationRequest) (generationPlan, error) 
 		for i := range count {
 			n := newNode(e.Project.ID, Point{origin.X + float64(i%2)*300, origin.Y + float64(i/2)*340})
 			n.Name = fmt.Sprintf("生成结果 %d", i+1)
-			n.Config = Config{Text: prompt, Params: params}
+			n.Config = Config{Text: prompt, Params: params, PixelMode: pixelsAuto}
 			edit.Nodes = append(edit.Nodes, nodeDelta{After: &n})
 			ids = append(ids, n.ID)
 			for _, src := range references {

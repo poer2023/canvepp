@@ -9,6 +9,70 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+func TestInspectorInheritsInputPixels(t *testing.T) {
+	a := drawerFixture()
+	e := a.editor
+	src := e.Assets["a"]
+	src.Width, src.Height = 1536, 1024
+	e.Assets[src.ID] = src
+	e.selectNodes(false, "1")
+	app := desktopFixture(t, a.view, 1000, 680, true)
+	change := func(edit func()) {
+		app.Post(func() {
+			edit()
+			a.notePreviewRedraw()
+		})
+		app.Settle()
+	}
+	check := func(width, height string) {
+		t.Helper()
+		if w, h := app.Find("label:宽度像素").Text, app.Find("label:高度像素").Text; w != width || h != height {
+			t.Fatalf("pixel fields = %s × %s, want %s × %s", w, h, width, height)
+		}
+	}
+	check("1536", "1024")
+	app.Find("label:选择比例 · 3:2")
+	app.Screenshot("linked-node-pixels")
+	if board := a.companionBoard(e); board.Defaults.Width != 1536 || board.Defaults.Height != 1024 {
+		t.Fatalf("phone default differs from desktop: %+v", board.Defaults)
+	}
+	change(func() {
+		version := src
+		version.ID, version.Width, version.Height = "portrait", 900, 1600
+		e.Assets[version.ID] = version
+		parent := *e.Node("0")
+		parent.Asset = version.ID
+		e.Edit(parent)
+	})
+	check("900", "1600")
+	change(e.Undo)
+	check("1536", "1024")
+	app.Type("label:编辑提示词", "保留瓶身")
+	edge := e.Project.Graph.Edges[0]
+	change(func() { e.Do(command{Label: "断开连线", RemovedEdges: []Edge{edge}}) })
+	check("1024", "1024")
+	change(e.Undo)
+	check("1536", "1024")
+	var runs []NativeRun
+	change(func() { runs = a.prepareCanvasGeneration() })
+	if len(runs) != 1 || runs[0].Params.Size != "1536x1024" {
+		t.Fatalf("generation did not use the displayed size: %+v", runs)
+	}
+	change(func() { e.selectNodes(false, "1") })
+	app.Press("label:选择比例 · 3:2")
+	app.Press("label:1:1")
+	app.Clear("label:宽度像素")
+	app.Type("label:宽度像素", "1024")
+	check("1024", "1024")
+	change(func() { e.selectNodes(false, "0") })
+	check("1024", "1024")
+	change(func() { e.selectNodes(false, "1") })
+	check("1024", "1024")
+	if board := a.companionBoard(e); board.Defaults.Width != 1024 || e.Node("1").Config.PixelMode != pixelsManual {
+		t.Fatal("a saved manual size was replaced by the incoming image")
+	}
+}
+
 func TestInspectorRatioPopoverDoesNotCoverItsTitleWithAHint(t *testing.T) {
 	a := drawerFixture()
 	n := a.editor.Node("1")

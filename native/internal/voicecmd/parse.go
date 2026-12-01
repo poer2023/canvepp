@@ -13,9 +13,10 @@ import (
 )
 
 type Draft struct {
-	Prompt string
-	Params companion.Params
-	Action string
+	Prompt       string
+	Params       companion.Params
+	Action       string
+	ExplicitSize bool
 }
 
 const number = "[0-9零〇一二两三四五六七八九十百千万]+"
@@ -67,6 +68,7 @@ func Parse(text string, previous Draft, allowQuality bool) (Draft, error) {
 	if in.action != "" {
 		result.Action = in.action
 	}
+	result.ExplicitSize = previous.ExplicitSize || in.width != 0 || in.height != 0 || in.ratioW != 0
 	p := &result.Params
 	if p.Width == 0 {
 		p.Width = 1024

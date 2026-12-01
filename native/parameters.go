@@ -9,6 +9,72 @@ import (
 )
 
 const (
+	pixelsAuto   = "auto"
+	pixelsManual = "manual"
+)
+
+func storedPixels(size string) (int, int) {
+	x, y, _ := strings.Cut(size, "x")
+	w, ew := strconv.Atoi(x)
+	h, eh := strconv.Atoi(y)
+	if ew == nil && eh == nil && w > 0 && h > 0 {
+		return w, h
+	}
+	return 1024, 1024
+}
+
+func (a *desktop) pixelMode(e *Editor, n *Node) string {
+	switch n.Config.PixelMode {
+	case pixelsAuto, pixelsManual:
+		return n.Config.PixelMode
+	}
+	// Older canvases have no mode. Preserve a saved custom size; a completed
+	// generation also stored its request size here, before it had a new draft.
+	size := n.Config.Params.Size
+	if size == "" || size == defaults().Size {
+		return pixelsAuto
+	}
+	if asset, ok := e.Assets[n.Asset]; ok && !n.Config.CreationStarted {
+		r, found := a.sourceRecord(asset)
+		if found && r.Params.Size == size && r.Prompt == n.Config.Text {
+			return pixelsAuto
+		}
+	}
+	return pixelsManual
+}
+
+// Each target uses the first incoming image edge in saved reference order.
+func (e *Editor) firstImageInputs() map[string]*Node {
+	inputs := make(map[string]*Node)
+	for _, edge := range e.Project.Graph.Edges {
+		if edge.Source == edge.Target || inputs[edge.Target] != nil {
+			continue
+		}
+		if src := e.Node(edge.Source); src != nil && src.isImage() {
+			inputs[edge.Target] = src
+		}
+	}
+	return inputs
+}
+
+func (a *desktop) targetPixels(e *Editor, n *Node, inputs map[string]*Node) (int, int) {
+	node := n
+	// A saved graph may contain a cycle of empty nodes. In that case keep the
+	// selected node's own fallback, just as if it had no usable source.
+	for range len(e.Project.Graph.Nodes) {
+		src := inputs[node.ID]
+		if src == nil || a.pixelMode(e, node) == pixelsManual {
+			return storedPixels(node.Config.Params.Size)
+		}
+		if asset := e.Assets[src.Asset]; asset.Width > 0 && asset.Height > 0 {
+			return asset.Width, asset.Height
+		}
+		node = src
+	}
+	return storedPixels(n.Config.Params.Size)
+}
+
+const (
 	creationParameterHeight    = 37
 	creationStackedPixelHeight = 57
 	creationRatioColumns       = 4
@@ -235,7 +301,7 @@ func (a *desktop) creationRatioChoice(c *ui.Context, index int, choices []ui.Han
 		if index >= 0 {
 			a.setPixelDimension(true, a.width)
 		}
-		a.updateDraft()
+		a.saveDraft(index >= 0)
 	})
 }
 
@@ -287,7 +353,7 @@ func (a *desktop) pixelField(c *ui.Context, width bool) {
 		if input.Changed() {
 			if v, err := strconv.Atoi(strings.TrimSpace(state.Text)); err == nil && v >= 64 && v <= 8192 {
 				a.setPixelDimension(width, float64(v))
-				a.updateDraft()
+				a.saveDraft(true)
 			}
 			state.Value = *value
 		}

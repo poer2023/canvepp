@@ -90,8 +90,8 @@ func TestPhoneWorkspace(t *testing.T) {
 		board := &companion.Board{
 			Project: project,
 			Nodes: []companion.Node{
-				{ID: "a", Kind: "image", Name: "产品图", AssetVersionID: "version-a", Width: 140, Height: 100},
-				{ID: "b", Kind: "image", Name: "色彩参考", AssetVersionID: "version-b", X: 160, Y: 80, Width: 110, Height: 110},
+				{ID: "a", Kind: "image", Name: "产品图", AssetVersionID: "version-a", Width: 140, Height: 100, TargetWidth: 1024, TargetHeight: 1024},
+				{ID: "b", Kind: "image", Name: "色彩参考", AssetVersionID: "version-b", X: 160, Y: 80, Width: 110, Height: 110, TargetWidth: 1536, TargetHeight: 1024},
 				{ID: "note", Kind: "note", Name: "布光", Text: "让侧光保持柔和", X: 15, Y: 155, Width: 125, Height: 95},
 			},
 			Edges:    []companion.Edge{{Source: "a", Target: "b"}},
@@ -119,6 +119,10 @@ func TestPhoneWorkspace(t *testing.T) {
 		n := app.Find("id:node-" + id).Node.Bounds
 		p := core.Point{X: n.Origin.X + n.Size.Width/2, Y: n.Origin.Y + n.Size.Height/2}
 		app.Touch("id:canvas-touch-area", p).Lift()
+	}
+	tapImage("b")
+	if d := session.draft.GetUntracked(); d.Width != "1536" || d.Height != "1024" {
+		t.Fatalf("locally selected node used stale defaults: %+v", d)
 	}
 	tapImage("a")
 	app.Press("id:canvas-multi")
@@ -156,6 +160,38 @@ func TestPhoneWorkspace(t *testing.T) {
 		t.Fatal("the workspace did not respond to dark mode")
 	}
 	app.Screenshot("iphone-companion-workspace-dark")
+
+	app.Post(func() {
+		session.multi.Set(false)
+		appState.chooseNode(session, "b")
+	})
+	app.Settle()
+	if got := app.Find("id:draft-width").Text; got != "1536" || app.Find("id:draft-prompt").Text != "保留瓶身" {
+		t.Fatalf("prompt-only draft did not inherit selected pixels: width %q", got)
+	}
+	app.Post(func() {
+		appState.replaceReferences(session)
+		appState.chooseNode(session, "a")
+	})
+	app.Settle()
+	if got := app.Find("id:draft-width").Text; got != "1536" {
+		t.Fatalf("changing selection modified the frozen target: width %q", got)
+	}
+	app.Post(func() { appState.replaceReferences(session) })
+	app.Settle()
+	if got := app.Find("id:draft-width").Text; got != "1024" {
+		t.Fatalf("retargeted draft did not take the new default: width %q", got)
+	}
+	app.Clear("id:draft-width")
+	app.Type("id:draft-width", "960")
+	app.Post(func() {
+		appState.chooseNode(session, "b")
+		appState.replaceReferences(session)
+	})
+	app.Settle()
+	if got := app.Find("id:draft-width").Text; got != "960" {
+		t.Fatalf("selection replaced an explicitly entered width: %q", got)
+	}
 }
 
 func TestFinalSpeechKeepsFrozenVersions(t *testing.T) {

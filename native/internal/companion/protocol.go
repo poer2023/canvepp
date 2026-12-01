@@ -31,6 +31,8 @@ type Node struct {
 	Name           string  `json:"name"`
 	Text           string  `json:"text,omitempty"`
 	AssetVersionID string  `json:"assetVersionId,omitempty"`
+	TargetWidth    int     `json:"targetWidth,omitempty"` // Output pixels; Width and Height describe the canvas card.
+	TargetHeight   int     `json:"targetHeight,omitempty"`
 	X              float64 `json:"x"`
 	Y              float64 `json:"y"`
 	Width          float64 `json:"width"`

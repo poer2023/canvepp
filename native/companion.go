@@ -177,13 +177,11 @@ func (a *desktop) companionBoard(e *Editor) companion.Board {
 	if s.QualitySelectable {
 		s.Defaults.Quality = "high"
 	}
+	selected := ""
 	if len(s.Selection.References) == 1 {
-		n := e.Node(s.Selection.References[0].NodeID)
+		selected = s.Selection.References[0].NodeID
+		n := e.Node(selected)
 		params := n.Config.Params
-		var w, h int
-		if _, err := fmt.Sscanf(params.Size, "%dx%d", &w, &h); err == nil && validCompanionSize(a.funding.Image, w, h) {
-			s.Defaults.Width, s.Defaults.Height = w, h
-		}
 		if params.N >= 1 && params.N <= 4 {
 			s.Defaults.Count = params.N
 		}
@@ -191,6 +189,7 @@ func (a *desktop) companionBoard(e *Editor) companion.Board {
 			s.Defaults.Quality = params.Quality
 		}
 	}
+	inputs := e.firstImageInputs()
 	visible := make(map[string]bool, len(p.Graph.Nodes))
 	for _, n := range e.canvasGraphSnapshot().Nodes {
 		if !e.visible(n) {
@@ -204,6 +203,15 @@ func (a *desktop) companionBoard(e *Editor) companion.Board {
 			item.Name, item.Text = resolved.Name, resolved.Config.Text
 		} else {
 			item.Kind = imageNodeKind
+			w, h := a.targetPixels(e, &n, inputs)
+			// Standalone nodes keep the phone's existing channel-specific defaults.
+			if inputs[n.ID] == nil && !validCompanionSize(a.funding.Image, w, h) {
+				w, h = 1024, 1024
+			}
+			item.TargetWidth, item.TargetHeight = w, h
+			if n.ID == selected || len(e.Selection) == 1 && e.Selection[n.ID] && inputs[n.ID] != nil {
+				s.Defaults.Width, s.Defaults.Height = w, h
+			}
 			if asset, ok := e.Assets[n.Asset]; ok && asset.ProjectID == p.ID {
 				item.AssetVersionID = asset.ID
 			}

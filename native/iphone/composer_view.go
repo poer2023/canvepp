@@ -198,8 +198,8 @@ func (a *phone) draftEditor(cx *core.Scope, s *boardSession) core.Node {
 				core.Scroll{Horizontal: true, HideIndicator: true, Style: core.Style{Height: core.Pt(44)},
 					Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5}, Children: aspect}}},
 				core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: []core.Node{
-					number("宽度 px", "draft-width", func(d draft) string { return d.Width }, func(d *draft, v string) { d.Width = v }),
-					number("高度 px", "draft-height", func(d draft) string { return d.Height }, func(d *draft, v string) { d.Height = v }),
+					number("宽度 px", "draft-width", func(d draft) string { return d.Width }, func(d *draft, v string) { d.Width, d.AutoPixels = v, false }),
+					number("高度 px", "draft-height", func(d draft) string { return d.Height }, func(d *draft, v string) { d.Height, d.AutoPixels = v, false }),
 					number("张数", "draft-count", func(d draft) string { return d.Count }, func(d *draft, v string) { d.Count = v }),
 				}},
 				quality,
@@ -209,6 +209,7 @@ func (a *phone) draftEditor(cx *core.Scope, s *boardSession) core.Node {
 }
 
 func applyAspect(d *draft, x, y int, apiSizes bool) {
+	d.AutoPixels = false
 	p := d.params()
 	if apiSizes {
 		// Keep both axes on the API's 16 px grid while retaining an exact ratio.

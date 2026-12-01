@@ -230,6 +230,7 @@ type desktop struct {
 	prompt             string
 	notePromptID       string
 	draftKey           string
+	draftPixelRevision int
 	draftSelectedCount int
 	draftEditor        *Editor
 	draftSelection     []string
@@ -632,6 +633,9 @@ func (a *desktop) syncDraft() {
 		}
 	}
 	if unchanged {
+		if len(a.draftSelection) == 1 && a.draftPixelRevision != a.editor.Project.Revision {
+			a.syncTargetPixels(a.editor.Node(a.draftSelection[0]))
+		}
 		return
 	}
 	a.draftSelection = a.draftSelection[:0]
@@ -655,15 +659,24 @@ func (a *desktop) syncDraft() {
 	if len(a.draftSelection) == 1 {
 		n := a.editor.Node(a.draftSelection[0])
 		a.prompt = n.Config.Text
-		fmt.Sscanf(n.Config.Params.Size, "%fx%f", &a.width, &a.height)
+		a.syncTargetPixels(n)
 		a.count = max(1, min(4, n.Config.Params.N))
-		a.ratio = ratioFor(a.width, a.height)
 		if n.Config.Params.Quality == "low" || n.Config.Params.Quality == "medium" {
 			a.quality = n.Config.Params.Quality
 		}
 	}
 }
-func (a *desktop) updateDraft() {
+func (a *desktop) syncTargetPixels(n *Node) {
+	w, h := a.targetPixels(a.editor, n, a.editor.firstImageInputs())
+	if a.width != float64(w) || a.height != float64(h) {
+		a.width, a.height = float64(w), float64(h)
+		a.ratio = ratioFor(a.width, a.height)
+	}
+	a.draftPixelRevision = a.editor.Project.Revision
+}
+func (a *desktop) updateDraft() { a.saveDraft(false) }
+
+func (a *desktop) saveDraft(sizeEdited bool) {
 	if a.editor == nil {
 		return
 	}
@@ -671,10 +684,21 @@ func (a *desktop) updateDraft() {
 	if len(nodes) != 1 {
 		return
 	}
-	n := nodes[0]
+	before := nodes[0]
+	n := before
+	if sizeEdited {
+		n.Config.PixelMode = pixelsManual
+		n.Config.Params.Size = fmt.Sprintf("%.0fx%.0f", a.width, a.height)
+	}
 	n.Config.Text = a.prompt
-	n.Config.Params = Params{fmt.Sprintf("%.0fx%.0f", a.width, a.height), a.quality, a.count}
+	n.Config.Params.Quality, n.Config.Params.N = a.quality, a.count
 	n.Config.CreationStarted = true
+	if n.Config == before.Config {
+		return
+	}
+	if n.Config.PixelMode == "" {
+		n.Config.PixelMode = a.pixelMode(a.editor, &before)
+	}
 	a.editor.Edit(n)
 }
 func (a *desktop) importFiles(paths []string, at Point) {

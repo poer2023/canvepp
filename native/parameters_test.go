@@ -5,6 +5,36 @@ import (
 	"testing"
 )
 
+func TestInputPixelsUseDirectSourceAndSavedEdgeOrder(t *testing.T) {
+	a := drawerFixture()
+	e := a.editor
+	asset := e.Assets["a"]
+	asset.Width, asset.Height = 1200, 1600
+	e.Assets[asset.ID] = asset
+	check := func(wantW, wantH int) {
+		t.Helper()
+		if w, h := a.targetPixels(e, e.Node("2"), e.firstImageInputs()); w != wantW || h != wantH {
+			t.Fatalf("target pixels = %dx%d, want %dx%d", w, h, wantW, wantH)
+		}
+	}
+	// Node 2 takes the image of its immediate parent, node 1.
+	check(1024, 1024)
+	e.Node("1").Asset = ""
+	check(1200, 1600)
+	e.Node("1").Config.CreationStarted = true // legacy prompt-only draft
+	check(1200, 1600)
+	e.Node("1").Config.Params.Size = "900x600" // a saved pre-mode custom size
+	check(900, 600)
+	e.Project.Graph.Edges = append([]Edge{{Source: "0", Target: "2"}}, e.Project.Graph.Edges...)
+	check(1200, 1600)
+	e.Node("0").Kind = textNodeKind
+	check(900, 600)
+	e.Project.Graph.Edges = []Edge{{Source: "1", Target: "2"}, {Source: "2", Target: "1"}}
+	e.Node("2").Asset = ""
+	e.Node("1").Config.Params = defaults()
+	check(1024, 1024)
+}
+
 func TestLinkedPixelBoundsAndInvalidValues(t *testing.T) {
 	for i, r := range ratios {
 		for _, width := range []bool{true, false} {
