@@ -150,6 +150,7 @@ func testPairing(t *testing.T, size core.Size, name string) {
 	app.WaitFor("id:confirm-pair", timeout)
 	app.Press("id:confirm-pair")
 	app.WaitFor("id:project-"+boardID, timeout)
+	app.WaitForGone("id:directory-connect", timeout)
 	app.Find("id:desktop-microphone")
 	app.Press("id:connection-options")
 	app.Find("id:manual-address")
@@ -165,7 +166,8 @@ func testPairing(t *testing.T, size core.Size, name string) {
 	app.Type("id:draft-prompt", "保留明暗关系，背景换成雾蓝色")
 	app.Find("id:generate")
 	shots("prompt")
-	app.Press("id:edit-draft")
+	app.Press("id:close-draft")
+	app.WaitForGone("id:draft-editor", timeout)
 
 	// The second projects read is triggered by the WebSocket's initial invalidation.
 	app.WaitUntil(timeout, func() bool {
@@ -189,8 +191,6 @@ func testPairing(t *testing.T, size core.Size, name string) {
 	app.WaitForGone("id:reference-"+refID, timeout)
 	app.Press("id:node-" + refID)
 	app.WaitFor("id:reference-"+refID, timeout)
-	app.Press("id:project-back")
-	app.WaitFor(`id:project-`+boardID+` >> text:"桌面当前 · 3 个节点"`, timeout)
 	select {
 	case got := <-fixture.selected:
 		if got.ProjectID != boardID || len(got.References) != 1 || got.References[0] != selection.References[0] {
@@ -199,4 +199,16 @@ func testPairing(t *testing.T, size core.Size, name string) {
 	case <-time.After(timeout):
 		t.Fatal("desktop did not receive the phone selection")
 	}
+	app.Press("id:remove-reference-" + refID)
+	app.WaitForGone("id:reference-"+refID, timeout)
+	select {
+	case got := <-fixture.selected:
+		if got.ProjectID != boardID || len(got.References) != 0 {
+			t.Fatalf("desktop received the wrong deselection: %+v", got)
+		}
+	case <-time.After(timeout):
+		t.Fatal("desktop did not receive the phone deselection")
+	}
+	app.Press("id:project-back")
+	app.WaitFor(`id:project-`+boardID+` >> text:"桌面当前 · 3 个节点"`, timeout)
 }

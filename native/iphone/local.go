@@ -44,6 +44,33 @@ func saveCredentials(secrets core.Secrets, value companion.Credentials) error {
 	return secrets.Set(credentialsAccount, string(data))
 }
 
+func (a *phone) writeCredentials(value companion.Credentials) error {
+	a.credentialMu.Lock()
+	defer a.credentialMu.Unlock()
+	return a.savePairing(value)
+}
+
+func (a *phone) savePairing(value companion.Credentials) error {
+	err := saveCredentials(a.secrets, value)
+	a.diagf("save pairing result=%s", credentialErrorReason(err))
+	return err
+}
+
+func (a *phone) persistAddresses(previous, updated companion.Credentials) {
+	a.credentialMu.Lock()
+	defer a.credentialMu.Unlock()
+	current, err := loadCredentials(a.secrets)
+	if err != nil {
+		a.diagf("read pairing before updating addresses failed err=%s", credentialErrorReason(err))
+		return
+	}
+	// A manual edit, re-pair or removal may have completed during the probe.
+	if current.Token == previous.Token && current.Fingerprint == previous.Fingerprint &&
+		slices.Equal(current.Addresses, previous.Addresses) {
+		_ = a.savePairing(updated)
+	}
+}
+
 func identity(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])
@@ -55,13 +82,12 @@ type selectionTarget struct {
 }
 
 type draft struct {
-	Prompt     string           `json:"prompt,omitempty"`
-	Width      string           `json:"width"`
-	Height     string           `json:"height"`
-	Count      string           `json:"count"`
-	Quality    string           `json:"quality,omitempty"`
-	Target     *selectionTarget `json:"target,omitempty"`
-	AutoPixels bool             `json:"autoPixels,omitempty"`
+	Prompt     string `json:"prompt,omitempty"`
+	Width      string `json:"width"`
+	Height     string `json:"height"`
+	Count      string `json:"count"`
+	Quality    string `json:"quality,omitempty"`
+	AutoPixels bool   `json:"autoPixels,omitempty"`
 }
 
 func newDraft(defaults companion.Params) draft {

@@ -61,6 +61,7 @@ type hostRun struct {
 	listener net.Listener
 	server   *http.Server
 	lock     *os.File
+	ctx      context.Context
 	cancel   context.CancelFunc
 }
 
@@ -70,6 +71,7 @@ type Host struct {
 	backend     Backend
 	certificate tls.Certificate
 	fingerprint string
+	readTimeout time.Duration
 
 	mu      sync.Mutex
 	run     *hostRun
@@ -106,7 +108,8 @@ func NewHost(dir string, b Backend) (*Host, error) {
 	fingerprint := sha256.Sum256(cert.Certificate[0])
 	return &Host{
 		dir: dir, backend: b, certificate: cert, fingerprint: hex.EncodeToString(fingerprint[:]),
-		invites: make(map[[sha256.Size]byte]time.Time), devices: devices, streams: make(map[*eventStream]struct{}),
+		readTimeout: 10 * time.Second,
+		invites:     make(map[[sha256.Size]byte]time.Time), devices: devices, streams: make(map[*eventStream]struct{}),
 	}, nil
 }
 
@@ -141,23 +144,28 @@ func (h *Host) Start(bind string) error {
 		return errors.New("companion bind address must be local or private")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &hostRun{listener: listener, lock: lock, cancel: cancel}
+	run := &hostRun{listener: listener, lock: lock, ctx: ctx, cancel: cancel}
 	run.server = &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.serve(run, w, r) }),
 		TLSConfig: &tls.Config{
 			Certificates: []tls.Certificate{h.certificate}, MinVersion: tls.VersionTLS13, SessionTicketsDisabled: true,
 		},
 		Protocols:         http1(), // WebSocket upgrades use HTTP/1.1 hijacking.
-		BaseContext:       func(net.Listener) context.Context { return ctx },
+		BaseContext:       func(net.Listener) context.Context { return run.ctx },
 		ConnContext:       rememberEventSocket,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
+		ReadTimeout:       h.readTimeout,
 		WriteTimeout:      25 * time.Second,
 		IdleTimeout:       45 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
 	h.devices = devices
 	h.run = run
+	origins, err := advertisedOrigins(listener.Addr().(*net.TCPAddr).AddrPort())
+	diagf("host started bind=%s advertised=%v", listener.Addr(), origins)
+	if err != nil {
+		diagf("advertised addresses unavailable err=%s", ErrorReason(err))
+	}
 	go func() {
 		_ = run.server.ServeTLS(privateListener{listener}, "", "")
 		h.mu.Lock()
@@ -207,6 +215,7 @@ func (h *Host) Invite(addresses []string) (string, error) {
 	}
 	hash, _ := secretHash(code)
 	h.invites[hash] = now.Add(inviteTTL)
+	diagf("invite created addresses=%v", addresses)
 	return link, nil
 }
 
@@ -287,10 +296,12 @@ func (h *Host) stopLocked() error {
 	if errors.Is(listenerErr, net.ErrClosed) {
 		listenerErr = nil
 	}
+	diagf("host stopped")
 	return errors.Join(serverErr, listenerErr, run.lock.Close())
 }
 
 func (h *Host) serve(run *hostRun, w http.ResponseWriter, r *http.Request) {
+	w = &diagnosticResponse{ResponseWriter: w, request: r}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if r.TLS == nil || r.URL.IsAbs() || r.URL.RawPath != "" {
@@ -407,6 +418,8 @@ func (h *Host) servePair(run *hostRun, w http.ResponseWriter, r *http.Request) {
 		writeBackendError(w, err)
 		return
 	}
+	// The device name is supplied by the peer and can contain arbitrary text.
+	diagf("pair accepted remote=%s", r.RemoteAddr)
 	writeJSON(w, http.StatusOK, pairResponse{Token: token})
 }
 
@@ -484,6 +497,9 @@ func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func writeBackendError(w http.ResponseWriter, err error) {
+	if writer, ok := w.(*diagnosticResponse); ok {
+		writer.reason = ErrorReason(err)
+	}
 	var problem *Problem
 	if errors.As(err, &problem) && problem != nil && problem.Status >= 400 && problem.Status <= 599 {
 		writeProblem(w, problem.Status, problem.Message)

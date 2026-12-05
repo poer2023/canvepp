@@ -6,8 +6,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"canvepp/native/internal/companion"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
@@ -47,24 +49,13 @@ func colors(cx *core.Scope) palette {
 
 func floatSurface(cx *core.Scope) core.Style {
 	p := colors(cx)
-	style := core.Style{Background: p.surface, Shadows: sheetShadow(cx)}
-	if p.dark {
-		style.Borders, style.BorderColor = core.All(1), p.rim
-	}
-	return style
+	return core.Style{Background: p.surface, Borders: core.All(1), BorderColor: p.separator}
 }
 
 func dot(color func() core.Color, size core.Points) core.View {
 	return core.View{PointerEvents: core.PointerEventsNone,
 		Style:     core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: size / 2, FlexShrink: 0},
 		StyleFunc: func() core.Style { return core.Style{Background: color()} }}
-}
-
-func sheetShadow(cx *core.Scope) []core.BoxShadow {
-	if colors(cx).dark {
-		return []core.BoxShadow{{Offset: core.Point{Y: 8}, Blur: 26, Color: core.RGBA(0, .42)}}
-	}
-	return []core.BoxShadow{{Offset: core.Point{Y: 8}, Blur: 24, Color: core.RGBA(0x111114, .10)}}
 }
 
 func separator(cx *core.Scope) core.View {
@@ -98,6 +89,7 @@ const (
 	plain actionStyle = iota
 	field
 	primary
+	accentAction
 )
 
 func button(cx *core.Scope, id string, name func() string, glyph func() *core.SVG, visibleText bool, kind actionStyle, disabled, selected func() bool, press func()) core.View {
@@ -106,7 +98,10 @@ func button(cx *core.Scope, id string, name func() string, glyph func() *core.SV
 		if kind == primary && (disabled == nil || !disabled()) {
 			return p.onPrimary
 		}
-		if kind == primary || kind == plain {
+		if kind == accentAction && (disabled == nil || !disabled()) {
+			return p.onAccent
+		}
+		if kind == primary || kind == plain || kind == accentAction {
 			return p.secondary
 		}
 		return p.ink
@@ -131,11 +126,16 @@ func button(cx *core.Scope, id string, name func() string, glyph func() *core.SV
 		StyleFunc: func() core.Style {
 			p := colors(cx)
 			style := core.Style{
+				Transition:   controlTransition(cx),
 				Active:       &core.Style{Background: p.cardHover},
 				Disabled:     &core.Style{Opacity: core.Alpha(0.55)},
 				FocusVisible: &core.Style{OutlineWidth: 1.5, OutlineColor: p.ink},
 			}
 			switch {
+			case kind == accentAction:
+				style.Background = p.accent
+				style.Active = &core.Style{Background: p.accent.Faded(.84).Over(p.pageBg)}
+				style.Disabled = &core.Style{Background: p.cardBg, Opacity: core.Alpha(1)}
 			case kind == primary:
 				style.Background = p.ink
 				style.Active = &core.Style{Background: p.ink.Faded(.84).Over(p.pageBg)}
@@ -157,7 +157,7 @@ func circleButton(cx *core.Scope, id, name string, glyph func() *core.SVG, float
 		base := b.StyleFunc
 		b.StyleFunc = func() core.Style {
 			s, surface := base(), floatSurface(cx)
-			s.Background, s.Borders, s.BorderColor, s.Shadows = surface.Background, surface.Borders, surface.BorderColor, surface.Shadows
+			s.Background, s.Borders, s.BorderColor = surface.Background, surface.Borders, surface.BorderColor
 			return s
 		}
 	}
@@ -171,11 +171,7 @@ func whiteTile(cx *core.Scope, size, radius core.Points, children ...core.Node) 
 			FlexShrink: 0, Overflow: core.Hidden},
 		StyleFunc: func() core.Style {
 			p := colors(cx)
-			shadow := core.RGBA(0x111114, .05)
-			if p.dark {
-				shadow = core.RGBA(0, .28)
-			}
-			return core.Style{Background: p.surface, Shadows: []core.BoxShadow{{Offset: core.Point{Y: 2}, Blur: 7, Color: shadow}}}
+			return core.Style{Background: p.surface}
 		},
 		Children: children,
 	}
@@ -188,11 +184,7 @@ func whiteCircleChevron(cx *core.Scope, glyph func() *core.SVG) core.View {
 			BorderCurve: core.BorderCurveContinuous, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: 0},
 		StyleFunc: func() core.Style {
 			p := colors(cx)
-			shadow := core.RGBA(0x111114, .06)
-			if p.dark {
-				shadow = core.RGBA(0, .25)
-			}
-			return core.Style{Background: p.surface, Shadows: []core.BoxShadow{{Offset: core.Point{Y: 1}, Blur: 4, Color: shadow}}}
+			return core.Style{Background: p.surface}
 		},
 		Children: []core.Node{ui.Icon(glyph, 15, func() core.Color { return colors(cx).ink })},
 	}
@@ -244,6 +236,7 @@ func (a *phone) connectionDot(cx *core.Scope) core.Color {
 
 func (a *phone) interfaceView() core.Node {
 	cx := a.cx
+	var previous string
 	return core.View{
 		Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), PaddingEnv: core.EnvAll(core.EnvSafeArea)},
 		StyleFunc: func() core.Style {
@@ -256,20 +249,27 @@ func (a *phone) interfaceView() core.Node {
 			if a.paired.Get() && !a.setup.Get() && a.active.Get() != "" && !a.showTasks.Get() {
 				background = p.canvasBg
 			}
-			return core.Style{Background: background, PaddingEnv: insets}
+			return transition(cx, 180*time.Millisecond, core.TransitionBackground).Merge(core.Style{Background: background, PaddingEnv: insets})
 		},
 		Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
-			if !a.paired.Get() || a.setup.Get() {
-				return a.setupView(cx)
+			var page core.Node
+			route := "directory"
+			switch id := a.active.GetUntracked(); {
+			case !a.paired.Get() || a.setup.Get():
+				route, page = "setup", a.setupView(cx)
+			case a.active.Get() == "":
+				page = a.projectView(cx)
+			case a.showTasks.Get():
+				route, page = "tasks:"+id, a.taskView(cx, a.session(id))
+			default:
+				route, page = "board:"+id, a.boardView(cx, a.session(id))
 			}
-			if id := a.active.Get(); id != "" {
-				s := a.session(id)
-				if a.showTasks.Get() {
-					return a.taskView(cx, s)
-				}
-				return a.boardView(cx, s)
+			last := previous
+			previous = route
+			if last == route {
+				last = ""
 			}
-			return a.projectView(cx)
+			return routeEntrance(cx, last, route, page)
 		})},
 	}
 }
@@ -300,6 +300,7 @@ func neutralPill(cx *core.Scope, name func() string) core.View {
 
 func (a *phone) setupView(cx *core.Scope) core.Node {
 	closeSetup := func() {
+		a.haptic(core.HapticLight)
 		a.cx.DismissKeyboard()
 		a.setup.Set(false)
 		a.manualPairOpen.Set(false)
@@ -360,6 +361,7 @@ func (a *phone) setupView(cx *core.Scope) core.Node {
 			}
 			return "手动输入局域网地址或配对链接"
 		}, nil, true, plain, a.setupBusy.Get, nil, func() {
+			a.haptic(core.HapticSelection)
 			if manualVisible() {
 				a.cx.DismissKeyboard()
 				a.invite.Set("")
@@ -370,7 +372,7 @@ func (a *phone) setupView(cx *core.Scope) core.Node {
 		})
 		manual.Expandable, manual.Expanded = func() bool { return true }, manualVisible
 		children = append(children, core.View{Style: core.Style{Gap: 10}, Children: []core.Node{
-			core.Show{When: manualVisible, Then: func(cx *core.Scope) core.Node { return a.inviteCard(cx) }},
+			base.Collapsible{Open: manualVisible, Reveal: func() bool { return true }, Content: a.inviteCard(cx)},
 			scan, paste, manual,
 		}})
 		if paired {
@@ -447,7 +449,7 @@ func (a *phone) pairedHostCard(cx *core.Scope, closeSetup func()) core.View {
 		p := colors(cx)
 		return core.Style{Background: p.surface, Active: &core.Style{Background: p.cardHover}}
 	}
-	return card(cx, 22, core.All(16), title(cx, static(host), 18), a.status(cx), reconnect,
+	return card(cx, 22, core.All(16), title(cx, static(host), 18), a.status(cx), caption(cx, a.lastLinkError.Get), reconnect,
 		label(cx, "手动 HTTPS / Tailscale 地址"), addrBox, saveAddr)
 }
 
@@ -465,10 +467,15 @@ func spotlightProject(projects []companion.Project) companion.Project {
 
 func filterTab(cx *core.Scope, id, name string, count func() int, filter *core.Signal[listFilter], value listFilter) core.View {
 	selected := func() bool { return filter.Get() == value }
-	b := button(cx, id, func() string { return fmt.Sprintf("%s %d", name, count()) }, nil, false, plain, nil, selected, func() { filter.Set(value) })
+	b := button(cx, id, func() string { return fmt.Sprintf("%s %d", name, count()) }, nil, false, plain, nil, selected, func() {
+		if !selected() {
+			cx.PlayHaptic(core.HapticSelection)
+			filter.Set(value)
+		}
+	})
 	b.Style.Padding = core.Edges{}
 	b.StyleFunc = func() core.Style {
-		return core.Style{FocusVisible: &core.Style{OutlineWidth: 1.5, OutlineColor: ink(cx)}}
+		return core.Style{Transition: controlTransition(cx), FocusVisible: &core.Style{OutlineWidth: 1.5, OutlineColor: ink(cx)}}
 	}
 	b.Children = []core.Node{
 		text(cx, static(name), 14, core.FontWeightSemibold, 1, func(cx *core.Scope) core.Color {
@@ -487,7 +494,7 @@ func filterTab(cx *core.Scope, id, name string, count func() int, filter *core.S
 }
 
 func (a *phone) projectView(cx *core.Scope) core.Node {
-	openSetup := func() { a.setup.Set(true) }
+	openSetup := func() { a.haptic(core.HapticLight); a.setup.Set(true) }
 	connectionLabel := func() string { return statusName(a.connection.Get()) }
 	connection := button(cx, "connection-options", connectionLabel, nil, false, plain, nil, nil, openSetup)
 	pill := card(cx, 18, core.Symmetric(0, 12), a.statusWithLabel(cx, connectionLabel), ui.Icon(lucide.ChevronDown, 14, func() core.Color { return muted(cx) }))
@@ -518,7 +525,7 @@ func (a *phone) projectView(cx *core.Scope) core.Node {
 		}
 		return style
 	}
-	dock := optionsRow(speak, qr)
+	dock := optionsRow(speak, core.Show{When: func() bool { return a.connection.Get() != online }, Then: func(*core.Scope) core.Node { return qr }})
 	dock.Style.Gap, dock.Style.Padding = 10, core.Edges{Top: 6, Left: 20, Right: 20, Bottom: 12}
 
 	current := func() []companion.Project {
@@ -555,7 +562,7 @@ func (a *phone) projectView(cx *core.Scope) core.Node {
 				Padding: core.All(12), CornerRadius: 24, BorderCurve: core.BorderCurveContinuous},
 			StyleFunc: func() core.Style {
 				p := colors(cx)
-				return core.Style{Background: p.cardBg, Active: &core.Style{Background: p.cardHover},
+				return core.Style{Background: p.cardBg, Transition: controlTransition(cx), Active: &core.Style{Background: p.cardHover},
 					FocusVisible: &core.Style{OutlineWidth: 1.5, OutlineColor: p.ink}}
 			},
 			Children: []core.Node{whiteTile(cx, 64, 17, projectMiniature(cx, func() bool { return item().Current })),
@@ -624,6 +631,7 @@ func (a *phone) boardView(cx *core.Scope, s *boardSession) core.Node {
 		a.desktopMic = ""
 		a.closeComposer()
 		a.taskFilter.Set(filterAll)
+		a.haptic(core.HapticLight)
 		a.showTasks.Set(true)
 	})
 	tasks.Children = append(tasks.Children, core.Dynamic(func(cx *core.Scope) core.Node {
@@ -676,6 +684,7 @@ func (a *phone) boardView(cx *core.Scope, s *boardSession) core.Node {
 		},
 	}
 	menu := circleButton(cx, "canvas-menu", "画布工具菜单", lucide.Ellipsis, true, func() {
+		a.haptic(core.HapticLight)
 		a.canvasMenuOpen.Set(!a.canvasMenuOpen.GetUntracked())
 	})
 	menu.Expanded, menu.Expandable = a.canvasMenuOpen.Get, func() bool { return true }
@@ -700,19 +709,22 @@ func (a *phone) boardView(cx *core.Scope, s *boardSession) core.Node {
 			return ""
 		})},
 	}
+	voice, voiceVisible := a.animatedVoiceSheet(cx, s)
 	return core.View{TestID: "board-page", Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
 		StyleFunc: func() core.Style { return core.Style{Background: colors(cx).canvasBg} }, Children: []core.Node{
 			a.canvasSurface(cx, s), core.Show{When: chromeVisible, Then: func(*core.Scope) core.Node { return chrome }},
-			a.composerView(cx, s),
-			core.Show{When: func() bool { return chromeVisible() && a.canvasMenuOpen.Get() }, Then: func(cx *core.Scope) core.Node {
+			a.canvasDock(cx, s),
+			animatePopover(cx, func() bool { return chromeVisible() && a.canvasMenuOpen.Get() }, func(cx *core.Scope) core.View {
 				return a.canvasTools(cx, s)
-			}},
+			}),
+			a.draftSheet(cx, s, voiceVisible), voice,
 		}}
 }
 
-func (a *phone) canvasTools(cx *core.Scope, s *boardSession) core.Node {
+func (a *phone) canvasTools(cx *core.Scope, s *boardSession) core.View {
 	row := func(id, label string, icon func() *core.SVG, disabled, selected func() bool, action func()) core.View {
 		b := button(cx, id, static(label), icon, true, plain, disabled, selected, func() {
+			a.haptic(core.HapticLight)
 			a.canvasMenuOpen.Set(false)
 			action()
 		})
@@ -727,7 +739,7 @@ func (a *phone) canvasTools(cx *core.Scope, s *boardSession) core.Node {
 		Width: core.Pt(220), Padding: core.All(6), CornerRadius: 22},
 		StyleFunc: func() core.Style { return floatSurface(cx) },
 		Children: []core.Node{
-			row("canvas-multi", "多选参考图", lucide.ListChecks, nil, s.multi.Get, func() { s.multi.Set(!s.multi.GetUntracked()) }),
+			row("canvas-multi", "多选参考图", lucide.ListChecks, nil, s.multi.Get, func() { a.haptic(core.HapticSelection); s.multi.Set(!s.multi.GetUntracked()) }),
 			row("focus-desktop", "在电脑上定位选中节点", lucide.LocateFixed,
 				func() bool { return s.selectedTarget().NodeID == "" || a.connection.Get() != online }, nil,
 				func() { a.focusDesktop(s, s.selectedTarget().NodeID) }),
@@ -742,12 +754,16 @@ func (a *phone) canvasTools(cx *core.Scope, s *boardSession) core.Node {
 		}}
 }
 func (a *phone) inspectionView(cx *core.Scope, s *boardSession) core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
+	var node companion.Node
+	return animatePopover(cx, func() bool {
 		id := a.inspectNode.Get()
-		node, ok := findNode(s.board.Get(), id)
-		if !ok || s.inspection.Get() != id {
-			return nil
+		found, ok := findNode(s.board.Get(), id)
+		if ok && s.inspection.Get() == id {
+			node = found
+			return true
 		}
+		return false
+	}, func(cx *core.Scope) core.View {
 		body := strings.TrimSpace(node.Text)
 		preview := card(cx, 18, core.Symmetric(8, 12),
 			core.View{Style: core.Style{FlexGrow: 1, FlexShrink: 1, MinWidth: core.Pt(0), Gap: 2}, Children: []core.Node{

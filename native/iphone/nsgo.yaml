@@ -1,6 +1,6 @@
 name: Canvepp
 id: app.canvepp.iphone
-version: 0.1.0
+version: 0.1.3
 url_schemes: [canvepp]
 icon:
   png: ../assets/canvepp-icon.png

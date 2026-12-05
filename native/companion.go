@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"log"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"canvepp/native/internal/companion"
 	"canvepp/native/internal/nsdesk"
@@ -27,6 +29,7 @@ type companionBackend struct {
 	post      func(func())
 	dispatch  func([]NativeRun)
 	thumbSlot chan struct{}
+	boardLogs map[string]boardLogCounts // Accessed on the UI thread.
 }
 
 var _ companion.Backend = (*companionBackend)(nil)
@@ -66,9 +69,11 @@ func companionOnUI[T any](ctx context.Context, b *companionBackend, fn func() (T
 	}
 	var zero T
 	if err := ctx.Err(); err != nil {
+		companionLog("request canceled before UI err=%s", companion.ErrorReason(err))
 		return zero, err
 	}
-	if b.ctx.Err() != nil {
+	if err := b.ctx.Err(); err != nil {
+		companionLog("backend unavailable err=%s", companion.ErrorReason(err))
 		return zero, companionUnavailable()
 	}
 	out := make(chan result, 1)
@@ -77,6 +82,7 @@ func companionOnUI[T any](ctx context.Context, b *companionBackend, fn func() (T
 			return
 		}
 		if b.app.closing || b.app.closed {
+			companionLog("backend unavailable closing=%t closed=%t", b.app.closing, b.app.closed)
 			out <- result{err: companionUnavailable()}
 			return
 		}
@@ -87,8 +93,10 @@ func companionOnUI[T any](ctx context.Context, b *companionBackend, fn func() (T
 	case r := <-out:
 		return r.value, r.err
 	case <-b.ctx.Done():
+		companionLog("backend stopped while waiting for UI err=%s", companion.ErrorReason(b.ctx.Err()))
 		return zero, companionUnavailable()
 	case <-ctx.Done():
+		companionLog("request ended while waiting for UI err=%s", companion.ErrorReason(ctx.Err()))
 		return zero, ctx.Err()
 	}
 }
@@ -157,13 +165,33 @@ func (a *desktop) companionEditor(id string) (*Editor, error) {
 	return e, nil
 }
 
+type boardLogCounts struct{ nodes, images, withAsset int }
+
 func (b *companionBackend) Board(ctx context.Context, id string) (companion.Board, error) {
 	return companionOnUI(ctx, b, func() (companion.Board, error) {
 		e, err := b.app.companionEditor(id)
 		if err != nil {
 			return companion.Board{}, err
 		}
-		return b.app.companionBoard(e), nil
+		board := b.app.companionBoard(e)
+		counts := boardLogCounts{nodes: len(board.Nodes)}
+		for _, n := range board.Nodes {
+			if n.Kind == imageNodeKind {
+				counts.images++
+				if n.AssetVersionID != "" {
+					counts.withAsset++
+				}
+			}
+		}
+		if previous, ok := b.boardLogs[id]; !ok || previous != counts {
+			if b.boardLogs == nil {
+				b.boardLogs = make(map[string]boardLogCounts)
+			}
+			b.boardLogs[id] = counts
+			companionLog("board served project=%s nodes=%d images=%d withAsset=%d emptyAsset=%d",
+				companion.DiagnosticID(id), counts.nodes, counts.images, counts.withAsset, counts.images-counts.withAsset)
+		}
+		return board, nil
 	})
 }
 
@@ -212,6 +240,7 @@ func (a *desktop) companionBoard(e *Editor) companion.Board {
 			}
 		} else {
 			item.Kind = imageNodeKind
+			item.SharpCorners = n.Adobe != nil
 			w, h := a.targetPixels(e, &n, inputs)
 			// Standalone nodes keep the phone's existing channel-specific defaults.
 			if inputs[n.ID] == nil && !validCompanionSize(a.funding.Image, w, h) {
@@ -542,10 +571,11 @@ func (b *companionBackend) Receipt(ctx context.Context, id string) (companion.Re
 	})
 }
 
-const companionThumbnailSide = 256
-const companionThumbnailLimit = 512 << 10
+const companionThumbnailSide = 1024
+const companionThumbnailLimit = 2 << 20
 
 func (b *companionBackend) Thumbnail(ctx context.Context, project, id string) ([]byte, string, error) {
+	started := time.Now()
 	asset, err := companionOnUI(ctx, b, func() (Asset, error) {
 		e, err := b.app.companionEditor(project)
 		if err != nil {
@@ -567,67 +597,119 @@ func (b *companionBackend) Thumbnail(ctx context.Context, project, id string) ([
 		return Asset{}, companionProblem(http.StatusNotFound, "这个画布中没有该图片")
 	})
 	if err != nil {
+		logThumbnailFailure(project, id, "lookup", err)
 		return nil, "", err
 	}
 	select {
 	case b.thumbSlot <- struct{}{}:
 		defer func() { <-b.thumbSlot }()
 	case <-b.ctx.Done():
-		return nil, "", companionUnavailable()
+		err = companionUnavailable()
 	case <-ctx.Done():
-		return nil, "", ctx.Err()
+		err = ctx.Err()
 	}
-	data, err := b.app.store.companionThumbnail(asset)
+	if err != nil {
+		logThumbnailFailure(project, id, "lookup", err)
+		return nil, "", err
+	}
+	data, mime, err := b.app.store.companionThumbnail(asset)
 	if err != nil {
 		return nil, "", companionProblem(http.StatusNotFound, "无法读取此图片的缩略图")
 	}
-	return data, "image/png", nil
+	cfg, _, _ := image.DecodeConfig(bytes.NewReader(data))
+	companionLog("thumbnail served project=%s version=%s mime=%s dims=%dx%d bytes=%d dur=%d",
+		companion.DiagnosticID(project), companion.DiagnosticID(asset.ID), mime, cfg.Width, cfg.Height, len(data), time.Since(started).Milliseconds())
+	return data, mime, nil
 }
 
-func (s *Store) companionThumbnail(asset Asset) ([]byte, error) {
+func logThumbnailFailure(project, version, stage string, err error) {
+	companionLog("thumbnail failed project=%s version=%s stage=%s err=%s",
+		companion.DiagnosticID(project), companion.DiagnosticID(version), stage, companion.ErrorReason(err))
+}
+
+func (s *Store) companionThumbnail(asset Asset) ([]byte, string, error) {
+	fail := func(stage string, err error) ([]byte, string, error) {
+		logThumbnailFailure(asset.ProjectID, asset.ID, stage, err)
+		return nil, "", err
+	}
 	path, err := s.AssetPath(asset)
 	if err != nil {
-		return nil, err
+		return fail("open", err)
 	}
 	// Restrict symlinks as well as the filename to the local asset directory.
 	root, err := os.OpenRoot(filepath.Join(s.Dir, "assets"))
 	if err != nil {
-		return nil, err
+		return fail("open", err)
 	}
 	defer root.Close()
 	f, err := root.Open(filepath.Base(path))
 	if err != nil {
-		return nil, err
+		return fail("open", err)
 	}
 	defer f.Close()
 	source, err := readBoundedFile(f, maxStoredImageBytes)
 	if err != nil {
-		return nil, err
+		return fail("read", err)
 	}
 	if digest(source) != asset.SHA {
-		return nil, errors.New("原图校验失败")
+		return fail("sha", errors.New("原图校验失败"))
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(source))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 40_000_000 {
-		return nil, errors.New("原图超过像素限制或已损坏")
+	if err != nil {
+		return fail("decode", err)
+	}
+	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 40_000_000 {
+		return fail("limit", errors.New("原图超过像素限制"))
 	}
 	im, _, err := image.Decode(bytes.NewReader(source))
 	if err != nil {
-		return nil, err
+		return fail("decode", err)
 	}
+
 	w, h := im.Bounds().Dx(), im.Bounds().Dy()
-	if long := max(w, h); long > companionThumbnailSide {
-		rect := image.Rect(0, 0, max(1, w*companionThumbnailSide/long), max(1, h*companionThumbnailSide/long))
-		dst := image.NewRGBA(rect)
-		draw.ApproxBiLinear.Scale(dst, rect, im, im.Bounds(), draw.Src, nil)
-		im = dst
-	}
 	var out bytes.Buffer
-	if err := png.Encode(&out, im); err != nil {
-		return nil, err
+	for _, side := range [...]int{companionThumbnailSide, 768, 512, 384, 256} {
+		scaled := im
+		if long := max(w, h); long > side {
+			rect := image.Rect(0, 0, max(1, w*side/long), max(1, h*side/long))
+			dst := image.NewRGBA(rect)
+			draw.BiLinear.Scale(dst, rect, im, im.Bounds(), draw.Src, nil)
+			scaled = dst
+		}
+		if thumbnailOpaque(scaled) {
+			for _, quality := range [...]int{85, 75, 65} {
+				out.Reset()
+				if err := jpeg.Encode(&out, scaled, &jpeg.Options{Quality: quality}); err != nil {
+					return fail("encode", err)
+				}
+				if out.Len() <= companionThumbnailLimit {
+					return out.Bytes(), "image/jpeg", nil
+				}
+			}
+		} else {
+			out.Reset()
+			if err := png.Encode(&out, scaled); err != nil {
+				return fail("encode", err)
+			}
+			if out.Len() <= companionThumbnailLimit {
+				return out.Bytes(), "image/png", nil
+			}
+		}
 	}
-	if out.Len() > companionThumbnailLimit {
-		return nil, errors.New("缩略图超过大小限制")
+	return fail("limit", errors.New("缩略图超过大小限制"))
+}
+
+func thumbnailOpaque(im image.Image) bool {
+	if opaque, ok := im.(interface{ Opaque() bool }); ok {
+		return opaque.Opaque()
 	}
-	return out.Bytes(), nil
+	bounds := im.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if _, _, _, a := im.At(x, y).RGBA(); a != 0xffff {
+				return false
+			}
+		}
+	}
+	return true
 }

@@ -1,0 +1,37 @@
+--- a/internal/platform/windows/damage.go
++++ b/internal/platform/windows/damage.go
+@@ -396,6 +396,14 @@
+ // pushAreas clips what the pass draws to areas, in pixels, after
+ // clearing them to clear; the clip stays until the pass ends.
+ func (p *painter) pushAreas(areas []rect, clear colorF) {
++	if len(areas) == 0 {
++		p.areas = []rectF{}
++		p.setTransform(identity)
++		r := rectF{}
++		p.dc.call(rtPushAxisAlignedClip, uintptr(unsafe.Pointer(&r)), d2dAntialiasAliased)
++		p.areaClip = 1
++		return
++	}
+ 	k := 1 / p.scale
+ 	p.areas = p.areas[:0]
+ 	for _, a := range areas {
+--- a/internal/platform/windows/paint.go
++++ b/internal/platform/windows/paint.go
+@@ -541,6 +541,17 @@
+ 	// An effect's pictures reach past what a change damages.
+ 	whole := fresh || c != nil || w.swap.composed || len(w.hosts) > 0 || len(w.effects) > 0
+ 	changed, drawn, changedAll, all := w.frameDamage(client, whole)
++	if !all && len(drawn) == 0 {
++		// Both buffers already contain the visible frame.
++		p.release()
++		hr := dc.call(rtEndDraw, 0, 0)
++		dc.call(dcSetTarget, 0)
++		measured()
++		if hr == d2dErrRecreateTarget {
++			w.lost()
++		}
++		return
++	}
+ 	if all {
+ 		p.setTransform(identity)
+ 		dc.call(rtClear, uintptr(unsafe.Pointer(&clear)))

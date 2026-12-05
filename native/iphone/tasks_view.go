@@ -122,6 +122,7 @@ func (a *phone) taskView(cx *core.Scope, s *boardSession) core.Node {
 	}
 	filter := a.taskFilter.Get
 	back := circleButton(cx, "tasks-back", "返回画布", lucide.ChevronLeft, false, func() {
+		a.haptic(core.HapticLight)
 		a.taskFilter.Set(filterAll)
 		a.showTasks.Set(false)
 	})
@@ -262,12 +263,12 @@ func (a *phone) recordRow(cx *core.Scope, s *boardSession, item func() commandRe
 	version := func() string {
 		_ = a.thumbs.changed.Get()
 		for _, run := range runs() {
-			if n, ok := findNode(s.board.Get(), run.NodeID); ok && len(a.thumbs.files[thumbnailKey{s.id, n.AssetVersionID}].source.Data) > 0 {
+			if n, ok := findNode(s.board.Get(), run.NodeID); ok && a.thumbs.files[thumbnailKey{s.id, n.AssetVersionID}].ready() {
 				return n.AssetVersionID
 			}
 		}
 		for _, ref := range item().Command.References {
-			if len(a.thumbs.files[thumbnailKey{s.id, ref.AssetVersionID}].source.Data) > 0 {
+			if a.thumbs.files[thumbnailKey{s.id, ref.AssetVersionID}].ready() {
 				return ref.AssetVersionID
 			}
 		}
@@ -355,4 +356,22 @@ func (a *phone) runRow(cx *core.Scope, s *boardSession, item func() companion.Ru
 			a.locateResult(cx, s, item)),
 		caption(cx, func() string { return item().Error }),
 	)
+}
+
+func (a *phone) recordStatus(record commandRecord) string {
+	switch {
+	case record.Failure != "":
+		return record.Failure
+	case record.Receipt != nil:
+		if record.Receipt.Status == "accepted" {
+			return "电脑已受理"
+		}
+		return commandProblem(&companion.Problem{Message: record.Receipt.Message}, "电脑拒绝了这条指令。")
+	case a.connection.Get() != online:
+		return "正在等电脑上线，指令已保留。"
+	case a.commandNote[record.Command.ID] != "":
+		return a.commandNote[record.Command.ID]
+	default:
+		return "正在确认电脑回执…"
+	}
 }

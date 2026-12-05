@@ -21,6 +21,8 @@ const (
 	maxInviteOrigins = 16
 )
 
+var errFingerprintMismatch = errors.New("companion host certificate fingerprint does not match")
+
 var tailscaleIPv4 = netip.MustParsePrefix("100.64.0.0/10")
 var tailscaleIPv6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
 
@@ -127,7 +129,7 @@ func advertisedOrigins(bound netip.AddrPort) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list companion network interfaces: %w", err)
 	}
-	var addresses []netip.Addr
+	var candidates []advertisedCandidate
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -142,21 +144,19 @@ func advertisedOrigins(bound netip.AddrPort) ([]string, error) {
 				continue
 			}
 			address := prefix.Addr().Unmap()
-			// An IPv6 link-local zone on the host names the wrong interface on the phone.
-			if !privateIP(address) || address.IsLoopback() || (ip.Is4() && address.Is6()) ||
-				(address.Is6() && address.IsLinkLocalUnicast()) || slices.Contains(addresses, address) {
+			if ip.Is4() && address.Is6() {
 				continue
 			}
-			addresses = append(addresses, address)
+			candidates = append(candidates, advertisedCandidate{iface.Name, address})
 		}
 	}
+	addresses := rankAdvertisedAddresses(candidates)
 	if len(addresses) == 0 {
 		addresses = append(addresses, netip.IPv6Loopback())
 		if ip.Is4() {
 			addresses[0] = netip.MustParseAddr("127.0.0.1")
 		}
 	}
-	slices.SortFunc(addresses, netip.Addr.Compare)
 	if len(addresses) > maxInviteOrigins {
 		// Retain a tailnet route when virtual interfaces fill the invitation.
 		i := slices.IndexFunc(addresses, func(ip netip.Addr) bool { return tailscaleIPv4.Contains(ip) || tailscaleIPv6.Contains(ip) })
@@ -173,6 +173,56 @@ func advertisedOrigins(bound netip.AddrPort) ([]string, error) {
 	return origins, nil
 }
 
+type advertisedCandidate struct {
+	ifaceName string
+	addr      netip.Addr
+}
+
+func rankAdvertisedAddresses(candidates []advertisedCandidate) []netip.Addr {
+	ranks := make(map[netip.Addr]int)
+	for _, candidate := range candidates {
+		ip := candidate.addr.Unmap()
+		if !privateIP(ip) || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+			continue
+		}
+		rank := advertisedRank(ip, candidate.ifaceName)
+		if previous, ok := ranks[ip]; !ok || rank < previous {
+			ranks[ip] = rank
+		}
+	}
+	addresses := make([]netip.Addr, 0, len(ranks))
+	for ip := range ranks {
+		addresses = append(addresses, ip)
+	}
+	slices.SortFunc(addresses, func(a, b netip.Addr) int {
+		if order := ranks[a] - ranks[b]; order != 0 {
+			return order
+		}
+		return a.Compare(b)
+	})
+	return addresses
+}
+
+func advertisedRank(ip netip.Addr, iface string) int {
+	switch {
+	case tailscaleIPv4.Contains(ip):
+		return 1
+	case tailscaleIPv6.Contains(ip):
+		return 3
+	case ip.Is6():
+		return 4
+	}
+	iface = strings.ToLower(iface)
+	for _, virtual := range []string{"vethernet", "hyper-v", "wsl", "docker", "podman",
+		"vmware", "vmnet", "virtualbox", "vbox", "virbr", "br-", "bridge", "cni",
+		"flannel", "awdl", "llw", "anpi", "utun"} {
+		if strings.Contains(iface, virtual) {
+			return 2
+		}
+	}
+	return 0
+}
+
 type privateListener struct{ net.Listener }
 
 func (l privateListener) Accept() (net.Conn, error) {
@@ -186,6 +236,7 @@ func (l privateListener) Accept() (net.Conn, error) {
 		if privateIP(local) && privateIP(peer) {
 			return conn, nil
 		}
+		diagf("rejected non-private connection local=%s peer=%s", conn.LocalAddr(), conn.RemoteAddr())
 		_ = conn.Close()
 	}
 }
@@ -238,7 +289,7 @@ func dialPinned(ctx context.Context, address string, fingerprint [sha256.Size]by
 			cert := state.PeerCertificates[0]
 			digest := sha256.Sum256(cert.Raw)
 			if subtle.ConstantTimeCompare(digest[:], fingerprint[:]) != 1 {
-				return errors.New("companion host certificate fingerprint does not match")
+				return errFingerprintMismatch
 			}
 			if now := time.Now(); now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
 				return errors.New("companion host certificate is outside its validity period")

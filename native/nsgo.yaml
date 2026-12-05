@@ -1,6 +1,6 @@
 name: Canvepp Native
 id: app.canvepp.native
-version: 0.6.14
+version: 0.6.16
 url_schemes: [canvepp]
 icon:
   png: assets/canvepp-icon.png

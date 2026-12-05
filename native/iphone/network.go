@@ -10,6 +10,7 @@ import (
 
 	"canvepp/native/internal/companion"
 	"github.com/google/uuid"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type remote interface {
@@ -30,7 +31,7 @@ type liveLink struct {
 	nextCheck     map[string]time.Time
 }
 
-func testLink(ctx context.Context, credentials companion.Credentials) (remote, []companion.Project, error) {
+func testLink(ctx context.Context, credentials companion.Credentials) (*companion.Client, []companion.Project, error) {
 	c, err := companion.NewClient(credentials)
 	if err != nil {
 		return nil, nil, err
@@ -39,24 +40,44 @@ func testLink(ctx context.Context, credentials companion.Credentials) (remote, [
 	return c, projects, err
 }
 
-func findLink(ctx context.Context, saved companion.Credentials) (remote, []companion.Project, []string, error) {
+func (a *phone) findLink(ctx context.Context, saved companion.Credentials) (*companion.Client, []companion.Project, []string, error) {
 	probe, stop := context.WithTimeout(ctx, connectBudget(saved.Addresses))
 	c, projects, err := testLink(probe, saved)
 	stop()
-	if err == nil || lostAccess(err) || ctx.Err() != nil {
-		return c, projects, nil, err
+	if err != nil && !lostAccess(err) && ctx.Err() == nil {
+		probe, stop = context.WithTimeout(ctx, 4*time.Second)
+		addresses, discoverErr := companion.Discover(probe)
+		stop()
+		a.diagf("discover count=%d addresses=%v err=%s", len(addresses),
+			companion.DiagnosticOrigins(addresses), companion.ErrorReason(discoverErr))
+		if len(addresses) != 0 {
+			updated := saved
+			updated.Addresses = mergeAddresses(addresses, saved.Addresses)
+			probe, stop = context.WithTimeout(ctx, connectBudget(updated.Addresses))
+			defer stop()
+			c, projects, err = testLink(probe, updated)
+		}
 	}
-	probe, stop = context.WithTimeout(ctx, 4*time.Second)
-	addresses, _ := companion.Discover(probe)
-	stop()
-	if len(addresses) == 0 {
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	saved.Addresses = mergeAddresses(addresses, saved.Addresses)
-	probe, stop = context.WithTimeout(ctx, connectBudget(saved.Addresses))
-	defer stop()
-	c, projects, err = testLink(probe, saved)
-	return c, projects, saved.Addresses, err
+	if ordered := c.OrderedAddresses(); !slices.Equal(ordered, saved.Addresses) {
+		return c, projects, ordered, nil
+	}
+	return c, projects, nil, nil
+}
+
+func linkError(err error) string {
+	switch {
+	case lostAccess(err):
+		return "电脑已撤销连接，请重新扫码配对。"
+	case companion.Status(err) == 503:
+		return "电脑端连接服务不可用（503），请重启电脑端或重新开启连接。"
+	case companion.IsFingerprintMismatch(err):
+		return "电脑证书不匹配，请重新扫码配对。"
+	default:
+		return "无法连接到电脑，请检查局域网或 Tailscale。"
+	}
 }
 
 func connectBudget(addresses []string) time.Duration {
@@ -97,7 +118,7 @@ func (a *phone) connect() {
 	if !a.foreground || !a.paired.GetUntracked() {
 		return
 	}
-	a.connection.Set(connecting)
+	a.setConnection(connecting)
 	a.beginLink(0)
 }
 
@@ -108,7 +129,8 @@ func (a *phone) beginLink(attempt int) {
 	a.link = l
 	saved := a.creds
 	go func() {
-		c, projects, addresses, err := findLink(l.ctx, saved)
+		a.diagf("connect attempt=%d addresses=%v", attempt+1, companion.DiagnosticOrigins(saved.Addresses))
+		c, projects, addresses, err := a.findLink(l.ctx, saved)
 		a.cx.Post(func() {
 			if a.link != l {
 				return
@@ -118,10 +140,13 @@ func (a *phone) beginLink(attempt int) {
 				return
 			}
 			l.client = c
-			if len(addresses) > 0 {
+			if len(addresses) > 0 && slices.Equal(saved.Addresses, a.creds.Addresses) && saved.Token == a.creds.Token {
 				a.creds.Addresses = addresses
+				go a.persistAddresses(saved, a.creds)
 			}
-			a.connection.Set(online)
+			a.diagf("online projects=%d winner=%s", len(projects), c.OrderedAddresses()[0])
+			a.lastLinkError.Set("")
+			a.setConnection(online)
 			a.setProjects(projects)
 			if id := a.active.GetUntracked(); id != "" {
 				a.refreshBoard(l, id)
@@ -139,12 +164,15 @@ func (a *phone) linkFailed(l *liveLink, err error, attempt int) {
 		return
 	}
 	a.closeLink()
+	a.lastLinkError.Set(linkError(err))
 	if lostAccess(err) {
-		a.connection.Set(revoked)
+		a.diagf("link revoked err=%s", companion.ErrorReason(err))
+		a.setConnection(revoked)
 		return
 	}
-	a.connection.Set(offline)
+	a.setConnection(offline)
 	wait := time.Second * time.Duration(1<<min(attempt, 4))
+	a.diagf("link failed attempt=%d err=%s retry=%s", attempt+1, companion.ErrorReason(err), wait)
 	a.retryStop = a.cx.AfterFunc(wait, func() {
 		a.retryStop = nil
 		if a.foreground && a.link == nil {
@@ -171,6 +199,7 @@ func (a *phone) listen(l *liveLink) {
 			}
 		})
 	})
+	a.diagf("listen ended err=%s", companion.ErrorReason(err))
 	a.cx.Post(func() { a.linkFailed(l, err, 0) })
 }
 
@@ -206,6 +235,9 @@ func (a *phone) refreshProjects(l *liveLink) {
 		ctx, stop := context.WithTimeout(l.ctx, 10*time.Second)
 		defer stop()
 		projects, err := l.client.Projects(ctx)
+		if err != nil {
+			a.diagf("refresh projects failed err=%s", companion.ErrorReason(err))
+		}
 		a.cx.Post(func() {
 			if a.link != l {
 				return
@@ -239,6 +271,9 @@ func (a *phone) refreshBoard(l *liveLink, id string) {
 		ctx, stop := context.WithTimeout(l.ctx, 10*time.Second)
 		defer stop()
 		board, err := l.client.Board(ctx, id)
+		if err != nil {
+			a.diagf("refresh board failed err=%s", companion.ErrorReason(err))
+		}
 		a.cx.Post(func() {
 			if a.link != l {
 				return
@@ -260,6 +295,8 @@ func (a *phone) refreshBoard(l *liveLink, id string) {
 			default:
 				if !reflect.DeepEqual(s.board.GetUntracked(), &board) {
 					s.board.Set(&board)
+					a.diagf("board loaded project=%s nodes=%d withAsset=%d size=%.0fx%.0f zoom=%.3f",
+						companion.DiagnosticID(id), len(board.Nodes), boardAssetCount(&board), s.size.Width, s.size.Height, s.view.GetUntracked().Zoom)
 				}
 				freshSelection := s.selectEpoch == epoch && !s.selectBusy && s.selectQueue == nil
 				if freshSelection {
@@ -267,7 +304,10 @@ func (a *phone) refreshBoard(l *liveLink, id string) {
 					if board.Selection.ProjectID != id {
 						refs = nil
 					}
-					s.selection.Set(refs)
+					if !slices.Equal(s.selection.GetUntracked(), refs) {
+						a.animateLayout()
+						s.selection.Set(refs)
+					}
 				}
 				a.syncDraftDefaults(s)
 				if inspected := s.inspection.GetUntracked(); inspected != "" {
@@ -300,7 +340,7 @@ func (a *phone) syncDraftDefaults(s *boardSession) {
 		return
 	}
 	d, saved := a.host.Drafts[s.id]
-	if saved && (!d.AutoPixels || d.Target != nil) {
+	if saved && !d.AutoPixels {
 		return
 	}
 	params := targetDefaults(board, s.selectedTarget())
@@ -341,6 +381,9 @@ func (a *phone) chooseNode(s *boardSession, id string) {
 			return
 		}
 		if n.AssetVersionID == "" {
+			if s.inspection.GetUntracked() != id {
+				a.haptic(core.HapticSelection)
+			}
 			s.inspection.Set(id)
 			a.syncDraftDefaults(s)
 			return
@@ -352,6 +395,7 @@ func (a *phone) chooseNode(s *boardSession, id string) {
 				refs = slices.Delete(refs, index, index+1)
 			} else {
 				if len(refs) >= 8 {
+					a.haptic(core.HapticWarning)
 					s.message.Set("最多选择 8 张参考图片。")
 					return
 				}
@@ -361,8 +405,16 @@ func (a *phone) chooseNode(s *boardSession, id string) {
 			refs = []companion.Reference{ref}
 		}
 	}
+	if !slices.Equal(s.selection.GetUntracked(), refs) || s.inspection.GetUntracked() != "" {
+		a.haptic(core.HapticSelection)
+	}
+	a.setSelection(s, refs)
+}
+
+func (a *phone) setSelection(s *boardSession, refs []companion.Reference) {
 	s.inspection.Set("")
 	s.message.Set("")
+	a.animateLayout()
 	s.selection.Set(refs)
 	a.syncDraftDefaults(s)
 	a.scheduleThumbnails()
@@ -384,6 +436,9 @@ func (a *phone) publishSelection(l *liveLink, s *boardSession) {
 		ctx, stop := context.WithTimeout(l.ctx, 8*time.Second)
 		defer stop()
 		saved, err := l.client.Select(ctx, selection)
+		if err != nil {
+			a.diagf("publish selection failed err=%s", companion.ErrorReason(err))
+		}
 		a.cx.Post(func() {
 			if a.link != l {
 				return
@@ -398,7 +453,9 @@ func (a *phone) publishSelection(l *liveLink, s *boardSession) {
 				if err != nil {
 					s.message.Set("电脑未确认选区，正在重新读取。")
 				} else if saved.ProjectID == s.id {
+					a.animateLayout()
 					s.selection.Set(saved.References)
+					a.syncDraftDefaults(s)
 				}
 				a.refreshBoard(l, s.id)
 			}
@@ -426,6 +483,9 @@ func (a *phone) focusDesktop(s *boardSession, nodeID string) {
 		ctx, stop := context.WithTimeout(l.ctx, 10*time.Second)
 		defer stop()
 		receipt, err := l.client.Execute(ctx, command)
+		if err != nil {
+			a.diagf("focus desktop failed err=%s", companion.ErrorReason(err))
+		}
 		a.cx.Post(func() {
 			if a.link != l {
 				return
@@ -444,49 +504,60 @@ func (a *phone) focusDesktop(s *boardSession, nodeID string) {
 	}()
 }
 
-func (a *phone) submit(s *boardSession, target selectionTarget) {
+func (a *phone) sendDraft(s *boardSession, target selectionTarget) bool {
+	if !a.submit(s, target) {
+		a.haptic(core.HapticError)
+		return false
+	}
+	a.haptic(core.HapticSuccess)
+	a.closeComposer()
+	return true
+}
+
+func (a *phone) submit(s *boardSession, target selectionTarget) bool {
 	if a.host == nil || a.pendingFor(s.id) {
-		return
+		return false
 	}
 	if a.connection.GetUntracked() != online {
 		s.message.Set("电脑离线，草稿已保留。重新连接后可提交。")
-		return
+		return false
 	}
 	board := s.board.GetUntracked()
 	if board == nil {
 		s.message.Set("请连接电脑并打开画布后再生成。")
-		return
+		return false
 	}
 	d := s.draft.GetUntracked()
 	prompt := strings.TrimSpace(d.Prompt)
 	if prompt == "" || len(prompt) > 32<<10 {
 		s.message.Set("请输入有效的创作提示词。")
-		return
+		return false
 	}
 	params, err := d.commandParams(board.QualitySelectable)
 	if err != nil {
 		s.message.Set(err.Error())
-		return
+		return false
 	}
 	if len(target.References) > 8 {
 		s.message.Set("最多使用 8 张参考图片。")
-		return
+		return false
 	}
 	if hasStaleReference(board, target.References) {
 		s.message.Set("参考图已移除或换版。重新选图后更新参考。")
-		return
+		return false
 	}
 	command := companion.Command{ID: uuid.NewString(), Kind: "generate", ProjectID: s.id, Prompt: prompt, Params: params, References: slices.Clone(target.References)}
 	a.host.Commands = append(a.host.Commands, commandRecord{Command: command, Pairing: a.pairing})
 	if !a.save() {
 		a.host.Commands = a.host.Commands[:len(a.host.Commands)-1]
-		return
+		return false
 	}
 	s.message.Set("")
 	a.commands.Update(func(n uint64) uint64 { return n + 1 })
 	if l := a.link; l != nil && l.client != nil {
 		a.pumpCommands(l)
 	}
+	return true
 }
 
 func (a *phone) pendingFor(project string) bool {

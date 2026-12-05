@@ -93,18 +93,37 @@ func (h *Host) serveEvents(run *hostRun, token [sha256.Size]byte, w http.Respons
 		h.closeStreamLocked(stream)
 		h.mu.Unlock()
 	}()
-	server := websocket.Server{Handler: func(ws *websocket.Conn) { stream.send(ws) }}
+	// A long-lived stream uses its own frame deadlines.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+	upgraded := false
+	server := websocket.Server{Handler: func(ws *websocket.Conn) {
+		upgraded = true
+		start := time.Now()
+		diagf("events connected remote=%s", r.RemoteAddr)
+		reason := stream.send(ws)
+		if run.ctx.Err() != nil {
+			reason = "host_stopped"
+		}
+		diagf("events closed remote=%s dur=%s reason=%s", r.RemoteAddr, time.Since(start).Round(time.Millisecond), reason)
+	}}
 	server.ServeHTTP(w, r)
+	if !upgraded {
+		diagf("events upgrade failed remote=%s", r.RemoteAddr)
+	}
 }
 
-func (s *eventStream) send(ws *websocket.Conn) {
-	peerDone := make(chan struct{})
+func (s *eventStream) send(ws *websocket.Conn) string {
+	_ = ws.SetReadDeadline(time.Time{})
+	_ = ws.SetWriteDeadline(time.Time{})
+	peerDone := make(chan error, 1)
 	go func() {
-		defer close(peerDone)
 		// The stream is read-only. Read handles control frames and returns if the
 		// client disconnects or attempts to send application data.
 		var unexpected [1]byte
-		_, _ = ws.Read(unexpected[:])
+		_, err := ws.Read(unexpected[:])
+		peerDone <- err
 	}()
 	heartbeat := time.NewTicker(eventHeartbeat)
 	defer heartbeat.Stop()
@@ -112,16 +131,19 @@ func (s *eventStream) send(ws *websocket.Conn) {
 		var event Event
 		select {
 		case <-s.done:
-			return
-		case <-peerDone:
-			return
+			return "stream_closed"
+		case err := <-peerDone:
+			if err == nil {
+				return "unexpected_peer_data"
+			}
+			return "read_" + ErrorReason(err)
 		case event = <-s.queue:
 		case <-heartbeat.C:
 			// A blank event is an on-wire keepalive and is not delivered to callers.
 		}
 		_ = ws.SetWriteDeadline(time.Now().Add(eventWriteTimeout))
 		if err := websocket.JSON.Send(ws, event); err != nil {
-			return
+			return "write_" + ErrorReason(err)
 		}
 	}
 }
@@ -146,12 +168,21 @@ func (c *Client) Events(ctx context.Context, fn func(Event)) error {
 			ws, err = c.upgradeEvents(ctx, conn, origin)
 			if err == nil {
 				c.preferred.Store(int32(index))
-				return receiveEvents(ctx, conn, ws, fn)
+				diagf("events client connected host=%s", origin.Host)
+				start := time.Now()
+				err = receiveEvents(ctx, conn, ws, fn, func() {
+					diagf("events heartbeat host=%s dur=%s", origin.Host, time.Since(start).Round(time.Millisecond))
+				})
+				diagf("events disconnected host=%s dur=%s err=%s", origin.Host, time.Since(start).Round(time.Millisecond), ErrorReason(err))
+				return err
 			}
 			_ = conn.NetConn().Close()
+			diagf("events connect host=%s err=%s", origin.Host, ErrorReason(err))
 			if errors.Is(err, websocket.ErrBadStatus) {
 				return fmt.Errorf("companion host refused the event stream: %w", err)
 			}
+		} else {
+			diagf("events connect host=%s err=%s", origin.Host, ErrorReason(err))
 		}
 		failures = append(failures, fmt.Errorf("%s: %w", origin.Host, err))
 	}
@@ -183,7 +214,7 @@ func (c *Client) upgradeEvents(ctx context.Context, conn *tls.Conn, origin url.U
 	return ws, nil
 }
 
-func receiveEvents(ctx context.Context, conn *tls.Conn, ws *websocket.Conn, fn func(Event)) error {
+func receiveEvents(ctx context.Context, conn *tls.Conn, ws *websocket.Conn, fn func(Event), heartbeat func()) error {
 	defer conn.NetConn().Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.NetConn().Close() })
 	defer stop()
@@ -197,8 +228,13 @@ func receiveEvents(ctx context.Context, conn *tls.Conn, ws *websocket.Conn, fn f
 			}
 			return fmt.Errorf("companion event stream disconnected: %w", err)
 		}
-		if event.Type != "" && ctx.Err() == nil {
-			fn(event)
+		if ctx.Err() == nil {
+			if event.Type != "" {
+				fn(event)
+			} else if heartbeat != nil {
+				heartbeat()
+				heartbeat = nil
+			}
 		}
 	}
 	return ctx.Err()

@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
+	"log"
 	"net/http"
+	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,7 +56,7 @@ func newCompanionFixture(t *testing.T, s *Store) (*desktop, *companionBackend, [
 	sticky.Kind, sticky.NoteID, sticky.NoteSize = noteNodeKind, note.ID, Point{X: 290, Y: 180}
 
 	var img bytes.Buffer
-	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 724, 362))); err != nil {
+	if err := png.Encode(&img, image.NewRGBA(image.Rect(0, 0, 1600, 800))); err != nil {
 		t.Fatal(err)
 	}
 	var refs []companion.Reference
@@ -240,6 +245,78 @@ func TestCompanionBoardSelectionAndThumbnail(t *testing.T) {
 	}
 }
 
+func TestCompanionThumbnailFormatCornersAndDiagnostics(t *testing.T) {
+	store := testStore(t)
+	a, b, refs := newCompanionFixture(t, store)
+	e := a.editors["phone"]
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	im := image.NewRGBA(image.Rect(0, 0, 1600, 800))
+	draw.Draw(im, im.Bounds(), image.NewUniform(color.RGBA{R: 96, G: 170, B: 200, A: 255}), image.Point{}, draw.Src)
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, im); err != nil {
+		t.Fatal(err)
+	}
+	n := e.Node(refs[1].NodeID)
+	asset, err := store.ImportImage(encoded.Bytes(), e.Project.ID, n.ID, "private-image.png", "import", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Asset = asset.ID
+	n.Adobe = &adobePlacement{W: 160, H: 80, Group: "private-adobe-group"}
+	e.Assets[asset.ID] = asset
+	for range 2 {
+		board, err := b.Board(t.Context(), e.Project.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if board.Nodes[0].SharpCorners || !board.Nodes[1].SharpCorners {
+			t.Fatal("only the Adobe image should have sharp corners")
+		}
+	}
+	for _, tc := range []struct{ id, mime, format string }{
+		{refs[0].AssetVersionID, "image/png", "png"},
+		{asset.ID, "image/jpeg", "jpeg"},
+	} {
+		data, mime, err := b.Thumbnail(t.Context(), e.Project.ID, tc.id)
+		if err != nil || mime != tc.mime || len(data) > companionThumbnailLimit {
+			t.Fatal(mime, len(data), err)
+		}
+		im, format, err := image.Decode(bytes.NewReader(data))
+		if err != nil || format != tc.format || im.Bounds() != image.Rect(0, 0, 1024, 512) {
+			t.Fatal("thumbnail format or aspect ratio changed", format, err)
+		}
+		if thumbnailOpaque(im) != (format == "jpeg") {
+			t.Fatal("thumbnail alpha changed")
+		}
+	}
+	path, err := store.AssetPath(asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.Thumbnail(t.Context(), e.Project.ID, asset.ID); companion.Status(err) != http.StatusNotFound {
+		t.Fatal("missing asset returned an unexpected status", err)
+	}
+	_, _, _ = b.Thumbnail(t.Context(), e.Project.ID, "../private-image.png")
+	diagnostics := logs.String()
+	if strings.Count(diagnostics, "board served project=phone") != 1 ||
+		!strings.Contains(diagnostics, "mime=image/jpeg dims=1024x512") ||
+		!strings.Contains(diagnostics, "stage=open err=*fs.PathError") {
+		t.Fatal("missing or duplicated thumbnail diagnostics", diagnostics)
+	}
+	for _, private := range []string{asset.ID, asset.SHA, asset.File, path, "private-image.png", "private-adobe-group"} {
+		if private != "" && strings.Contains(diagnostics, private) {
+			t.Fatal("thumbnail diagnostics exposed a private field")
+		}
+	}
+}
+
 func TestCompanionGenerationAtomicReceipt(t *testing.T) {
 	s := testStore(t)
 	a, b, refs := newCompanionFixture(t, s)
@@ -397,6 +474,72 @@ func TestCompanionGenerationValidatesPinnedVersionsAndCapabilities(t *testing.T)
 	}
 	if _, err := b.Receipt(ctx, cmd.ID); companion.Status(err) != http.StatusNotFound {
 		t.Fatal("rejected request created a receipt", err)
+	}
+}
+
+func TestCompanionSurvivesSettingsRerender(t *testing.T) {
+	store := testStore(t)
+	a, _, _ := newCompanionFixture(t, store)
+	parent, stop := context.WithCancel(t.Context())
+	defer stop()
+	var redraw *core.Signal[bool]
+	var backend *companionBackend
+	var renderContext context.Context
+	var cancel context.CancelFunc
+	app := nsgotest.Start(t, func(scope *core.Scope) core.Node {
+		redraw = core.NewSignal(scope, false)
+		return core.Dynamic(func(*core.Scope) core.Node {
+			if redraw.Get() {
+				return core.Text{Content: "Settings closed"}
+			}
+			renderContext = scope.Context()
+			backend, cancel = a.newCompanionBackend(scope, parent)
+			return core.Text{Content: "Settings open"}
+		})
+	})
+	app.Find("text:Settings open")
+	defer cancel()
+	host, err := companion.NewHost(t.TempDir(), backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Start("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+
+	app.Post(func() { redraw.Set(true) })
+	app.WaitFor("text:Settings closed", time.Second)
+	if renderContext.Err() != context.Canceled || backend.ctx.Err() != nil {
+		t.Fatalf("render context = %v, companion context = %v", renderContext.Err(), backend.ctx.Err())
+	}
+	link, err := host.Invite(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pairing, err := companion.Pair(t.Context(), link, "iPhone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := companion.NewClient(pairing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		projects, err := client.Projects(t.Context())
+		if err == nil && len(projects) != 2 {
+			err = fmt.Errorf("project count = %d, want 2", len(projects))
+		}
+		result <- err
+	}()
+	app.WaitUntil(3*time.Second, func() bool { return len(result) > 0 })
+	if err := <-result; err != nil {
+		t.Fatalf("Projects after settings teardown: HTTP %d: %v", companion.Status(err), err)
+	}
+	stop()
+	if backend.ctx.Err() != context.Canceled {
+		t.Fatal("application shutdown did not cancel the companion")
 	}
 }
 

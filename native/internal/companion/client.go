@@ -45,7 +45,12 @@ type Client struct {
 var _ Backend = (*Client)(nil)
 
 // Pair redeems an invite with the pinned host and returns a reusable device credential.
-func Pair(ctx context.Context, invite string, name string) (Credentials, error) {
+func Pair(ctx context.Context, invite string, name string) (_ Credentials, err error) {
+	defer func() {
+		if err != nil {
+			diagf("pair failed err=%s", ErrorReason(err))
+		}
+	}()
 	link := strings.TrimSpace(invite)
 	payload, ok := strings.CutPrefix(link, invitePrefix)
 	if !ok || len(link) > maxInvite {
@@ -66,6 +71,8 @@ func Pair(ctx context.Context, invite string, name string) (Credentials, error) 
 	if err != nil {
 		return Credentials{}, &Problem{Status: http.StatusBadRequest, Message: err.Error()}
 	}
+	diagf("pair start addresses=%v", client.OrderedAddresses())
+	defer client.transport.CloseIdleConnections()
 	result, err := fetchJSON[pairResponse](ctx, client, http.MethodPost, pairPath, nil, pairRequest{Code: info.Code, Name: name})
 	if err != nil {
 		var uncertain *uncertainRequestError
@@ -77,11 +84,23 @@ func Pair(ctx context.Context, invite string, name string) (Credentials, error) 
 	if _, ok := secretHash(result.Token); !ok {
 		return Credentials{}, errors.New("companion host returned an invalid device credential")
 	}
-	credentials := Credentials{Fingerprint: hex.EncodeToString(client.fingerprint[:]), Token: result.Token}
-	for _, origin := range client.addresses {
-		credentials.Addresses = append(credentials.Addresses, origin.String())
+	addresses := client.OrderedAddresses()
+	diagf("pair ok winner=%s", addresses[0])
+	return Credentials{Fingerprint: hex.EncodeToString(client.fingerprint[:]), Token: result.Token, Addresses: addresses}, nil
+}
+
+// OrderedAddresses puts the last responding endpoint first. The remaining
+// endpoints retain their original order and were deduplicated by parseOrigins.
+func (c *Client) OrderedAddresses() []string {
+	preferred := int(c.preferred.Load())
+	addresses := make([]string, 0, len(c.addresses))
+	addresses = append(addresses, c.addresses[preferred].String())
+	for i := range c.addresses {
+		if i != preferred {
+			addresses = append(addresses, c.addresses[i].String())
+		}
 	}
-	return credentials, nil
+	return addresses
 }
 
 func invalidInvite() *Problem {
@@ -239,9 +258,14 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 		resp, err := transport.RoundTrip(req)
 		if err == nil {
 			data, err := readResponse(resp)
+			if err != nil {
+				diagf("http attempt host=%s method=%s path=%s err=%s", endpoint.Host, method, path, ErrorReason(err))
+			}
 			var problem *Problem
 			if err == nil || errors.As(err, &problem) {
-				c.preferred.Store(int32(index))
+				if previous := c.preferred.Swap(int32(index)); err == nil && previous != int32(index) {
+					diagf("http endpoint selected host=%s method=%s path=%s", endpoint.Host, method, path)
+				}
 				return data, resp.Header.Get("Content-Type"), err
 			}
 			if method == http.MethodPost {
@@ -250,6 +274,7 @@ func (c *Client) request(ctx context.Context, method, path string, query url.Val
 			failures = append(failures, fmt.Errorf("%s: %w", endpoint.Host, err))
 			continue
 		}
+		diagf("http attempt host=%s method=%s path=%s err=%s", endpoint.Host, method, path, ErrorReason(err))
 		var connect *connectError
 		if method == http.MethodPost && !errors.As(err, &connect) {
 			// The backend may already have accepted the command or consumed the invite.

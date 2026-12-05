@@ -12,6 +12,7 @@ import (
 	"canvepp/native/internal/companion"
 	"canvepp/native/internal/nsdesk"
 	ui "canvepp/native/internal/nsview"
+	"github.com/nsgo-dev/nsgo/core"
 	"rsc.io/qr"
 )
 
@@ -46,16 +47,15 @@ func (a *desktop) startCompanion() {
 	if !c.enabled || c.host != nil {
 		return
 	}
+	companion.SetLogger(companionLog)
+	companionLog("start requested")
 	scope := nsdesk.ApplicationScope()
 	if scope == nil {
+		companionLog("start failed: application scope unavailable")
 		c.failure = "连接服务无法启动，请重试"
 		return
 	}
-	ctx, cancel := context.WithCancel(scope.Context())
-	backend := &companionBackend{
-		app: a, ctx: ctx, post: scope.Post, thumbSlot: make(chan struct{}, 1),
-		dispatch: func(runs []NativeRun) { a.dispatchQueuedGeneration(runs, nil) },
-	}
+	backend, cancel := a.newCompanionBackend(scope, nsdesk.ApplicationContext())
 	host, err := companion.NewHost(filepath.Join(a.store.Dir, "companion"), backend)
 	if err == nil {
 		err = host.Start(fmt.Sprintf(":%d", companion.DefaultPort))
@@ -65,7 +65,7 @@ func (a *desktop) startCompanion() {
 		if host != nil {
 			_ = host.Close()
 		}
-		log.Printf("启动 iPhone 连接：%v", err)
+		companionLog("start failed err=%s", companion.ErrorReason(err))
 		c.failure = "连接服务无法启动，请重试"
 		return
 	}
@@ -77,12 +77,31 @@ func (a *desktop) startCompanion() {
 	}
 	c.stopDiscovery, err = companion.Advertise(companion.DefaultPort)
 	if err != nil {
-		log.Printf("发布 iPhone 连接发现：%v", err)
+		companionLog("discovery advertisement failed err=%s", companion.ErrorReason(err))
 	}
+	companionLog("start complete")
+}
+
+func companionLog(format string, args ...any) {
+	log.Printf("[companion] "+format, args...)
+}
+
+func (a *desktop) newCompanionBackend(scope *core.Scope, parent context.Context) (*companionBackend, context.CancelFunc) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	return &companionBackend{
+		app: a, ctx: ctx, post: scope.Post, thumbSlot: make(chan struct{}, 2),
+		dispatch: func(runs []NativeRun) { a.dispatchQueuedGeneration(runs, nil) },
+	}, cancel
 }
 
 func (a *desktop) stopCompanion() {
 	c := &a.companion
+	if c.host != nil {
+		companionLog("stop requested")
+	}
 	c.clearInvite()
 	c.confirmRevoke, c.message = "", ""
 	if c.cancel != nil {
@@ -95,7 +114,7 @@ func (a *desktop) stopCompanion() {
 	}
 	if c.host != nil {
 		if err := c.host.Close(); err != nil {
-			log.Printf("关闭 iPhone 连接：%v", err)
+			companionLog("stop failed err=%s", companion.ErrorReason(err))
 		}
 		c.host = nil
 	}
@@ -103,6 +122,7 @@ func (a *desktop) stopCompanion() {
 }
 
 func (a *desktop) setCompanionEnabled(enabled bool) {
+	companionLog("set enabled=%t", enabled)
 	c := &a.companion
 	if _, err := a.store.DB.Exec("INSERT OR REPLACE INTO native_meta VALUES(?,?)", companionEnabledKey, enabled); err != nil {
 		c.failure = "连接设置未保存"

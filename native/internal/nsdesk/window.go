@@ -1,6 +1,7 @@
 package nsdesk
 
 import (
+	"context"
 	"runtime"
 
 	"canvepp/native/internal/nsview"
@@ -10,6 +11,7 @@ import (
 )
 
 var appScope *core.Scope
+var appCtx context.Context
 var workspace *Window
 var credentials core.Secrets
 
@@ -18,6 +20,9 @@ func Run(key string, ready func(), options ...nsgo.Option) {
 	options = append(options, nsgo.InstanceKey(key))
 	nsgo.Run(func(app *core.Scope) {
 		appScope = app
+		var cancelApp context.CancelFunc
+		appCtx, cancelApp = context.WithCancel(context.Background())
+		app.Cleanup(cancelApp)
 		credentials = app.Secrets()
 		desktop.SetShutdownMode(app, desktop.ShutdownOnExplicit)
 		ready()
@@ -271,6 +276,9 @@ func WindowFocus() {
 	}
 }
 func ApplicationScope() *core.Scope { return appScope }
+
+// ApplicationContext survives reactive renders and ends at application shutdown.
+func ApplicationContext() context.Context { return appCtx }
 func OnOpenLink(fn func(string)) {
 	desktop.OnOpenLinks(appScope, func(links []string) {
 		for _, link := range links {

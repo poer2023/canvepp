@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,5 +59,32 @@ func TestRotatingLogRolls(t *testing.T) {
 	}
 	if !strings.Contains(filepath.Join(dir, "logs"), filepath.Dir(dir)) {
 		_ = current
+	}
+}
+
+func TestCompanionLogWithUnavailableStderr(t *testing.T) {
+	dir := t.TempDir()
+	stderr, err := os.CreateTemp(dir, "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stderr.Close(); err != nil {
+		t.Fatal(err)
+	}
+	previousWriter, previousLog := log.Writer(), appLog.Load()
+	installAppLog(dir, stderr)
+	t.Cleanup(func() {
+		log.SetOutput(previousWriter)
+		if installed := appLog.Swap(previousLog); installed != nil && installed != previousLog {
+			installed.Close()
+		}
+	})
+	companionLog("host started")
+	data, err := os.ReadFile(filepath.Join(dir, "logs", "canvepp.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "[companion] host started") {
+		t.Fatal("stderr failure prevented writing to the app log")
 	}
 }

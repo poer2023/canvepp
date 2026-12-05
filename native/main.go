@@ -88,7 +88,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		installAppLog(store.Dir)
+		installAppLog(store.Dir, os.Stderr)
 		nsdesk.ApplicationScope().Cleanup(func() { _ = store.Close() })
 		if err := store.importStartupData(*legacy, *stickyNotes); err != nil {
 			log.Fatal(err)

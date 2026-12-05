@@ -78,3 +78,31 @@ func answerTestDNS(conn net.Conn) {
 		_, _ = conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(data))), data...))
 	}
 }
+
+func TestRankAdvertisedAddresses(t *testing.T) {
+	candidate := func(iface, address string) advertisedCandidate {
+		return advertisedCandidate{iface, netip.MustParseAddr(address)}
+	}
+	addresses := rankAdvertisedAddresses([]advertisedCandidate{
+		candidate("Bluetooth", "169.254.4.30"),
+		candidate("Ethernet", "fe80::22"),
+		candidate("vEthernet (Default Switch)", "192.168.48.1"),
+		candidate("bridge", "192.168.31.22"),
+		candidate("Ethernet", "fd00::1"),
+		candidate("utun3", "fd7a:115c:a1e0::22"),
+		candidate("Ethernet", "192.168.31.22"),
+		candidate("Wi-Fi", "192.168.31.133"),
+		candidate("Tailscale", "100.119.0.22"),
+	})
+	want := []netip.Addr{
+		netip.MustParseAddr("192.168.31.22"), netip.MustParseAddr("192.168.31.133"),
+		netip.MustParseAddr("100.119.0.22"), netip.MustParseAddr("192.168.48.1"),
+		netip.MustParseAddr("fd7a:115c:a1e0::22"), netip.MustParseAddr("fd00::1"),
+	}
+	if !slices.Equal(addresses, want) {
+		t.Fatalf("address order = %v, want %v", addresses, want)
+	}
+	if _, err := parseOrigin("https://169.254.4.30:48371", 0); err != nil {
+		t.Fatalf("a manually entered link-local address must still parse: %v", err)
+	}
+}

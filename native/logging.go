@@ -98,10 +98,11 @@ var appLog atomic.Pointer[rotatingLog]
 
 // installAppLog sends the standard logger and Codex diagnostics to the data
 // directory's logs/ folder while keeping any console output.
-func installAppLog(dir string) {
+func installAppLog(dir string, console io.Writer) {
 	if l, err := openRotatingLog(filepath.Join(dir, "logs")); err == nil {
 		appLog.Store(l)
-		log.SetOutput(io.MultiWriter(os.Stderr, l))
+		// A Windows GUI launch may have no usable stderr handle.
+		log.SetOutput(io.MultiWriter(l, console))
 	}
 }
 

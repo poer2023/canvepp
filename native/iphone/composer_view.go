@@ -5,97 +5,71 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 
 	"canvepp/native/internal/companion"
 	"canvepp/native/internal/voicecmd"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
-func (a *phone) composerView(cx *core.Scope, s *boardSession) core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		if a.recording.Get() {
-			return a.voiceHUD(cx)
+func (a *phone) canvasDock(cx *core.Scope, s *boardSession) core.Node {
+	return core.Show{When: func() bool { return !a.composerOpen.Get() && !a.recording.Get() }, Then: func(cx *core.Scope) core.Node {
+		return core.View{PointerEvents: core.PointerEventsBoxNone,
+			Style: core.Style{Position: core.Absolute, Left: core.Pt(10), Right: core.Pt(10), Bottom: core.Pt(8), Gap: 6},
+			Children: []core.Node{
+				caption(cx, func() string { return a.composerStatus(s) }),
+				core.Show{When: func() bool { return len(a.visibleTarget(s).References) > 0 }, Then: func(cx *core.Scope) core.Node {
+					return a.referenceStrip(cx, s, true, func() selectionTarget { return a.visibleTarget(s) })
+				}},
+				a.readyDock(cx, s),
+			},
 		}
-		if a.composerOpen.Get() {
-			return modalStage(cx, a.draftEditor(cx, s))
-		}
-		paramLabel := func() string {
-			p := s.draft.Get().params()
-			size := resolutionTier(p.Width, p.Height)
-			if size == "" {
-				size = fmt.Sprintf("%d×%d", p.Width, p.Height)
-			}
-			return fmt.Sprintf("%s · %s · %d张", ratioLabel(p.Width, p.Height), size, max(1, p.Count))
-		}
-		params := button(cx, "open-params", paramLabel, nil, false, field, nil, nil, a.openComposer)
-		params.Style.CornerRadius, params.Style.Padding, params.Style.Gap = 22, core.Symmetric(0, 7), 4
-		summary := text(cx, paramLabel, 11, core.FontWeightSemibold, 1, ink)
-		summary.Style.FontVariant = core.FontTabularNums
-		params.Children = []core.Node{summary, ui.Icon(lucide.SlidersHorizontal, 13, func() core.Color { return muted(cx) })}
-		dock := optionsRow(a.referenceStrip(cx, s), insetButton(params, 36, 18, func() core.Style { return floatSurface(cx) }))
-		return core.View{
-			PointerEvents: core.PointerEventsBoxNone,
-			Style:         core.Style{Position: core.Absolute, Left: core.Pt(14), Right: core.Pt(14), Bottom: core.Pt(8), Gap: 6},
-			Children:      []core.Node{caption(cx, func() string { return a.composerStatus(s) }), dock, a.readyDock(cx, s)},
-		}
-	})
-}
-
-func modalStage(cx *core.Scope, children ...core.Node) core.View {
-	return core.View{Style: core.Style{Position: core.Absolute, Top: core.Pt(0), Bottom: core.Pt(0), Left: core.Pt(0), Right: core.Pt(0), JustifyContent: core.JustifyEnd},
-		StyleFunc: func() core.Style {
-			veil := core.RGBA(0xF7F7F5, .50)
-			if colors(cx).dark {
-				veil = core.RGBA(0, .45)
-			}
-			return core.Style{Background: veil, BackdropFilters: []core.Filter{core.Blur(10)}}
-		},
-		OnPress:  func(core.PressEvent) {},
-		Children: children}
+	}}
 }
 
 func draftPromptEmpty(s *boardSession) bool { return strings.TrimSpace(s.draft.Get().Prompt) == "" }
 
 func (a *phone) dockMic(cx *core.Scope, s *boardSession, compact bool) core.View {
-	kind, name := field, "语音补充"
-	if compact {
-		kind, name = primary, "语音输入"
-	}
-	mic := button(cx, "microphone", static(name), lucide.Mic, !compact, kind,
+	mic := button(cx, "microphone", static("语音输入"), lucide.Mic, !compact, primary,
 		func() bool { return s.board.Get() == nil }, nil, func() { a.startCapture(s, s.draftTarget()) })
+	return composerAction(mic, compact, true)
+}
+
+func composerAction(b core.View, compact, wide bool) core.View {
+	b.Style.Height, b.Style.CornerRadius = core.Pt(52), 26
 	if compact {
-		mic.Style.Height, mic.Style.Width, mic.Style.CornerRadius = core.Pt(54), core.Pt(54), 20
+		b.Style.Height, b.Style.Width, b.Style.CornerRadius = core.Pt(44), core.Pt(44), 22
+	} else if wide {
+		b.Style.FlexGrow, b.Style.FlexBasis, b.Style.FlexShrink = 1, core.Pt(0), 1
 	} else {
-		mic = insetButton(mic, 36, 18, func() core.Style { return core.Style{Background: colors(cx).cardBg} })
+		b.Style.MinWidth, b.Style.Padding = core.Pt(96), core.Symmetric(0, 18)
 	}
-	return mic
+	return b
+}
+
+func (a *phone) sendingPending(project string) bool {
+	_ = a.commands.Get()
+	return a.pendingFor(project)
 }
 
 func (a *phone) generateButton(cx *core.Scope, s *boardSession, compact bool) core.View {
-	pending := func() bool {
-		_ = a.commands.Get()
-		return a.pendingFor(s.id)
-	}
+	pending := func() bool { return a.sendingPending(s.id) }
 	label := func() string {
 		if pending() {
 			return "待确认"
 		}
-		return fmt.Sprintf("在电脑上生成 · %d 张", max(1, s.draft.Get().params().Count))
+		return "发送"
 	}
-	icon := lucide.ArrowUp
-	b := button(cx, "generate", label, icon, !compact, primary, func() bool {
+	b := button(cx, "generate", label, lucide.ArrowUp, !compact, accentAction, func() bool {
 		return pending() || s.board.Get() == nil || draftPromptEmpty(s)
 	}, nil, func() {
 		a.cx.DismissKeyboard()
-		a.submit(s, s.draftTarget())
+		a.sendDraft(s, s.draftTarget())
 	})
-	b.Style.Height, b.Style.CornerRadius = core.Pt(52), 26
-	if compact {
-		b.Style.Height, b.Style.Width, b.Style.CornerRadius = core.Pt(44), core.Pt(44), 22
-	}
-	return b
+	return composerAction(b, compact, false)
 }
 
 func (a *phone) readyDock(cx *core.Scope, s *boardSession) core.View {
@@ -120,20 +94,19 @@ func (a *phone) readyDock(cx *core.Scope, s *boardSession) core.View {
 			return ink(cx)
 		})},
 	}
-	prompt := optionsRow(summary, a.generateButton(cx, s, true))
-	prompt.Style.FlexGrow, prompt.Style.FlexBasis, prompt.Style.MinWidth = 1, core.Pt(0), core.Pt(0)
-	prompt.Style.Height, prompt.Style.CornerRadius, prompt.Style.Padding, prompt.Style.Gap = core.Pt(54), 27, core.All(5), 4
-	prompt.StyleFunc = func() core.Style { return floatSurface(cx) }
-	row := optionsRow(prompt, a.dockMic(cx, s, true))
-	row.Style.Gap = 10
-	return row
+	dock := optionsRow(summary, a.dockMic(cx, s, true), a.generateButton(cx, s, true))
+	dock.TestID = "canvas-input-dock"
+	dock.Style.Height, dock.Style.CornerRadius, dock.Style.Padding, dock.Style.Gap = core.Pt(56), 28, core.All(6), 6
+	dock.Style.BorderCurve = core.BorderCurveContinuous
+	dock.StyleFunc = func() core.Style { return floatSurface(cx) }
+	return dock
 }
 
 func (a *phone) pinnedTarget(s *boardSession) *selectionTarget {
 	if a.recording.Get() && a.capture != nil && a.capture.board == s {
 		return &a.capture.target
 	}
-	return s.draft.Get().Target
+	return nil
 }
 
 func (a *phone) visibleTarget(s *boardSession) selectionTarget {
@@ -143,29 +116,46 @@ func (a *phone) visibleTarget(s *boardSession) selectionTarget {
 	return s.selectedTarget()
 }
 
-func (a *phone) referenceStrip(cx *core.Scope, s *boardSession) core.Node {
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		if len(a.visibleTarget(s).References) == 0 {
-			return growing(core.View{})
-		}
-		chips := core.Each(func() []companion.Reference { return a.visibleTarget(s).References },
-			func(r companion.Reference) string { return r.NodeID }, func(cx *core.Scope, item func() companion.Reference, index func() int) core.Node {
-				return a.referenceChip(cx, s, item, index)
-			})
-		return core.Scroll{Horizontal: true, HideIndicator: true,
-			Style:    core.Style{FlexGrow: 1, FlexShrink: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pt(44)},
-			Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter}, Children: []core.Node{chips}}}}
+func (a *phone) referenceStrip(cx *core.Scope, s *boardSession, floating bool, target func() selectionTarget) core.Node {
+	references := func() []companion.Reference { return target().References }
+	chips := core.Each(references, func(r companion.Reference) string { return r.NodeID }, func(cx *core.Scope, item func() companion.Reference, index func() int) core.Node {
+		return a.referenceChip(cx, s, item, index, floating)
 	})
+	strip := core.Scroll{Horizontal: true, HideIndicator: true,
+		Style:    core.Style{FlexShrink: 1, MinWidth: core.Pt(0), Height: core.Pt(44)},
+		Children: []core.Node{core.View{Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter}, Children: []core.Node{chips}}}}
+	if !floating {
+		strip.Style.FlexGrow, strip.Style.FlexBasis = 1, core.Pt(0)
+		return strip
+	}
+	// Give the scroller only the room the chips use, leaving the rest of the row open to canvas gestures.
+	strip.Style.Width = core.Pt(0)
+	strip.StyleFunc = func() core.Style {
+		width := core.Points(0)
+		for _, ref := range references() {
+			width += a.referenceWidth(s, ref) + 107
+		}
+		return core.Style{Width: core.Pt(width)}
+	}
+	return core.View{PointerEvents: core.PointerEventsBoxNone, Style: core.Style{Direction: core.Row}, Children: []core.Node{strip}}
 }
 
-func (a *phone) syncReferenceButton(cx *core.Scope, s *boardSession) core.View {
-	b := button(cx, "replace-references", static("同步电脑"), lucide.RefreshCw, true, plain,
-		func() bool {
-			selected, current := s.selectedTarget(), a.visibleTarget(s)
-			return s.board.Get() == nil || a.pinnedTarget(s) != nil && selected.NodeID == current.NodeID && slices.Equal(selected.References, current.References)
-		}, nil, func() { a.replaceReferences(s) })
-	b.Style.Padding, b.Style.Gap = core.Symmetric(0, 3), 4
-	return b
+func referenceName(s *boardSession, ref companion.Reference) (string, bool) {
+	board := s.board.Get()
+	n, ok := findNode(board, ref.NodeID)
+	switch {
+	case board != nil && (!ok || n.AssetVersionID != ref.AssetVersionID):
+		return "图片版本已改变", true
+	case ok:
+		return nodeTitle(n), false
+	default:
+		return "参考图", false
+	}
+}
+
+func (a *phone) referenceWidth(s *boardSession, ref companion.Reference) core.Points {
+	name, _ := referenceName(s, ref)
+	return min(108, core.Points(a.cx.MeasureText(name, core.Font{Size: 12.5, Weight: core.FontWeightMedium}).Width))
 }
 
 func (a *phone) cachedThumbnail(cx *core.Scope, s *boardSession, version func() string, size core.Points, fallback func() *core.SVG, radius core.Points) core.Node {
@@ -174,7 +164,7 @@ func (a *phone) cachedThumbnail(cx *core.Scope, s *boardSession, version func() 
 		src := a.thumbs.files[thumbnailKey{s.id, version()}].source
 		style := core.Style{Width: core.Pt(size), Height: core.Pt(size), CornerRadius: radius, BorderCurve: core.BorderCurveContinuous, Overflow: core.Hidden,
 			FlexShrink: 0, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
-		if len(src.Data) != 0 {
+		if hasImageSource(src) {
 			return core.Image{Source: src, Style: style, ResizeMode: core.Cover}
 		}
 		return core.View{Style: style, StyleFunc: func() core.Style { return core.Style{Background: colors(cx).cardBg} },
@@ -182,28 +172,20 @@ func (a *phone) cachedThumbnail(cx *core.Scope, s *boardSession, version func() 
 	})
 }
 
-func (a *phone) referenceChip(cx *core.Scope, s *boardSession, item func() companion.Reference, index func() int) core.Node {
-	stale := func() bool {
-		board := s.board.Get()
-		n, ok := findNode(board, item().NodeID)
-		return board != nil && (!ok || n.AssetVersionID != item().AssetVersionID)
-	}
-	name := func() string {
-		if stale() {
-			return "图片版本已改变"
-		}
-		if n, ok := findNode(s.board.Get(), item().NodeID); ok {
-			return nodeTitle(n)
-		}
-		return "参考图"
-	}
+func (a *phone) referenceChip(cx *core.Scope, s *boardSession, item func() companion.Reference, index func() int, floating bool) core.Node {
+	name := func() string { title, _ := referenceName(s, item()); return title }
+	stale := func() bool { _, stale := referenceName(s, item()); return stale }
 	shortLabel := text(cx, name, 12.5, core.FontWeightMedium, 1, func(cx *core.Scope) core.Color {
 		if stale() {
 			return colors(cx).warningText
 		}
 		return ink(cx)
 	})
-	shortLabel.Style.MaxWidth = core.Pt(34)
+	shortLabel.Style.MaxWidth = core.Pt(108)
+	badge := pill(cx, func() string { return referenceLabel(index()) }, func(p palette) core.Color { return p.onAccent }, func(p palette) core.Color { return p.accent })
+	badge.Style.Width, badge.Style.Height, badge.Style.CornerRadius = core.Pt(20), core.Pt(20), 10
+	badge.Style.AlignSelf, badge.Style.AlignItems = core.AlignCenter, core.AlignCenter
+	badge.Style.JustifyContent, badge.Style.Padding = core.JustifyCenter, core.Edges{}
 	locate := core.View{Role: core.RoleButton, Accessible: true, LabelFunc: func() string { return referenceLabel(index()) + " " + name() },
 		Disabled: func() bool { return s.board.Get() == nil || stale() }, OnPress: func(core.PressEvent) { a.focusPhone(s, item().NodeID) },
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Height: core.Pt(44), MinWidth: core.Pt(44),
@@ -212,36 +194,30 @@ func (a *phone) referenceChip(cx *core.Scope, s *boardSession, item func() compa
 			p := colors(cx)
 			return core.Style{Active: &core.Style{Background: p.cardHover}, FocusVisible: &core.Style{OutlineWidth: 1.5, OutlineColor: p.ink}}
 		},
-		Children: []core.Node{
-			a.cachedThumbnail(cx, s, func() string { return item().AssetVersionID }, 24, lucide.Image, 7),
-			text(cx, func() string { return referenceLabel(index()) }, 12, core.FontWeightBold, 1, ink),
-			shortLabel,
-		}}
-	remove := button(cx, "remove-reference-"+item().NodeID, func() string { return "移除参考图 " + name() }, lucide.X, false, plain, nil, nil,
-		func() { a.removeReference(s, item()) })
-	pill := core.View{PointerEvents: core.PointerEventsNone, Style: core.Style{Position: core.Absolute,
+		Children: []core.Node{badge, a.cachedThumbnail(cx, s, func() string { return item().AssetVersionID }, 24, lucide.Image, 7), shortLabel}}
+	remove := button(cx, "remove-reference-"+item().NodeID, func() string { return "移除参考图 " + name() }, lucide.X, false, plain,
+		a.recording.Get, nil, func() { a.removeReference(s, item()) })
+	surface := core.View{PointerEvents: core.PointerEventsNone, Style: core.Style{Position: core.Absolute,
 		Left: core.Pt(0), Right: core.Pt(0), Top: core.Pt(4), Bottom: core.Pt(4), CornerRadius: 18},
-		StyleFunc: func() core.Style { return core.Style{Background: colors(cx).cardBg} }}
+		StyleFunc: func() core.Style {
+			p := colors(cx)
+			style := core.Style{Background: p.cardBg}
+			if floating {
+				style = floatSurface(cx)
+			}
+			style.Borders, style.BorderColor = core.All(1), p.accentBorder
+			return style
+		}}
 	return core.View{TestID: "reference-" + item().NodeID,
-		Style: core.Style{Direction: core.Row, Height: core.Pt(44), FlexShrink: 0}, Children: []core.Node{pill, locate, remove}}
+		Style: core.Style{Direction: core.Row, Height: core.Pt(44), FlexShrink: 0}, Children: []core.Node{surface, locate, remove}}
 }
 
 func (a *phone) removeReference(s *boardSession, remove companion.Reference) {
-	target := a.visibleTarget(s)
-	target.References = slices.DeleteFunc(slices.Clone(target.References), func(r companion.Reference) bool { return r == remove })
-	if target.NodeID == remove.NodeID {
-		target.NodeID = ""
-		if last := len(target.References) - 1; last >= 0 {
-			target.NodeID = target.References[last].NodeID
-		}
+	refs := slices.DeleteFunc(slices.Clone(s.selection.GetUntracked()), func(r companion.Reference) bool { return r == remove })
+	if len(refs) != len(s.selection.GetUntracked()) {
+		a.haptic(core.HapticLight)
+		a.setSelection(s, refs)
 	}
-	d := s.draft.GetUntracked()
-	if board := s.board.GetUntracked(); board != nil && d.AutoPixels {
-		p := targetDefaults(board, target)
-		d.Width, d.Height = numberText(p.Width), numberText(p.Height)
-	}
-	d.Target = &target
-	a.setDraft(s, d)
 }
 
 func (a *phone) voiceWaveform(cx *core.Scope, transcript func() string) core.Node {
@@ -277,7 +253,7 @@ func (a *phone) voiceWaveform(cx *core.Scope, transcript func() string) core.Nod
 		if t := transcript(); t != "" {
 			return fmt.Sprintf("%d 字", len([]rune(t)))
 		}
-		return "LIVE"
+		return ""
 	}, 11.5, core.FontWeightSemibold, 1, muted)
 	return core.View{
 		Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, Height: core.Pt(52),
@@ -287,136 +263,182 @@ func (a *phone) voiceWaveform(cx *core.Scope, transcript func() string) core.Nod
 	}
 }
 
-func (a *phone) voiceHUD(cx *core.Scope) core.Node {
-	c := a.capture
+func paramsSummary(p companion.Params, quality bool) string {
+	size := resolutionTier(p.Width, p.Height)
+	if size == "" {
+		size = fmt.Sprintf("%d×%d", p.Width, p.Height)
+	}
+	summary := fmt.Sprintf("%s · %s · %d 张", ratioLabel(p.Width, p.Height), size, max(1, p.Count))
+	if quality && p.Quality != "" {
+		summary += " · " + qualityName(p.Quality)
+	}
+	return summary
+}
+
+func (a *phone) parameterDrawer(cx *core.Scope, open func() bool, summary func() string, changed func() bool, content core.Node) core.Node {
+	toggle := button(cx, "toggle-params", func() string { return "参数，" + summary() }, nil, false, field, nil, nil, func() {
+		a.haptic(core.HapticSelection)
+		next := !a.paramsOpen.GetUntracked()
+		if !next {
+			a.customPxOpen.Set(false)
+			a.cx.DismissKeyboard()
+		}
+		a.paramsOpen.Set(next)
+	})
+	toggle.Expandable, toggle.Expanded = func() bool { return true }, open
+	toggle.Style.Padding, toggle.Style.JustifyContent = core.Symmetric(0, 10), core.JustifyStart
+	fg := func(cx *core.Scope) core.Color {
+		if changed != nil && changed() {
+			return colors(cx).accentInk
+		}
+		return colors(cx).secondary
+	}
+	style := toggle.StyleFunc
+	toggle.StyleFunc = func() core.Style {
+		st := style()
+		if changed != nil && changed() {
+			p := colors(cx)
+			st.Background, st.Borders, st.BorderColor = p.accentSoft, core.All(1), p.accentBorder
+		}
+		return st
+	}
+	value := text(cx, summary, 12, core.FontWeightSemibold, 1, fg)
+	value.Style.FontVariant = core.FontTabularNums
+	value.Style.TextAlign = core.TextAlignEnd
+	chevron := core.View{StyleFunc: func() core.Style {
+		style := transition(cx, 200*time.Millisecond, core.TransitionTransform)
+		if open() {
+			style.Transform = core.Transform{Rotate: 180}
+		}
+		return style
+	}, Children: []core.Node{ui.Icon(lucide.ChevronDown, 16, func() core.Color { return fg(cx) })}}
+	toggle.Children = []core.Node{ui.Icon(lucide.SlidersHorizontal, 16, func() core.Color { return fg(cx) }),
+		text(cx, static("参数"), 13, core.FontWeightSemibold, 1, fg), growing(value), chevron}
+	return base.Collapsible{TestID: "composer-params", Open: open, Reveal: func() bool { return true },
+		Style: core.Style{Gap: 6}, Children: []core.Node{toggle}, Content: content}
+}
+
+type speechDisplay struct {
+	transcript, status string
+	paramsOpen         bool
+}
+
+func (a *phone) voiceHUD(cx *core.Scope, c *speechCapture) core.Node {
+	display := core.NewMemo(cx, func() speechDisplay {
+		if !a.recording.Get() || a.capture != c {
+			return c.exit
+		}
+		return speechDisplay{a.transcript.Get(), a.speech.Get(), a.paramsOpen.Get()}
+	})
+	transcript := func() string { return display.Get().transcript }
 	heading := func() string {
-		if msg := a.speech.Get(); msg != "" {
-			return msg
+		if status := display.Get().status; status != "" {
+			return status
 		}
 		return "正在聆听"
 	}
-	cancel := circleButton(cx, "cancel-speech", "取消录音", lucide.X, true, a.cancelSpeech)
-	var lock core.Node = core.View{}
-	var preview core.Node
-	if c != nil && len(c.target.References) != 0 {
-		ref := c.target.References[0]
-		badge := neutralPill(cx, static("已锁定桌面参考图"))
-		badge.Style.Direction, badge.Style.AlignItems, badge.Style.Gap = core.Row, core.AlignCenter, 6
-		badge.Children = append([]core.Node{dot(func() core.Color { return colors(cx).success }, 7)}, badge.Children...)
-		lock = badge
-		preview = core.Show{When: func() bool { return cx.Env().Window().Height >= 740 && availableHeight(cx) >= 620 }, Then: func(cx *core.Scope) core.Node {
-			name := func() string {
-				if n, ok := findNode(c.board.board.Get(), ref.NodeID); ok {
-					return "A · " + nodeTitle(n)
-				}
-				return "A · 参考图"
-			}
-			card := core.View{TestID: "voice-reference-preview",
-				Style:     core.Style{AlignSelf: core.AlignCenter, AlignItems: core.AlignCenter, CornerRadius: 24, Gap: 8, Padding: core.All(10)},
-				StyleFunc: func() core.Style { return floatSurface(cx) },
-				Children: []core.Node{a.cachedThumbnail(cx, c.board, static(ref.AssetVersionID), 120, lucide.Image, 17),
-					text(cx, name, 12, core.FontWeightSemibold, 1, ink)},
-			}
-			return card
-		}}
+	type parsedSpeech struct {
+		draft voicecmd.Draft
+		err   error
 	}
-	stage := optionsRow(growing(lock), cancel)
-	stage.Style.Position, stage.Style.Top, stage.Style.Left, stage.Style.Right = core.Absolute, core.Pt(8), core.Pt(14), core.Pt(14)
-
-	listening := optionsRow(dot(func() core.Color { return colors(cx).record }, 8),
-		growing(text(cx, heading, 15, core.FontWeightSemibold, 1, ink)))
-	listening.Style.FlexGrow, listening.Style.Gap = 1, 6
-	top := optionsRow(listening)
-	if c != nil && strings.TrimSpace(c.base.Prompt) != "" {
-		switcher := specChips(cx,
-			segment{"voice-mode-append", "补充", a.voiceAppend.Get, func() { a.voiceAppend.Set(true) }},
-			segment{"voice-mode-replace", "重写", func() bool { return !a.voiceAppend.Get() }, func() { a.voiceAppend.Set(false) }},
-		)
-		switcher.Style.Gap = 2
-		top.Children = append(top.Children, switcher)
-	}
-
-	body := core.Dynamic(func(cx *core.Scope) core.Node {
-		result := voicecmd.Draft{}
-		value := a.transcript.Get()
-		var err error
-		if c != nil {
-			result = c.base
-			if value != "" {
-				result, err = c.parse(value, a.voiceAppend.Get())
-			}
+	parsed := core.NewMemo(cx, func() parsedSpeech {
+		if t := transcript(); t != "" {
+			d, err := c.parse(t)
+			return parsedSpeech{d, err}
 		}
-		prompt, hint := result.Prompt, "语音会实时提取提示词和生成参数"
-		if value == "" {
-			prompt = "说出想要修改的画面或生成参数…"
-		} else if prompt == "" {
-			prompt = "提示词为空"
-		}
-		switch result.Action {
-		case "generate":
-			hint = "说完立即生成"
-		case "focus":
-			hint = "完成后在电脑上定位选中节点"
-		default:
-			if value != "" {
-				hint = "完成后保存到生图草稿"
-			}
-		}
-		if err != nil {
-			hint = err.Error()
-		}
-		color := ink
-		if value == "" || result.Prompt == "" {
-			color = muted
-		}
-		hero := text(cx, static(prompt), 19, core.FontWeightMedium, 4, color)
-		hero.TestID = "voice-prompt"
-		hero.Style.MinHeight = core.Pt(48)
-		var changes voicecmd.ChangeSummary
-		if c != nil {
-			changes = voicecmd.ParseChanges(c.base, result)
-		}
-		p := result.Params
-		pixels := fmt.Sprintf("%d×%d", p.Width, p.Height)
-		if tier := resolutionTier(p.Width, p.Height); tier != "" {
-			pixels += " · " + tier
-		}
-		pills := optionsRow(
-			voiceParam(cx, "voice-ratio", "画幅", ratioLabel(p.Width, p.Height), changes.RatioChanged, 1),
-			voiceParam(cx, "voice-pixels", "像素", pixels, changes.SizeChanged, 1.65),
-			voiceParam(cx, "voice-count", "张数", fmt.Sprintf("%d 张", p.Count), changes.CountChanged, .9),
-		)
-		pills.Style.Gap = 6
-		confirm := "完成"
-		if result.Action == "generate" {
-			confirm = fmt.Sprintf("生成 %d 张", p.Count)
-		}
-		stop := button(cx, "microphone", static(confirm), lucide.Check, true, primary,
-			func() bool { return a.speech.Get() != "" }, nil, a.finishSpeech)
-		stop.Style.Height, stop.Style.CornerRadius, stop.Style.Padding = core.Pt(52), 26, core.Symmetric(0, 16)
-		footer := optionsRow(growing(a.voiceWaveform(cx, a.transcript.Get)), stop)
-		footer.Style.Gap = 10
-		return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{hero, label(cx, hint), pills, footer}}
+		return parsedSpeech{draft: c.base}
 	})
-	center := core.View{PointerEvents: core.PointerEventsNone,
-		Style:    core.Style{FlexGrow: 1, JustifyContent: core.JustifyCenter, Padding: core.Edges{Top: 54}},
-		Children: []core.Node{preview},
+	params := func() companion.Params { return parsed.Get().draft.Params }
+	changes := func() voicecmd.ChangeSummary { return voicecmd.ParseChanges(c.base, parsed.Get().draft) }
+	prompt := func() string {
+		if transcript() == "" {
+			return "说出想要修改的画面或生成参数…"
+		}
+		if p := parsed.Get().draft.Prompt; p != "" {
+			return p
+		}
+		return "提示词为空"
 	}
-	return modalStage(cx, center, stage, floatingSheet(cx, "voice-hud", top, body))
+	hint := func() string {
+		result := parsed.Get()
+		if result.err != nil {
+			return result.err.Error()
+		}
+		switch result.draft.Action {
+		case "generate":
+			return "说完立即生成"
+		case "focus":
+			return "完成后在电脑上定位选中节点"
+		default:
+			return ""
+		}
+	}
+	hero := text(cx, prompt, 18, core.FontWeightMedium, 4, ink)
+	hero.TestID = "voice-prompt"
+	hero.Style.MinHeight = core.Pt(48)
+
+	pills := optionsRow(
+		voiceParam(cx, "voice-ratio", "画幅", func() string { p := params(); return ratioLabel(p.Width, p.Height) }, func() bool { return changes().RatioChanged }, 1),
+		voiceParam(cx, "voice-pixels", "分辨率", func() string { p := params(); return fmt.Sprintf("%d×%d", p.Width, p.Height) }, func() bool { return changes().SizeChanged }, 1.6),
+		voiceParam(cx, "voice-count", "张数", func() string { return fmt.Sprintf("%d 张", params().Count) }, func() bool { return changes().CountChanged }, .9),
+	)
+	pills.Style.Gap = 6
+	if c.allowQuality {
+		pills.Children = append(pills.Children, voiceParam(cx, "voice-quality", "质量", func() string { return qualityName(params().Quality) },
+			func() bool { return changes().QualityChanged }, .9))
+	}
+	drawer := a.parameterDrawer(cx, func() bool { return display.Get().paramsOpen },
+		func() string { return paramsSummary(params(), c.allowQuality) }, func() bool {
+			d := changes()
+			return d.RatioChanged || d.SizeChanged || d.CountChanged || d.QualityChanged
+		}, pills)
+	stopping := func() bool { return !a.recording.Get() || display.Get().status != "" }
+	stop := button(cx, "microphone", func() string {
+		if display.Get().status != "" {
+			return "正在转写…"
+		}
+		return "完成语音输入"
+	}, lucide.Check, true, primary, stopping, nil, a.finishSpeech)
+	send := button(cx, "voice-send", static("发送"), lucide.ArrowUp, true, accentAction, func() bool {
+		result := parsed.Get()
+		return stopping() || result.err != nil || result.draft.Action == "focus" ||
+			strings.TrimSpace(result.draft.Prompt) == "" || strings.TrimSpace(transcript()) == "" || a.sendingPending(c.board.id)
+	}, nil, func() {
+		c.sendOnFinish = true
+		a.finishSpeech()
+	})
+	footer := optionsRow(composerAction(stop, false, true), composerAction(send, false, false))
+	footer.Style.Gap = 10
+	top := optionsRow(dot(func() core.Color { return colors(cx).record }, 8), growing(text(cx, heading, 15, core.FontWeightSemibold, 1, ink)))
+	top.Style.FlexGrow = 1
+	header := optionsRow(top, circleButton(cx, "cancel-speech", "取消录音", lucide.X, false, a.cancelSpeech))
+	if len(c.target.References) > 0 {
+		header.Children[0] = a.referenceStrip(cx, c.board, false, func() selectionTarget { return c.target })
+	}
+	content := []core.Node{hero, caption(cx, hint), drawer, a.voiceWaveform(cx, transcript)}
+	if len(c.target.References) > 0 {
+		content = append([]core.Node{top}, content...)
+	}
+	body := core.Scroll{Style: core.Style{MinHeight: core.Pt(0), FlexShrink: 1}, StyleFunc: func() core.Style {
+		return core.Style{MaxHeight: core.Pt(max(56, availableHeight(cx)-185))}
+	}, Children: []core.Node{core.View{Style: core.Style{Gap: 8}, Children: content}}}
+	hud := floatingSheet(cx, "voice-hud", sheetGrabber(cx), header, body, footer)
+	return hud
 }
 
-func voiceParam(cx *core.Scope, id, labelText, value string, changed bool, weight float32) core.View {
-	fg := ink
-	if changed {
-		fg = func(cx *core.Scope) core.Color { return colors(cx).accentInk }
-	}
-	valueLabel := text(cx, static(value), 13, core.FontWeightBold, 1, fg)
+func voiceParam(cx *core.Scope, id, labelText string, value func() string, changed func() bool, weight float32) core.View {
+	valueLabel := text(cx, value, 13, core.FontWeightBold, 1, func(cx *core.Scope) core.Color {
+		if changed() {
+			return colors(cx).accentInk
+		}
+		return ink(cx)
+	})
 	valueLabel.Style.FontVariant = core.FontTabularNums
 	return core.View{TestID: id, Style: core.Style{FlexGrow: weight, FlexBasis: core.Pt(0), MinWidth: core.Pt(0),
-		MinHeight: core.Pt(50), JustifyContent: core.JustifyCenter, Padding: core.Symmetric(5, 8), Gap: 1, CornerRadius: 16},
+		MinHeight: core.Pt(50), JustifyContent: core.JustifyCenter, Padding: core.Symmetric(5, 6), Gap: 1, CornerRadius: 14},
 		StyleFunc: func() core.Style {
 			p := colors(cx)
-			if changed {
+			if changed() {
 				return core.Style{Background: p.accentSoft, Borders: core.All(1), BorderColor: p.accentBorder}
 			}
 			return core.Style{Background: p.cardBg}
@@ -476,16 +498,7 @@ func (a *phone) composerStatus(s *boardSession) string {
 	if msg := a.storeError.Get(); msg != "" {
 		return msg
 	}
-	if msg := s.message.Get(); msg != "" {
-		return msg
-	}
-	_ = a.commands.Get()
-	for _, record := range slices.Backward(a.host.Commands) {
-		if record.Command.ProjectID == s.id {
-			return a.recordStatus(record)
-		}
-	}
-	return ""
+	return s.message.Get()
 }
 
 type segment struct {
@@ -513,7 +526,7 @@ func insetButton(b core.View, height, radius core.Points, surface func() core.St
 func specChips(cx *core.Scope, segments ...segment) core.View {
 	children := make([]core.Node, 0, len(segments))
 	for _, item := range segments {
-		cell := button(cx, item.id, static(item.name), nil, false, plain, nil, item.selected, item.press)
+		cell := button(cx, item.id, static(item.name), nil, false, plain, nil, item.selected, func() { cx.PlayHaptic(core.HapticSelection); item.press() })
 		cell.Style.Width, cell.Style.CornerRadius = core.Pt(44), 12
 		cell.Children = []core.Node{text(cx, static(item.name), 12, core.FontWeightSemibold, 1, func(cx *core.Scope) core.Color {
 			p := colors(cx)
@@ -528,7 +541,7 @@ func specChips(cx *core.Scope, segments ...segment) core.View {
 			if item.selected() {
 				bg = p.ink
 			}
-			return core.Style{Width: core.Pt(44), Background: bg}
+			return core.Style{Width: core.Pt(44), Background: bg, Transition: controlTransition(cx)}
 		})
 		children = append(children, cell)
 	}
@@ -562,7 +575,7 @@ func aspectTiles(cx *core.Scope, segments []segment) core.View {
 			}
 			return core.Style{Color: color(cx), FontWeight: weight}
 		}
-		cell := button(cx, item.id, static(item.name), nil, false, field, nil, item.selected, item.press)
+		cell := button(cx, item.id, static(item.name), nil, false, field, nil, item.selected, func() { cx.PlayHaptic(core.HapticSelection); item.press() })
 		cell.Style.Direction, cell.Style.Height, cell.Style.CornerRadius = core.Column, core.Pt(58), 16
 		cell.Style.FlexGrow, cell.Style.FlexShrink, cell.Style.FlexBasis, cell.Style.Gap = 1, 1, core.Pt(0), 4
 		base := cell.StyleFunc
@@ -599,7 +612,7 @@ func sheetGrabber(cx *core.Scope) core.View {
 func floatingSheet(cx *core.Scope, id string, children ...core.Node) core.View {
 	return core.View{
 		TestID: id,
-		Style: core.Style{Gap: 10, Padding: core.Edges{Top: 12, Left: 16, Right: 16, Bottom: 16}, Margin: core.Edges{Left: 10, Right: 10, Bottom: 8},
+		Style: core.Style{Gap: 10, Padding: core.Edges{Top: 12, Left: 16, Right: 16, Bottom: 16},
 			FlexShrink: 0, CornerRadius: 32, BorderCurve: core.BorderCurveContinuous},
 		StyleFunc: func() core.Style {
 			return floatSurface(cx)
@@ -625,10 +638,9 @@ func (a *phone) draftEditor(cx *core.Scope, s *boardSession) core.Node {
 		}}
 	clear := button(cx, "clear-prompt", static("清空"), nil, true, plain, func() bool { return draftPromptEmpty(s) }, nil,
 		func() { edit(func(d *draft) { d.Prompt = "" }) })
-	promptFooter := optionsRow(a.dockMic(cx, s, false), clear)
-	promptFooter.Style.JustifyContent = core.JustifySpaceBetween
+	promptHeading := optionsRow(growing(label(cx, "生图提示词")), clear)
 	promptWell := core.View{Style: core.Style{Gap: 4},
-		Children: []core.Node{label(cx, "生图提示词"), prompt, promptFooter, separator(cx)}}
+		Children: []core.Node{promptHeading, prompt, separator(cx)}}
 
 	number := func(name, id string, value func(draft) string, change func(*draft, string)) core.Input {
 		return core.Input{TestID: id, Label: name, Value: func() string { return value(s.draft.Get()) },
@@ -693,6 +705,7 @@ func (a *phone) draftEditor(cx *core.Scope, s *boardSession) core.Node {
 		}
 		return lucide.ChevronDown()
 	}, false, func() {
+		a.haptic(core.HapticSelection)
 		if a.customPxOpen.GetUntracked() {
 			a.cx.DismissKeyboard()
 		}
@@ -706,22 +719,31 @@ func (a *phone) draftEditor(cx *core.Scope, s *boardSession) core.Node {
 	dimensions := text(cx, func() string { return pixelText() + " px" }, 10.5, core.FontWeightMedium, 1, muted)
 	dimensions.Style.FontVariant = core.FontTabularNums
 	sizeLabel := core.View{Children: []core.Node{label(cx, "分辨率"), dimensions}}
+	controls := core.View{Style: core.Style{Gap: 6}, Children: []core.Node{
+		aspectSection, spec(sizeLabel, tierRow),
+		base.Collapsible{Open: a.customPxOpen.Get, Reveal: func() bool { return true }, Content: pixels},
+		spec(label(cx, "张数"), specChips(cx, count...)), quality,
+	}}
+	params := a.parameterDrawer(cx, a.paramsOpen.Get, func() string {
+		return paramsSummary(s.draft.Get().params(), qualitySelectable(s))
+	}, nil, controls)
 	body := core.Scroll{Style: core.Style{MinHeight: core.Pt(0), FlexShrink: 1},
 		StyleFunc: func() core.Style {
-			return core.Style{MaxHeight: core.Pt(max(56, availableHeight(cx)-160))}
+			return core.Style{MaxHeight: core.Pt(max(56, availableHeight(cx)-170))}
 		},
-		Children: []core.Node{core.View{Style: core.Style{Gap: 10, Padding: core.Edges{Bottom: 2}}, Children: []core.Node{
-			promptWell, aspectSection, spec(sizeLabel, tierRow),
-			core.Show{When: a.customPxOpen.Get, Then: func(*core.Scope) core.Node { return pixels }},
-			spec(label(cx, "张数"), specChips(cx, count...)), quality,
-		}}}}
-	done := circleButton(cx, "edit-draft", "关闭设置面板", lucide.X, false, func() {
-		a.cx.DismissKeyboard()
-		a.closeComposer()
+		Children: []core.Node{core.View{Style: core.Style{Gap: 10, Padding: core.Edges{Bottom: 2}}, Children: []core.Node{promptWell, params}}}}
+	done := circleButton(cx, "close-draft", "关闭生图草稿", lucide.X, false, a.closeComposer)
+	references := core.Dynamic(func(cx *core.Scope) core.Node {
+		if len(a.visibleTarget(s).References) > 0 {
+			return a.referenceStrip(cx, s, false, func() selectionTarget { return a.visibleTarget(s) })
+		}
+		return growing(title(cx, static("生图草稿"), 15))
 	})
-	header := optionsRow(a.referenceStrip(cx, s), a.syncReferenceButton(cx, s), done)
+	header := optionsRow(references, done)
 	header.Style.Gap = 4
-	return floatingSheet(cx, "draft-editor", sheetGrabber(cx), header, body, a.generateButton(cx, s, false),
+	footer := optionsRow(a.dockMic(cx, s, false), a.generateButton(cx, s, false))
+	footer.Style.Gap = 10
+	return floatingSheet(cx, "draft-editor", sheetGrabber(cx), header, body, footer,
 		caption(cx, func() string { return a.composerStatus(s) }))
 }
 
@@ -801,22 +823,4 @@ func applyAspect(d *draft, x, y int, apiSizes bool) {
 		p.Width, p.Height = int(width), int(math.Round(width*slope))
 	}
 	d.Width, d.Height = numberText(p.Width), numberText(p.Height)
-}
-
-func (a *phone) recordStatus(record commandRecord) string {
-	switch {
-	case record.Failure != "":
-		return record.Failure
-	case record.Receipt != nil:
-		if record.Receipt.Status == "accepted" {
-			return "电脑已受理"
-		}
-		return commandProblem(&companion.Problem{Message: record.Receipt.Message}, "电脑拒绝了这条指令。")
-	case a.connection.Get() != online:
-		return "正在等电脑上线，指令已保留。"
-	case a.commandNote[record.Command.ID] != "":
-		return a.commandNote[record.Command.ID]
-	default:
-		return "正在确认电脑回执…"
-	}
 }

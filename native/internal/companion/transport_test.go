@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -358,6 +359,11 @@ func TestFailoverAndLostCommandReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want := []string{validOrigin, foreign.URL}; !reflect.DeepEqual(keys.Addresses, want) {
+		t.Fatalf("pairing address order = %v, want %v", keys.Addresses, want)
+	}
+	// A client with older stored credentials must still fail over.
+	keys.Addresses = []string{foreign.URL, validOrigin}
 	client := openTestClient(t, keys)
 	first := Command{ID: "safe-failover", ProjectID: testProject.ID, Kind: "generate"}
 	if _, err := client.Execute(ctx, first); err != nil {
@@ -468,4 +474,88 @@ func TestConnectionAndEventCancellation(t *testing.T) {
 	if _, err := client.Projects(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("TLS cancellation: %v", err)
 	}
+}
+
+func TestEventsSurviveHTTPReadTimeout(t *testing.T) {
+	host, err := NewHost(t.TempDir(), new(testBackend))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.readTimeout = 150 * time.Millisecond
+	if err := host.Start("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	client := openTestClient(t, pairTestDevice(t, host, "iPhone"))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	events := make(chan Event, 2)
+	done := make(chan error, 1)
+	go func() { done <- client.Events(ctx, func(event Event) { events <- event }) }()
+	check := func(kind string) {
+		t.Helper()
+		select {
+		case event := <-events:
+			if event.Type != kind {
+				t.Fatalf("event = %q, want %q", event.Type, kind)
+			}
+		case err := <-done:
+			t.Fatalf("event stream closed: %v", err)
+		case <-ctx.Done():
+			t.Fatalf("no %s event: %v", kind, ctx.Err())
+		}
+	}
+	check("projects")
+	select {
+	case err := <-done:
+		t.Fatalf("event stream closed during idle period: %v", err)
+	case <-time.After(2 * host.readTimeout):
+	}
+	host.Broadcast(Event{Type: "board"})
+	check("board")
+}
+
+func TestEventCloseReasonDistinguishesPeerAndHost(t *testing.T) {
+	closed := make(chan string, 2)
+	SetLogger(func(format string, args ...any) {
+		if strings.HasPrefix(format, "events closed ") {
+			closed <- fmt.Sprintf(format, args...)
+		}
+	})
+	defer SetLogger(nil)
+
+	host := startTestHost(t, t.TempDir(), new(testBackend))
+	client := openTestClient(t, pairTestDevice(t, host, "iPhone"))
+	checkClose := func(stopHost bool) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		defer cancel()
+		ready := make(chan struct{}, 1)
+		done := make(chan error, 1)
+		go func() { done <- client.Events(ctx, func(Event) { ready <- struct{}{} }) }()
+		select {
+		case <-ready:
+		case err := <-done:
+			t.Fatalf("event stream ended before subscribing: %v", err)
+		case <-ctx.Done():
+			t.Fatal("no initial project event")
+		}
+		if stopHost {
+			if err := host.Close(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			cancel()
+		}
+		select {
+		case line := <-closed:
+			if strings.Contains(line, "reason=host_stopped") != stopHost {
+				t.Fatalf("stopHost=%t, unexpected close diagnostic: %s", stopHost, line)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing close diagnostic")
+		}
+	}
+	checkClose(false)
+	checkClose(true)
 }

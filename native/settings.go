@@ -9,7 +9,7 @@ import (
 	ui "canvepp/native/internal/nsview"
 )
 
-const appVersion = "0.6.14"
+const appVersion = "0.6.16"
 
 const settingsSidebarWidth float32 = 166
 

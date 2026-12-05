@@ -6,6 +6,7 @@ import (
 
 	"canvepp/native/internal/companion"
 	"canvepp/native/internal/voicecmd"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 type speechCapture struct {
@@ -15,6 +16,8 @@ type speechCapture struct {
 	allowQuality bool
 	last         string
 	stopping     bool
+	sendOnFinish bool
+	exit         speechDisplay
 }
 
 func findNode(board *companion.Board, id string) (companion.Node, bool) {
@@ -47,34 +50,7 @@ func (s *boardSession) selectedTarget() selectionTarget {
 }
 
 func (s *boardSession) draftTarget() selectionTarget {
-	if target := s.draft.Get().Target; target != nil {
-		return *target
-	}
 	return s.selectedTarget()
-}
-
-func (s *boardSession) draftForTarget(target selectionTarget) draft {
-	d := s.draft.GetUntracked()
-	if old := d.Target; d.AutoPixels && old != nil && (old.NodeID != target.NodeID || !slices.Equal(old.References, target.References)) {
-		if board := s.board.GetUntracked(); board != nil {
-			p := targetDefaults(board, target)
-			d.Width, d.Height = numberText(p.Width), numberText(p.Height)
-		}
-	}
-	return d
-}
-
-func (a *phone) replaceReferences(s *boardSession) {
-	if a.capture != nil {
-		return
-	}
-	target := s.selectedTarget()
-	target.References = slices.Clone(target.References)
-	d := s.draftForTarget(target)
-	d.Target = &target
-	s.message.Set("")
-	a.setDraft(s, d)
-	a.scheduleThumbnails()
 }
 
 func (a *phone) microphone(s *boardSession) {
@@ -86,20 +62,27 @@ func (a *phone) microphone(s *boardSession) {
 }
 
 func (a *phone) startCapture(s *boardSession, target selectionTarget) {
+	a.startSpeechCapture(s, target, false)
+}
+
+func (a *phone) startSpeechCapture(s *boardSession, target selectionTarget, fromHold bool) {
 	if a.capture != nil {
 		return
 	}
 	board := s.board.GetUntracked()
 	if board == nil {
+		a.haptic(core.HapticError)
 		s.message.Set("载入电脑画布后可以录音。")
 		return
 	}
 	a.cx.DismissKeyboard()
-	d := s.draftForTarget(target)
+	d := s.draft.GetUntracked()
 	target.References = slices.Clone(target.References)
 	c := &speechCapture{board: s, base: voicecmd.Draft{Prompt: d.Prompt, Params: d.params(), ExplicitSize: !d.AutoPixels}, target: target, allowQuality: board.QualitySelectable}
 	a.capture = c
-	a.voiceAppend.Set(strings.TrimSpace(d.Prompt) != "")
+	if !fromHold {
+		a.haptic(core.HapticMedium)
+	}
 	a.transcript.Set("")
 	a.holdingNode.Set("")
 	a.closeComposer()
@@ -122,6 +105,7 @@ func (a *phone) startCapture(s *boardSession, target selectionTarget) {
 
 func (a *phone) finishSpeech() {
 	if c := a.capture; c != nil && !c.stopping {
+		a.haptic(core.HapticLight)
 		c.stopping = true
 		a.speech.Set("正在转写…")
 		stopSpeech()
@@ -144,39 +128,45 @@ func (a *phone) speechText(c *speechCapture, text string, final bool) {
 	if !final {
 		return
 	}
-	result, err := c.parse(trimmed, a.voiceAppend.GetUntracked())
+	result, err := c.parse(trimmed)
 	if err != nil {
 		a.preserveSpeech(c, err.Error()+"。已保留转写，可继续编辑。")
 		return
 	}
 	a.saveSpeechDraft(c, result)
 	a.resetSpeechUI()
-	switch result.Action {
-	case "generate":
-		a.submit(c.board, c.target)
-	case "focus":
+	switch {
+	case result.Action == "focus":
 		a.focusDesktop(c.board, c.target.NodeID)
+	case result.Action == "generate" || c.sendOnFinish && strings.TrimSpace(result.Prompt) != "":
+		if !a.sendDraft(c.board, c.target) {
+			a.openComposer()
+		}
 	default:
 		a.openComposer()
 	}
 }
 
-func (c *speechCapture) parse(text string, appendPrompt bool) (voicecmd.Draft, error) {
+func (c *speechCapture) parse(text string) (voicecmd.Draft, error) {
 	base := c.base
-	base.AppendPrompt = appendPrompt
+	base.AppendPrompt = true
 	return voicecmd.Parse(text, base, c.allowQuality)
 }
 
 func (a *phone) saveSpeechDraft(c *speechCapture, result voicecmd.Draft) {
 	d := c.board.draft.GetUntracked().withParams(result.Params)
-	d.Prompt, d.Target, d.AutoPixels = result.Prompt, &c.target, !result.ExplicitSize
+	d.Prompt, d.AutoPixels = result.Prompt, !result.ExplicitSize
 	a.setDraft(c.board, d)
 	a.scheduleThumbnails()
 }
 
 func (a *phone) resetSpeechUI() {
+	if c := a.capture; c != nil {
+		c.exit = speechDisplay{a.transcript.GetUntracked(), a.speech.GetUntracked(), a.paramsOpen.GetUntracked()}
+	}
 	a.capture = nil
-	a.voiceAppend.Set(false)
+	a.paramsOpen.Set(false)
+	a.customPxOpen.Set(false)
 	a.speech.Set("")
 	a.recording.Set(false)
 	a.transcript.Set("")
@@ -185,25 +175,26 @@ func (a *phone) resetSpeechUI() {
 
 func (a *phone) cancelSpeech() {
 	if a.capture != nil {
+		a.haptic(core.HapticSoft)
 		cancelSpeech()
 	}
 	a.resetSpeechUI()
 }
 
 func (a *phone) preserveSpeech(c *speechCapture, message string) {
-	appendPrompt := a.voiceAppend.GetUntracked()
-	a.cancelSpeech()
+	a.haptic(core.HapticError)
+	cancelSpeech()
+	a.resetSpeechUI()
 	if c.last != "" {
-		if result, err := c.parse(c.last, appendPrompt); err == nil {
+		if result, err := c.parse(c.last); err == nil {
 			a.saveSpeechDraft(c, result)
 		} else {
 			d := c.board.draft.GetUntracked()
-			if base := strings.TrimSpace(c.base.Prompt); base != "" && appendPrompt {
+			if base := strings.TrimSpace(c.base.Prompt); base != "" {
 				d.Prompt = base + "\n" + c.last
 			} else {
 				d.Prompt = c.last
 			}
-			d.Target = &c.target
 			a.setDraft(c.board, d)
 		}
 	}

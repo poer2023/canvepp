@@ -117,9 +117,7 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	app.Press("id:toggle-manual-pair")
 	checkTargets("invite-link", "confirm-pair")
 	app.Press("id:toggle-manual-pair")
-	if len(app.Query("id:invite-link")) != 0 {
-		t.Fatal("manual pairing stayed open")
-	}
+	app.WaitForGone("id:invite-link", time.Second)
 	if nsgotest.Target() == "" {
 		app.Clipboard = "canvepp://pair?fixture"
 		app.Press("id:paste-invite")
@@ -128,6 +126,27 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 		}
 		app.Press("id:toggle-manual-pair")
 	}
+
+	const failure = "电脑端连接服务不可用（503），请重启电脑端或重新开启连接。"
+	app.Post(func() {
+		p.hostFor(companion.Credentials{Fingerprint: "tour", Token: "tour", Addresses: []string{"https://studio.example:48371"}})
+		p.setup.Set(true)
+		p.connection.Set(offline)
+		p.lastLinkError.Set(linkError(&companion.Problem{Status: 503}))
+	})
+	app.WaitFor("text:"+failure, time.Second)
+	checkTargets("reconnect", "manual-address")
+	shots("connection-offline")
+	environment.Dark = true
+	app.SetEnvironment(environment)
+	app.Find("text:" + failure)
+	environment.Dark = false
+	app.SetEnvironment(environment)
+	app.Post(func() {
+		p.connection.Set(online)
+		p.lastLinkError.Set("")
+	})
+	app.WaitForGone("text:"+failure, time.Second)
 
 	app.Post(func() {
 		p.setup.Set(false)
@@ -159,7 +178,18 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 		p.commands.Update(func(n uint64) uint64 { return n + 1 })
 	})
 	app.Settle()
-	checkTargets("connection-options", "desktop-microphone", "directory-connect", "project-studio", "dir-tab-all", "dir-tab-current")
+	checkTargets("connection-options", "desktop-microphone", "project-studio", "dir-tab-all", "dir-tab-current")
+	app.WaitForGone("id:directory-connect", time.Second)
+	onlineWidth := app.Find("id:desktop-microphone").Frame.Size.Width
+	app.Post(func() { p.setConnection(offline) })
+	app.WaitFor("id:directory-connect", time.Second)
+	checkTargets("connection-options", "directory-connect")
+	if width := app.Find("id:desktop-microphone").Frame.Size.Width; width >= onlineWidth {
+		t.Errorf("offline microphone width %v, online %v", width, onlineWidth)
+	}
+	app.Post(func() { p.setConnection(online) })
+	app.WaitForGone("id:directory-connect", time.Second)
+
 	if got := len(app.Query("id:project-studio")); got != 1 {
 		t.Fatalf("current canvas appears %d times", got)
 	}
@@ -180,8 +210,16 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	shots("directory")
 
 	app.Press("id:project-studio")
-	checkTargets("project-back", "board-tasks", "canvas-menu", "microphone", "generate", "edit-draft", "open-params", "remove-reference-reference")
-	expectFill("generate", 0x141413)
+	checkTargets("project-back", "board-tasks", "canvas-menu", "microphone", "generate", "edit-draft", "remove-reference-reference")
+	expectFill("generate", 0x2463EB)
+	app.WaitForGone("id:open-params", time.Second)
+	app.WaitForGone("text:电脑已受理", time.Second)
+	dock := "id:canvas-input-dock >> id:"
+	edit, mic, send := app.Find(dock+"edit-draft"), app.Find(dock+"microphone"), app.Find(dock+"generate")
+	if !(edit.Frame.Origin.X < mic.Frame.Origin.X && mic.Frame.Origin.X < send.Frame.Origin.X) {
+		t.Fatal("canvas input actions are out of order")
+	}
+
 	app.WaitForGone("id:canvas-multi", time.Second)
 	app.Press("id:canvas-menu")
 	checkTargets("canvas-multi", "focus-desktop", "canvas-fit", "refresh-board", "canvas-zoom-in", "canvas-zoom-out")
@@ -214,10 +252,10 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 			}
 		}
 	}
-	checkSwatches(canvas, 0xFDEAA8, 0xD8F3DF, 0xEAE9E4)
+	checkSwatches(canvas, 0xFFF2A8, 0xD9F7DD, 0xEAE9E4)
 	environment.Dark = true
 	app.SetEnvironment(environment)
-	checkSwatches(app.Find("id:spatial-canvas"), 0x3B3522, 0x1F3326, 0x222228)
+	checkSwatches(app.Find("id:spatial-canvas"), 0x454029, 0x334238, 0x222228)
 	environment.Dark = false
 	app.SetEnvironment(environment)
 	shots("canvas")
@@ -227,15 +265,13 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 		app.Press("id:canvas-menu")
 		environment.KeyboardHeight = 250
 		app.SetEnvironment(environment)
-		if len(app.Query("id:canvas-multi")) != 0 || len(app.Query("id:canvas-zoom-out")) != 0 {
-			t.Fatal("canvas tools remained visible with the keyboard open")
-		}
+		app.WaitForGone("id:canvas-tools", time.Second)
 		environment.KeyboardHeight = 0
 		app.SetEnvironment(environment)
 		app.WaitForGone("id:canvas-tools", time.Second)
 	}
 
-	app.Press("id:open-params")
+	app.Press("id:edit-draft")
 	app.Find("id:draft-editor")
 	if len(app.Query("id:canvas-multi")) != 0 || len(app.Query("id:canvas-zoom-out")) != 0 {
 		t.Fatal("canvas tools remained visible with the draft sheet open")
@@ -243,6 +279,23 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	if len(app.Query("id:draft-editor >> text:质量")) != 0 || len(app.Query("id:quality-high")) != 0 {
 		t.Fatal("subscription mode exposed the quality selector")
 	}
+	for _, id := range []string{"aspect-1-1", "res-1k", "count-1", "replace-references"} {
+		app.WaitForGone("id:"+id, time.Second)
+	}
+	app.WaitForGone("text:电脑已受理", time.Second)
+	assertFooter := func(container, sendID string) {
+		t.Helper()
+		mic, send := app.Find("id:"+container+" >> id:microphone"), app.Find("id:"+container+" >> id:"+sendID)
+		if mic.Frame.Origin.X >= send.Frame.Origin.X || mic.Frame.Size.Width <= send.Frame.Size.Width || send.Props.Label != "发送" {
+			t.Errorf("footer actions have incorrect bounds or label: %v, %v, %q", mic.Frame, send.Frame, send.Props.Label)
+		}
+	}
+	assertFooter("draft-editor", "generate")
+	shots("draft-collapsed")
+	app.Press("id:toggle-params")
+	app.Find("id:res-1k")
+	app.Find("id:count-1")
+
 	for _, ratio := range aspectPresets {
 		id := fmt.Sprintf("aspect-%d-%d", ratio.x, ratio.y)
 		checkTargets(id)
@@ -261,9 +314,9 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	if got := app.Find("id:draft-prompt").Text; got != draftPrompt {
 		t.Errorf("draft input shows %q, want %q", got, draftPrompt)
 	}
-	checkTargets("edit-draft", "count-1", "count-2", "count-3", "count-4", "microphone", "generate",
-		"clear-prompt", "replace-references", "draft-prompt", "res-1k", "res-2k", "res-4k", "toggle-custom-px")
-	expectFill("generate", 0x141413)
+	checkTargets("close-draft", "count-1", "count-2", "count-3", "count-4", "microphone", "generate",
+		"clear-prompt", "toggle-params", "draft-prompt", "res-1k", "res-2k", "res-4k", "toggle-custom-px")
+	expectFill("generate", 0x2463EB)
 	if len(app.Query("id:draft-width")) != 0 || len(app.Query("id:draft-height")) != 0 {
 		t.Fatal("custom fields were already expanded")
 	}
@@ -296,22 +349,26 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	app.Find("id:draft-editor >> text:质量")
 	checkTargets("quality-low", "quality-medium", "quality-high")
 	app.Post(func() { s.board.Set(board) })
-	app.Settle()
-	app.Press("id:edit-draft")
+	app.Press("id:close-draft")
+	app.WaitForGone("id:draft-editor", time.Second)
 
 	app.Post(func() {
 		p.capture = &speechCapture{board: s, target: s.selectedTarget(),
 			base: voicecmd.Draft{Prompt: before.Prompt, Params: before.params()}, allowQuality: false}
-		p.voiceAppend.Set(true)
 		p.recording.Set(true)
 	})
 	app.Settle()
 	app.Find("id:voice-hud")
-	app.Find(`id:voice-ratio >> text:"1:1"`)
-	app.Find(`id:voice-pixels >> text:"1024×1024 · 1K"`)
+	for _, id := range []string{"voice-ratio", "voice-pixels", "voice-count", "voice-mode-append", "voice-mode-replace"} {
+		app.WaitForGone("id:"+id, time.Second)
+	}
 	app.Post(func() { p.speechText(p.capture, " "+spoken+" ", false) })
 	app.Settle()
 	app.Find(fmt.Sprintf("id:voice-hud >> text:%q", draftPrompt+"，保留瓶身"))
+	expectFill("toggle-params", 0xEDF3FF)
+	assertFooter("voice-hud", "voice-send")
+	shots("voice-collapsed")
+	app.Press("id:toggle-params")
 	for _, content := range []string{"3:2", "1536×1024", "2 张", "说完立即生成"} {
 		app.Find(fmt.Sprintf("id:voice-hud >> text:%q", content))
 	}
@@ -327,16 +384,10 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	if len(app.Query("id:canvas-multi")) != 0 || len(app.Query("id:canvas-zoom-out")) != 0 {
 		t.Fatal("canvas tools remained visible while recording")
 	}
-	app.Press("id:voice-mode-replace")
-	app.Find(`id:voice-hud >> text:"保留瓶身"`)
-	app.Press("id:voice-mode-append")
-	app.Find(fmt.Sprintf("id:voice-hud >> text:%q", draftPrompt+"，保留瓶身"))
-	checkTargets("cancel-speech", "microphone", "voice-mode-append", "voice-mode-replace")
+	checkTargets("cancel-speech", "microphone", "voice-send", "toggle-params")
 	shots("voice-hud")
 	app.Press("id:cancel-speech")
-	if len(app.Query("id:voice-hud")) != 0 {
-		t.Fatal("cancel left the voice HUD open")
-	}
+	app.WaitForGone("id:voice-hud", time.Second)
 	app.Post(func() {
 		if got := p.transcript.GetUntracked(); got != "" {
 			t.Errorf("cancel left transcript %q", got)
@@ -350,16 +401,16 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	app.Post(func() {
 		p.capture = &speechCapture{board: s, target: s.selectedTarget(),
 			base: voicecmd.Draft{Prompt: before.Prompt, Params: before.params()}}
-		p.voiceAppend.Set(true)
 		p.recording.Set(true)
 	})
 	app.Settle()
-	app.Press("id:voice-mode-replace")
 	app.Post(func() { p.speechText(p.capture, "晨光玻璃瓶2K竖屏", true) })
-	app.Settle()
-	if got := app.Find("id:draft-prompt").Text; got != "晨光玻璃瓶" {
-		t.Errorf("final speech in replace mode saved %q", got)
+	app.WaitForGone("id:voice-hud", time.Second)
+	app.WaitFor("id:draft-prompt", time.Second)
+	if got := app.Find("id:draft-prompt").Text; got != draftPrompt+"，晨光玻璃瓶" {
+		t.Errorf("final appended speech saved %q", got)
 	}
+	app.Press("id:toggle-params")
 	app.Press("id:toggle-custom-px")
 	if got := app.Find("id:draft-width").Text; got != "1152" {
 		t.Errorf("final speech width is %q", got)
@@ -367,7 +418,8 @@ func testVisualTour(t *testing.T, width, height core.Points, size string) {
 	if got := app.Find("id:draft-height").Text; got != "2048" {
 		t.Errorf("final speech height is %q", got)
 	}
-	app.Press("id:edit-draft")
+	app.Press("id:close-draft")
+	app.WaitForGone("id:draft-editor", time.Second)
 
 	app.Post(func() {
 		p.host.Commands = append(p.host.Commands, commandRecord{Pairing: p.pairing, Command: companion.Command{
