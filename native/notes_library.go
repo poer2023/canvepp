@@ -129,7 +129,7 @@ func (a *desktop) noteLibraryFilterButton(c *ui.Context) {
 		for i, option := range noteLibraryFilterLabels {
 			if m.Item(option).Radio(i == l.filter).Chosen() && i != l.filter {
 				a.leaveNotesLibrary(func() {
-					l.filter, l.selected, l.focusRow = i, "", ""
+					l.filter, l.selected, l.focusRow, l.purgeID, l.purgeOpen = i, "", "", "", false
 				})
 			}
 		}

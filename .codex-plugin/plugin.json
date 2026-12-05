@@ -3,7 +3,6 @@
   "version": "0.6.16",
   "description": "打开 Canvepp 桌面图像画布。",
   "author": {"name": "hao"},
-  "skills": "./skills/",
   "interface": {
     "displayName": "Canvepp 图像画布",
     "shortDescription": "打开 Canvepp 桌面应用",

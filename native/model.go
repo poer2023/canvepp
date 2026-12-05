@@ -822,6 +822,10 @@ func (e *Editor) Copy() Clipboard {
 	clip := Clipboard{Format: "CANVEPP_NATIVE_V1", ProjectID: e.Project.ID, Nodes: e.Selected()}
 	selected := make(map[string]bool, len(clip.Nodes))
 	for i, n := range clip.Nodes {
+		if n.Adobe != nil {
+			adobeCopy := *n.Adobe
+			clip.Nodes[i].Adobe = &adobeCopy
+		}
 		selected[n.ID] = true
 		if n.isNote() && n.NoteID != "" && e.store != nil {
 			if note, err := e.store.Note(n.NoteID); err == nil {
@@ -829,7 +833,7 @@ func (e *Editor) Copy() Clipboard {
 					clip.Notes = make(map[string]NoteContent)
 				}
 				clip.Notes[n.ID] = note.Content()
-				clip.Nodes[i] = e.resolvedNote(n)
+				clip.Nodes[i] = e.resolvedNote(clip.Nodes[i])
 			}
 		}
 	}
@@ -862,6 +866,10 @@ func (e *Editor) Paste(clip Clipboard, at Point) error {
 	nodes := slices.Clone(clip.Nodes)
 	copies := make(map[string]NoteContent, len(clip.Notes))
 	for i := range nodes {
+		if nodes[i].Adobe != nil {
+			adobeCopy := *nodes[i].Adobe
+			nodes[i].Adobe = &adobeCopy
+		}
 		if nodes[i].isNote() {
 			content, ok := clip.Notes[nodes[i].ID]
 			if !ok {

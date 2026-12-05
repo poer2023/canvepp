@@ -1,0 +1,19 @@
+name: Native Check
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: native/go.mod
+      - name: Vet and test with race detector
+        run: ./scripts/check.sh

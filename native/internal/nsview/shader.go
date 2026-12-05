@@ -26,6 +26,9 @@ func (e Element) ShaderBackground(program *core.ShaderProgram, uniforms core.Uni
 	return e
 }
 
+// MaxSkinFrameRate caps animated background skin redraws per second.
+const MaxSkinFrameRate = 20
+
 func shaderBackdrop(get func() Element) core.Node {
 	type variant struct {
 		program *core.ShaderProgram
@@ -43,7 +46,7 @@ func shaderBackdrop(get func() Element) core.Node {
 		if v.animate {
 			clock = core.NewAnimatedValue(cx, 0)
 			timing := core.Timing(clock, 120, core.TimingConfig{Duration: 120 * time.Second})
-			cx.StartAnimation(core.AtFrameRate(core.Loop(timing, 0), 20), nil)
+			cx.StartAnimation(core.AtFrameRate(core.Loop(timing, 0), MaxSkinFrameRate), nil)
 		}
 		return core.Shader{
 			Program: v.program,
