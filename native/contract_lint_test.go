@@ -11,30 +11,55 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
+type lintPackage struct {
+	fset  *token.FileSet
+	files map[string]*ast.File
+}
+
+// The desktop rules all inspect the same sources. Share the read-only AST
+// and its matching file set for this test binary only. Never cache a testing.T.
+var desktopLintPackage = sync.OnceValues(func() (*lintPackage, error) {
+	return readLintPackage(".")
+})
+
 func parseNonTestPackageFiles(t *testing.T, dir string) (*token.FileSet, map[string]*ast.File) {
 	t.Helper()
-	fset := token.NewFileSet()
-	entries, err := os.ReadDir(dir)
+	var pkg *lintPackage
+	var err error
+	if dir == "." {
+		pkg, err = desktopLintPackage()
+	} else {
+		pkg, err = readLintPackage(dir)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := make(map[string]*ast.File)
+	return pkg.fset, pkg.files
+}
+
+func readLintPackage(dir string) (*lintPackage, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	pkg := &lintPackage{token.NewFileSet(), make(map[string]*ast.File)}
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+		file, err := parser.ParseFile(pkg.fset, path, nil, parser.ParseComments|parser.SkipObjectResolution)
 		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
+			return nil, fmt.Errorf("parse %s: %w", path, err)
 		}
-		files[name] = file
+		pkg.files[name] = file
 	}
-	return fset, files
+	return pkg, nil
 }
 
 // TestLintNoDirectNodeKindChecks enforces sticky-notes plan B-1:
