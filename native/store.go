@@ -370,11 +370,15 @@ func readBoundedFile(f *os.File, max int64) ([]byte, error) {
 	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > max {
 		return nil, errors.New("文件为空或超过大小限制")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
-	if int64(len(b)) > max {
+	// Leave room for ReadFrom's final EOF probe. The stat is only a size
+	// hint: keep the read bounded even if the file grows after Stat.
+	var buf bytes.Buffer
+	buf.Grow(int(info.Size()) + bytes.MinRead)
+	n, err := buf.ReadFrom(io.LimitReader(f, max+1))
+	if n > max {
 		return nil, errors.New("文件超过大小限制")
 	}
-	return b, err
+	return buf.Bytes(), err
 }
 func atomicFile(path string, b []byte) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".pending-")
