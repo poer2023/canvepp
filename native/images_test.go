@@ -175,22 +175,18 @@ func TestEvictProtectsEntriesTouchedThisFrame(t *testing.T) {
 		defer close(done)
 		c.budget = 100
 		c.BeginFrame()
-		for _, key := range []string{"old-a", "old-b", "visible"} {
-			c.entries[key] = &cachedImage{Weight: 60}
+		oldA, oldB, visible := imageCacheKey{"old-a", 128}, imageCacheKey{"old-b", 128}, imageCacheKey{"visible", 128}
+		for _, key := range []imageCacheKey{oldA, visible, oldB} {
+			c.tick++
+			c.entries[key] = &cachedImage{Weight: 60, Used: c.tick}
 			c.bytes += 60
 		}
-		c.tick++
-		c.entries["old-a"].Used = c.tick
-		c.tick++
-		c.entries["visible"].Used = c.tick
-		c.tick++
-		c.entries["old-b"].Used = c.tick
-		c.entries["visible"].Frame = c.frame
-		c.evict("new")
-		if c.entries["visible"] == nil {
+		c.entries[visible].Frame = c.frame
+		c.evict(imageCacheKey{"new", 128})
+		if c.entries[visible] == nil {
 			t.Error("frame-touched entry was evicted")
 		}
-		if c.entries["old-a"] != nil {
+		if c.entries[oldA] != nil {
 			t.Error("oldest untouched entry survived")
 		}
 		if c.bytes > c.budget+60 {
@@ -211,7 +207,7 @@ func TestSmallerTierDecodesFromLargerThumbFile(t *testing.T) {
 	big := image.NewNRGBA(image.Rect(0, 0, 64, 48))
 	var b bytes.Buffer
 	_ = png.Encode(&b, big)
-	if err := os.WriteFile(filepath.Join(s.Dir, "thumbnails", imageKey(asset, 1024)+".png"), b.Bytes(), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.Dir, "thumbnails", asset.SHA+"-1024.png"), b.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
 	c, ops := runCache(s)

@@ -61,10 +61,20 @@ type cachedImage struct {
 	Frame  uint64
 	Err    string
 }
+
+type imageCacheKey struct {
+	sha  string
+	size int
+}
+
+func imageKey(a Asset, size int) imageCacheKey { return imageCacheKey{a.SHA, size} }
+
+// Keep the on-disk filename stable without formatting a string on every cache hit.
+func (k imageCacheKey) thumbnailName() string { return fmt.Sprintf("%s-%d.png", k.sha, k.size) }
+
 type imageRequest struct {
 	Asset   Asset
-	Size    int
-	Key     string
+	Key     imageCacheKey
 	Decoded image.Image
 }
 
@@ -72,8 +82,8 @@ type imageRequest struct {
 // all reads, validation, decoding and resampling before publishing immutable pixels.
 type ImageCache struct {
 	store   *Store
-	entries map[string]*cachedImage
-	pending map[string]bool
+	entries map[imageCacheKey]*cachedImage
+	pending map[imageCacheKey]bool
 	queue   chan imageRequest
 	stop    chan struct{}
 	tick    uint64
@@ -84,7 +94,7 @@ type ImageCache struct {
 }
 
 func newImageCache(s *Store, publish func(func())) *ImageCache {
-	c := &ImageCache{store: s, entries: map[string]*cachedImage{}, pending: map[string]bool{}, queue: make(chan imageRequest, 64), stop: make(chan struct{}), budget: imageCacheBudget, publish: publish}
+	c := &ImageCache{store: s, entries: map[imageCacheKey]*cachedImage{}, pending: map[imageCacheKey]bool{}, queue: make(chan imageRequest, 64), stop: make(chan struct{}), budget: imageCacheBudget, publish: publish}
 	for i := 0; i < 2; i++ {
 		go c.worker()
 	}
@@ -96,7 +106,6 @@ func newImageCache(s *Store, publish func(func())) *ImageCache {
 // thrashing instead of blanking cards.
 func (c *ImageCache) BeginFrame() { c.frame++ }
 
-func imageKey(a Asset, size int) string { return fmt.Sprintf("%s-%d", a.SHA, size) }
 func (c *ImageCache) Request(a Asset, size int) {
 	c.request(a, size, nil)
 }
@@ -115,11 +124,12 @@ func (c *ImageCache) request(a Asset, size int, decoded image.Image) {
 		decoded = nil
 	}
 	select {
-	case c.queue <- imageRequest{Asset: a, Size: size, Key: k, Decoded: decoded}:
+	case c.queue <- imageRequest{Asset: a, Key: k, Decoded: decoded}:
 		c.pending[k] = true
 	default:
 	}
 }
+
 // Release drops the full-resolution tier of an asset, e.g. when its preview
 // closes. Thumbnail tiers stay cached for the canvas.
 func (c *ImageCache) Release(a Asset) {
@@ -165,15 +175,15 @@ func (c *ImageCache) worker() {
 			if writeThumb {
 				var buf bytes.Buffer
 				if err := png.Encode(&buf, im); err == nil {
-					_ = atomicFile(filepath.Join(c.store.Dir, "thumbnails", req.Key+".png"), buf.Bytes())
+					_ = atomicFile(filepath.Join(c.store.Dir, "thumbnails", req.Key.thumbnailName()), buf.Bytes())
 				}
 			}
 		}
 	}
 }
-func (c *ImageCache) evict(keep string) {
+func (c *ImageCache) evict(keep imageCacheKey) {
 	for c.bytes > c.budget && len(c.entries) > 1 {
-		key := ""
+		var key imageCacheKey
 		used := uint64(math.MaxUint64)
 		for k, v := range c.entries {
 			if k == keep || v.Frame == c.frame {
@@ -184,7 +194,7 @@ func (c *ImageCache) evict(keep string) {
 				used = v.Used
 			}
 		}
-		if key == "" {
+		if used == math.MaxUint64 {
 			return
 		}
 		c.bytes -= c.entries[key].Weight
@@ -200,9 +210,9 @@ func (c *ImageCache) decode(r imageRequest) (image.Image, bool, error) {
 		if err != nil {
 			return nil, false, err
 		}
-		if r.Size > 0 {
+		if r.Key.size > 0 {
 			thumbs := filepath.Join(c.store.Dir, "thumbnails")
-			if b, err := os.ReadFile(filepath.Join(thumbs, r.Key+".png")); err == nil {
+			if b, err := os.ReadFile(filepath.Join(thumbs, r.Key.thumbnailName())); err == nil {
 				if cached, err := png.Decode(bytes.NewReader(b)); err == nil {
 					return cached, false, nil
 				}
@@ -210,10 +220,10 @@ func (c *ImageCache) decode(r imageRequest) (image.Image, bool, error) {
 			// A larger cached tier is a cheaper source than re-reading and
 			// verifying the original.
 			for _, tier := range thumbnailTiers {
-				if tier <= r.Size {
+				if tier <= r.Key.size {
 					continue
 				}
-				b, err := os.ReadFile(filepath.Join(thumbs, imageKey(r.Asset, tier)+".png"))
+				b, err := os.ReadFile(filepath.Join(thumbs, imageKey(r.Asset, tier).thumbnailName()))
 				if err != nil {
 					continue
 				}
@@ -221,7 +231,7 @@ func (c *ImageCache) decode(r imageRequest) (image.Image, bool, error) {
 				if err != nil {
 					continue
 				}
-				if w, h := bigger.Bounds().Dx(), bigger.Bounds().Dy(); max(w, h) <= r.Size {
+				if w, h := bigger.Bounds().Dx(), bigger.Bounds().Dy(); max(w, h) <= r.Key.size {
 					return bigger, false, nil
 				}
 				im = bigger
@@ -243,11 +253,11 @@ func (c *ImageCache) decode(r imageRequest) (image.Image, bool, error) {
 		}
 	}
 	w, h := im.Bounds().Dx(), im.Bounds().Dy()
-	if r.Size > 0 && max(w, h) > r.Size {
-		scale := float64(r.Size) / float64(max(w, h))
+	if r.Key.size > 0 && max(w, h) > r.Key.size {
+		scale := float64(r.Key.size) / float64(max(w, h))
 		dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))))
 		draw.CatmullRom.Scale(dst, dst.Bounds(), im, im.Bounds(), draw.Src, nil)
 		im = dst
 	}
-	return im, r.Size > 0, nil
+	return im, r.Key.size > 0, nil
 }
