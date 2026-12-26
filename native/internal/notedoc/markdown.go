@@ -345,6 +345,7 @@ func (d Doc) markdown(external bool, sources map[string]string) string {
 		d = d.Normalize()
 	}
 	var out strings.Builder
+	out.Grow(d.plainTextBytes())
 	listIndent := "  "
 	for i, block := range d.Blocks {
 		if i > 0 {

@@ -189,9 +189,29 @@ func (b Block) positionLen() int {
 	return n
 }
 
+// plainTextBytes includes block separators and image descriptions. Markdown
+// uses this as a lower bound, growing further for markup and escaping.
+func (d Doc) plainTextBytes() int {
+	n := max(0, len(d.Blocks)-1)
+	for _, block := range d.Blocks {
+		if block.Kind == Image && block.Image != nil {
+			n += len(block.Image.Alt)
+			continue
+		}
+		for _, run := range block.Runs {
+			n += len(run.Text)
+		}
+	}
+	return n
+}
+
 // PlainText joins the block text with newlines.
 func (d Doc) PlainText() string {
+	if len(d.Blocks) == 1 {
+		return d.Blocks[0].PlainText()
+	}
 	var text strings.Builder
+	text.Grow(d.plainTextBytes())
 	for i, block := range d.Blocks {
 		if i > 0 {
 			text.WriteByte('\n')
