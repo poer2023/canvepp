@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   native:
     runs-on: macos-latest
@@ -12,8 +16,40 @@ jobs:
         working-directory: native
     steps:
       - uses: actions/checkout@v4
+      - name: Look for a successful push check of the identical tree
+        id: checked
+        if: >-
+          github.event_name == 'pull_request' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.action != 'reopened' && github.run_attempt == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          # Fall back to the full check on any lookup failure or pending run.
+          repo="repos/$GITHUB_REPOSITORY"
+          # Use only the latest run, even if an older one succeeded.
+          runs=$(gh api "$repo/actions/workflows/native-check.yml/runs?event=push&head_sha=$HEAD_SHA&per_page=1") || exit 0
+          run_id=$(jq -er --arg sha "$HEAD_SHA" --arg branch "$GITHUB_HEAD_REF" '
+            .workflow_runs[0]
+            | select(.event == "push" and .head_sha == $sha and .head_branch == $branch)
+            | select(.status == "completed" and .conclusion == "success")
+            | (now - (.created_at | fromdateiso8601)) as $age
+            | select($age >= 0 and $age < 86400)
+            | .id' <<< "$runs") || exit 0
+
+          # A PR checks the merge result, which can include new base changes.
+          tree=$(gh api "$repo/git/commits/$HEAD_SHA" --jq '.tree.sha') || exit 0
+          merge_tree=$(git rev-parse 'HEAD^{tree}') || exit 0
+          if [[ -n "$tree" && "$tree" == "$merge_tree" ]]; then
+            echo "Identical tree $tree passed in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v5
+        if: steps.checked.outputs.passed != 'true'
         with:
           go-version-file: native/go.mod
       - name: Vet and test with race detector
+        if: steps.checked.outputs.passed != 'true'
         run: ./scripts/check.sh
