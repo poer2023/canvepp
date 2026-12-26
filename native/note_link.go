@@ -14,12 +14,13 @@ import (
 type canvasTextSearchEntry struct {
 	raw, plain, title string
 	note              bool
+	prefixes          readingPrefixes
 }
 
 type canvasTextSearch struct {
 	revision      int
 	notesRevision uint64
-	entries       map[string]canvasTextSearchEntry
+	entries       map[string]*canvasTextSearchEntry
 	query         libraryQuery
 	match         string
 }
@@ -33,7 +34,7 @@ func (e *Editor) matchCanvas(query libraryQuery) (nodeID string, matched bool) {
 	}
 	cache := &e.textSearch
 	if cache.entries == nil || cache.revision != e.Project.Revision || cache.notesRevision != e.notesRevision() {
-		entries := make(map[string]canvasTextSearchEntry)
+		entries := make(map[string]*canvasTextSearchEntry)
 		for _, n := range e.Project.Graph.Nodes {
 			if !n.holdsText() || !e.visible(n) {
 				continue
@@ -45,7 +46,7 @@ func (e *Editor) matchCanvas(query libraryQuery) (nodeID string, matched bool) {
 				if n.isNote() {
 					plain = n.Name + "\n" + notedoc.Parse(plain).PlainText()
 				}
-				entry = canvasTextSearchEntry{raw: n.Config.Text, title: n.Name, plain: normalizeSearchText(plain), note: n.isNote()}
+				entry = &canvasTextSearchEntry{raw: n.Config.Text, title: n.Name, plain: normalizeSearchText(plain), note: n.isNote()}
 			}
 			entries[n.ID] = entry
 		}
@@ -54,7 +55,7 @@ func (e *Editor) matchCanvas(query libraryQuery) (nodeID string, matched bool) {
 	if !slices.Equal(query, cache.query) {
 		cache.query, cache.match = query, ""
 		for _, n := range e.Project.Graph.Nodes {
-			if entry, ok := cache.entries[n.ID]; ok && query.matchesNormalized(entry.plain) {
+			if entry, ok := cache.entries[n.ID]; ok && query.matchesNormalized(entry.plain, &entry.prefixes) {
 				cache.match = n.ID
 				break
 			}

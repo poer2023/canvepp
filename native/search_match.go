@@ -33,18 +33,18 @@ func (q libraryQuery) matches(raw string) bool {
 	if len(q) == 0 {
 		return true
 	}
-	return q.matchesNormalized(normalizeSearchText(raw))
+	return q.matchesNormalized(normalizeSearchText(raw), nil)
 }
 
 func normalizeSearchText(raw string) string { return strings.ToLower(norm.NFKC.String(raw)) }
 
-func (q libraryQuery) matchesNormalized(text string) bool {
+func (q libraryQuery) matchesNormalized(text string, prefixes *readingPrefixes) bool {
 	for _, term := range q {
 		if strings.Contains(text, term) || reversedWords(text, term) {
 			continue
 		}
 		// A single Latin key should only match a literal character.
-		if len(term) < 2 || strings.IndexFunc(term, func(r rune) bool { return r < 'a' || r > 'z' }) >= 0 || !matchesReading(text, term) {
+		if len(term) < 2 || strings.IndexFunc(term, func(r rune) bool { return r < 'a' || r > 'z' }) >= 0 || !matchesReading(text, term, prefixes) {
 			return false
 		}
 	}
@@ -81,19 +81,48 @@ func reading(r rune) string {
 	return ""
 }
 
+// A pinyin match starts either with two letters of one syllable or
+// with the initials of two adjacent syllables. Cache those possibilities
+// for repeated queries on the same normalized canvas text.
+type readingPrefixes struct {
+	seconds  [26]uint32
+	complete bool
+}
+
+func (p *readingPrefixes) add(first, second byte) {
+	if first >= 'a' && first <= 'z' && second >= 'a' && second <= 'z' {
+		p.seconds[first-'a'] |= 1 << (second - 'a')
+	}
+}
+
 // A reachable offset is a prefix of the query ending on a syllable boundary.
 // Full syllables and initials can be mixed, without generating all spellings.
-func matchesReading(text, term string) bool {
+func matchesReading(text, term string, prefixes *readingPrefixes) bool {
+	// The caller has already checked that term has at least two ASCII letters.
+	if prefixes != nil && prefixes.complete {
+		if prefixes.seconds[term[0]-'a']&(1<<(term[1]-'a')) == 0 {
+			return false
+		}
+		prefixes = nil // A possible prefix still needs the exact matcher.
+	}
+	var previous byte
 	var active, next []int
 	for _, r := range text {
-		if !unicode.Is(unicode.Han, r) {
+		var syllable string
+		if unicode.Is(unicode.Han, r) {
+			syllable = reading(r)
+		}
+		if syllable == "" {
+			previous = 0
 			active = active[:0]
 			continue
 		}
-		syllable := reading(r)
-		if syllable == "" {
-			active = active[:0]
-			continue
+		if prefixes != nil {
+			prefixes.add(previous, syllable[0])
+			if len(syllable) > 1 {
+				prefixes.add(syllable[0], syllable[1])
+			}
+			previous = syllable[0]
 		}
 		active = append(active, 0)
 		next = next[:0]
@@ -113,6 +142,10 @@ func matchesReading(text, term string) bool {
 			}
 		}
 		active, next = next, active[:0]
+	}
+	// A successful search can return early. Only a full scan is safe to reuse.
+	if prefixes != nil {
+		prefixes.complete = true
 	}
 	return false
 }
