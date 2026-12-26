@@ -251,3 +251,23 @@ func assertDoc(t *testing.T, got, want Doc) {
 		t.Fatalf("got Markdown %q, want %q\ngot %#v\nwant %#v", got.Markdown(), want.Markdown(), got, want)
 	}
 }
+
+func TestPlainTextCapacityIncludesImageAltAndNewlines(t *testing.T) {
+	text := Block{Runs: []Run{{Text: "中文"}, {Text: " & *", Marks: Bold}}}
+	image := Block{Kind: Image, Image: &ImageAttrs{Alt: "图🦊"}}
+	for _, tc := range []struct {
+		blocks []Block
+		want   string
+	}{
+		{nil, ""},
+		{[]Block{{}}, ""},
+		{[]Block{text}, "中文 & *"},
+		{[]Block{image}, "图🦊"},
+		{[]Block{text, {}, image, {}}, "中文 & *\n\n图🦊\n"},
+	} {
+		doc := Doc{Blocks: tc.blocks}
+		if got := doc.PlainText(); got != tc.want || doc.plainTextBytes() != len(tc.want) {
+			t.Fatalf("got %q (%d bytes), want %q", got, doc.plainTextBytes(), tc.want)
+		}
+	}
+}
