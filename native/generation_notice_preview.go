@@ -14,7 +14,7 @@ func (s *Store) generationNoticePreview(assets []Asset, dir string, strip bool) 
 	cache := ImageCache{store: s}
 	var images []image.Image
 	for _, asset := range assets {
-		im, _, err := cache.decode(imageRequest{Asset: asset, Size: 640, Key: imageKey(asset, 640)})
+		im, _, err := cache.decode(imageRequest{Asset: asset, Key: imageKey(asset, 640)})
 		if err == nil && !im.Bounds().Empty() {
 			images = append(images, im)
 		}
