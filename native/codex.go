@@ -448,8 +448,7 @@ func executeNative(ctx context.Context, s *Store, r NativeRun, recoverOnly bool,
 				update("failed", err.Error(), nil)
 				return
 			}
-			b, err := readBounded(path, maxImageBytes)
-			if err != nil || digest(b) != a.SHA {
+			if err := verifyImageReference(path, a.SHA, nil); err != nil {
 				update("failed", "参考图片校验失败", nil)
 				return
 			}

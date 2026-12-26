@@ -203,15 +203,6 @@ func prepareAPIImage(s *Store, r NativeRun) (path, kind string, body io.Reader, 
 		if err != nil {
 			return
 		}
-		var data []byte
-		data, err = readBounded(src, maxImageBytes)
-		if err != nil {
-			return
-		}
-		if digest(data) != asset.SHA {
-			err = errors.New("参考图片校验失败")
-			return
-		}
 		var part io.Writer
 		part, err = m.CreatePart(textproto.MIMEHeader{
 			"Content-Disposition": {mime.FormatMediaType("form-data", map[string]string{"name": "image[]", "filename": filepath.Base(src)})},
@@ -220,7 +211,7 @@ func prepareAPIImage(s *Store, r NativeRun) (path, kind string, body io.Reader, 
 		if err != nil {
 			return
 		}
-		if _, err = part.Write(data); err != nil {
+		if err = verifyImageReference(src, asset.SHA, part); err != nil {
 			return
 		}
 	}
